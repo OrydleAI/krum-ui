@@ -1,6 +1,7 @@
 /**
  * Enhanced useChat Hook for LangGraph Integration
  * Bridges LangGraph streaming with existing Zustand state management
+ * Extracts files and todos from agent memory state following Deep Agents patterns
  */
 
 'use client';
@@ -9,6 +10,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useLangGraphClient } from '@/providers/langgraph-auth';
 import { useProjectStore, useUIStore, useAgentStore } from '@/lib/stores/app-store';
 import type { AgentRole, ChatConfig } from '@/lib/langgraph/types';
+import type { TodoItem, AgentStateUpdate } from '@/lib/types/agent-state';
 
 interface ChatMessage {
   id: string;
@@ -25,6 +27,8 @@ interface UseLangGraphChatOptions {
   onError?: (error: Error) => void;
   onStreamStart?: () => void;
   onStreamEnd?: () => void;
+  onFilesUpdate?: (files: Record<string, string>) => void;
+  onTodosUpdate?: (todos: TodoItem[]) => void;
 }
 
 interface UseLangGraphChatReturn {
@@ -32,6 +36,8 @@ interface UseLangGraphChatReturn {
   isStreaming: boolean;
   error: string | null;
   threadId: string | null;
+  files: Record<string, string>;
+  todos: TodoItem[];
   sendMessage: (content: string) => Promise<void>;
   createNewThread: () => Promise<string | null>;
   clearMessages: () => void;
@@ -40,7 +46,7 @@ interface UseLangGraphChatReturn {
 
 export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraphChatReturn {
   const client = useLangGraphClient();
-  const { agentRole, threadId: initialThreadId, onMessage, onError, onStreamStart, onStreamEnd } = options;
+  const { agentRole, threadId: initialThreadId, onMessage, onError, onStreamStart, onStreamEnd, onFilesUpdate, onTodosUpdate } = options;
 
   // Local state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -48,11 +54,42 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
   const [error, setError] = useState<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(initialThreadId || null);
   const [lastMessage, setLastMessage] = useState<string>('');
+  const [files, setFiles] = useState<Record<string, string>>({});
+  const [todos, setTodos] = useState<TodoItem[]>([]);
 
   // Zustand store integration
   const addMessage = useProjectStore(state => state.addMessage);
   const setIsProcessing = useAgentStore(state => state.setIsProcessing);
   const setCurrentAgent = useUIStore(state => state.setCurrentAgent);
+
+  /**
+   * Handle state updates from agent following Deep Agents pattern
+   * Extracts files and todos from nodeData in real-time
+   */
+  const handleUpdateEvent = useCallback(
+    (data: AgentStateUpdate) => {
+      Object.entries(data).forEach(([_, nodeData]) => {
+        // Extract files from agent memory state
+        if (nodeData?.files) {
+          setFiles(prevFiles => {
+            const newFiles = { ...prevFiles, ...nodeData.files };
+            onFilesUpdate?.(newFiles);
+            return newFiles;
+          });
+        }
+
+        // Extract todos from agent workflows
+        if (nodeData?.todos) {
+          setTodos(prevTodos => {
+            const newTodos = nodeData.todos || [];
+            onTodosUpdate?.(newTodos);
+            return newTodos;
+          });
+        }
+      });
+    },
+    [onFilesUpdate, onTodosUpdate],
+  );
 
   // Update current agent when role changes (map ux-expert to analyst for now)
   useEffect(() => {
@@ -153,8 +190,13 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
       // Stream the response
       for await (const chunk of client.streamChat(currentThreadId, content, chatConfig)) {
         if (chunk && typeof chunk === 'object') {
-          // Handle different chunk types from LangGraph
+          // Handle state updates from agent memory following Deep Agents pattern
           if ('data' in chunk && chunk.data) {
+            // Check if this is an agent state update
+            if (typeof chunk.data === 'object' && chunk.data !== null) {
+              handleUpdateEvent(chunk.data as AgentStateUpdate);
+            }
+
             if (isFirstChunk) {
               // Add assistant message on first chunk
               setMessages(prev => [...prev, assistantMessage]);
@@ -211,11 +253,13 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
   }, [lastMessage, sendMessage]);
 
   /**
-   * Clear messages
+   * Clear messages and reset state
    */
   const clearMessages = useCallback(() => {
     setMessages([]);
     setError(null);
+    setFiles({});
+    setTodos([]);
   }, []);
 
   return {
@@ -223,6 +267,8 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
     isStreaming,
     error,
     threadId,
+    files,
+    todos,
     sendMessage,
     createNewThread,
     clearMessages,

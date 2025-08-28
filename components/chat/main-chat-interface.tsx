@@ -9,12 +9,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ChatMessages } from "./chat-messages"
 import { WorkflowProgress } from "../shared/workflow-progress"
-import { CanvasTab } from "./canvas-tab"
+import { FileTree } from "./file-tree"
+import { FileViewer } from "./file-viewer"
+import { TodoList } from "./todo-list"
 import { ScrumTab } from "./scrum-tab"
 import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
 import { useLangGraphChat } from "@/hooks/use-langgraph-chat"
 import { useLangGraphAuth } from "@/providers/langgraph-auth"
 import type { AgentRole } from "@/lib/langgraph/types"
+import type { TodoItem } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import { parseAsString, useQueryState } from "nuqs"
@@ -34,13 +37,89 @@ export function MainChatInterface() {
   const [input, setInput] = useState("")
   const [leftPanelWidth, setLeftPanelWidth] = useState(35)
   const [isDragging, setIsDragging] = useState(false)
+  
+  // Files and todos state from agent memory
+  const [agentFiles, setAgentFiles] = useState<Record<string, string>>({
+    // Temporary demo files to test the interface
+    "src/components/Button.tsx": `import React from 'react';
 
-  // LangGraph chat integration
+interface ButtonProps {
+  children: React.ReactNode;
+  onClick?: () => void;
+  variant?: 'primary' | 'secondary';
+}
+
+export const Button: React.FC<ButtonProps> = ({ 
+  children, 
+  onClick, 
+  variant = 'primary' 
+}) => {
+  return (
+    <button 
+      onClick={onClick}
+      className={\`btn btn-\${variant}\`}
+    >
+      {children}
+    </button>
+  );
+};`,
+    "README.md": `# Project Setup
+
+This project demonstrates the Deep Agents file system integration.
+
+## Features
+- Real-time file generation from agent memory state
+- Hierarchical file tree display
+- Modal file viewer with syntax highlighting
+- Todo extraction from agent workflows
+
+## Usage
+1. Chat with agents
+2. Files appear in the Files tab
+3. Click files to view content
+4. Check todos at bottom
+`,
+    "package.json": `{
+  "name": "agent-generated-project",
+  "version": "1.0.0",
+  "dependencies": {
+    "react": "^18.0.0",
+    "typescript": "^5.0.0"
+  }
+}`
+  })
+  const [agentTodos, setAgentTodos] = useState<TodoItem[]>([
+    {
+      id: "1",
+      content: "Create user authentication system",
+      status: "in_progress",
+      createdAt: new Date()
+    },
+    {
+      id: "2", 
+      content: "Design database schema",
+      status: "pending",
+      createdAt: new Date()
+    },
+    {
+      id: "3",
+      content: "Set up CI/CD pipeline", 
+      status: "completed",
+      createdAt: new Date()
+    }
+  ])
+  const [selectedFile, setSelectedFile] = useState<string>("")
+  const [fileViewerOpen, setFileViewerOpen] = useState(false)
+  const [fileViewerContent, setFileViewerContent] = useState("")
+
+  // LangGraph chat integration with file and todo extraction
   const {
     messages,
     isStreaming,
     error: chatError,
     threadId: currentThreadId,
+    files,
+    todos,
     sendMessage,
     createNewThread,
     clearMessages,
@@ -64,6 +143,28 @@ export function MainChatInterface() {
         description: error.message,
         variant: "destructive",
       })
+    },
+    onFilesUpdate: (newFiles) => {
+      setAgentFiles(newFiles)
+      // Notify user of new files
+      const fileCount = Object.keys(newFiles).length
+      if (fileCount > Object.keys(agentFiles).length) {
+        toast({
+          title: "Files Generated",
+          description: `Agent generated ${fileCount} file(s). Check the Files tab!`,
+        })
+      }
+    },
+    onTodosUpdate: (newTodos) => {
+      setAgentTodos(newTodos)
+      // Notify user of new todos
+      const activeTodos = newTodos.filter(t => t.status !== "completed").length
+      if (activeTodos > agentTodos.filter(t => t.status !== "completed").length) {
+        toast({
+          title: "Tasks Updated",
+          description: `${activeTodos} active task(s). Check the task list below!`,
+        })
+      }
     },
   })
 
@@ -127,6 +228,10 @@ export function MainChatInterface() {
       if (newThreadId) {
         setThreadId(newThreadId)
         clearMessages()
+        setAgentFiles({})
+        setAgentTodos([])
+        setSelectedFile("")
+        setFileViewerOpen(false)
         toast({
           title: "New Chat Started",
           description: "Ready for a fresh conversation!",
@@ -139,6 +244,18 @@ export function MainChatInterface() {
         variant: "destructive",
       })
     }
+  }
+
+  const handleFileSelect = (fileName: string, content: string) => {
+    setSelectedFile(fileName)
+    setFileViewerContent(content)
+    setFileViewerOpen(true)
+  }
+
+  const handleCloseFileViewer = () => {
+    setFileViewerOpen(false)
+    setSelectedFile("")
+    setFileViewerContent("")
   }
 
   const handleAgentChange = (agent: string) => {
@@ -353,12 +470,24 @@ export function MainChatInterface() {
         <div className="flex flex-col" style={{ width: `${100 - leftPanelWidth}%` }}>
           <Tabs value={activeTab} onValueChange={(value: any) => setActiveTab(value)} className="flex-1 flex flex-col">
             <TabsList className="grid w-full grid-cols-2 m-4 mb-0">
-              <TabsTrigger value="canvas">Canvas</TabsTrigger>
+              <TabsTrigger value="files">Files</TabsTrigger>
               <TabsTrigger value="scrum">Scrum</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="canvas" className="flex-1 m-4 mt-2">
-              <CanvasTab />
+            <TabsContent value="files" className="flex-1 m-4 mt-2">
+              <div className="flex flex-col h-full border rounded-lg bg-card">
+                <div className="p-4 border-b bg-muted/50">
+                  <h3 className="text-sm font-medium">Agent Generated Files</h3>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Files created by agents from memory state
+                  </p>
+                </div>
+                <FileTree
+                  files={files}
+                  onFileSelect={handleFileSelect}
+                  selectedFile={selectedFile}
+                />
+              </div>
             </TabsContent>
 
             <TabsContent value="scrum" className="flex-1 m-4 mt-2">
@@ -367,6 +496,20 @@ export function MainChatInterface() {
           </Tabs>
         </div>
       </div>
+
+      {/* Bottom Todo List - Following Deep Agents pattern */}
+      <TodoList 
+        todos={todos}
+        className="border-t"
+      />
+
+      {/* File Viewer Modal */}
+      <FileViewer
+        fileName={selectedFile}
+        content={fileViewerContent}
+        isOpen={fileViewerOpen}
+        onClose={handleCloseFileViewer}
+      />
     </div>
   )
 }
