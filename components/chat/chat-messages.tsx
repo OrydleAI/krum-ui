@@ -9,7 +9,7 @@ import { formatDistanceToNow } from "date-fns"
 interface Message {
   id: string
   content: string
-  sender: "user" | "analyst" | "pm" | "architect" | "sm" | "system"
+  sender: "user" | "analyst" | "pm" | "ux-expert" | "architect" | "system"
   timestamp: Date
   type?: "message" | "notification"
 }
@@ -21,8 +21,8 @@ interface ChatMessagesProps {
 const agentConfig = {
   analyst: { name: "Analyst", initials: "A", color: "bg-blue-500" },
   pm: { name: "Product Manager", initials: "PM", color: "bg-green-500" },
+  "ux-expert": { name: "UX Expert", initials: "UX", color: "bg-pink-500" },
   architect: { name: "Architect", initials: "AR", color: "bg-purple-500" },
-  sm: { name: "Scrum Master", initials: "SM", color: "bg-orange-500" },
 }
 
 export function ChatMessages({ messages }: ChatMessagesProps) {
