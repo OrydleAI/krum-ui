@@ -1,0 +1,231 @@
+/**
+ * Enhanced useChat Hook for LangGraph Integration
+ * Bridges LangGraph streaming with existing Zustand state management
+ */
+
+'use client';
+
+import { useState, useCallback, useEffect } from 'react';
+import { useLangGraphClient } from '@/providers/langgraph-auth';
+import { useProjectStore, useUIStore, useAgentStore } from '@/lib/stores/app-store';
+import type { AgentRole, ChatConfig } from '@/lib/langgraph/types';
+
+interface ChatMessage {
+  id: string;
+  content: string;
+  sender: 'user' | 'assistant';
+  timestamp: Date;
+  agentType: AgentRole;
+}
+
+interface UseLangGraphChatOptions {
+  agentRole: AgentRole;
+  threadId?: string;
+  onMessage?: (message: ChatMessage) => void;
+  onError?: (error: Error) => void;
+  onStreamStart?: () => void;
+  onStreamEnd?: () => void;
+}
+
+interface UseLangGraphChatReturn {
+  messages: ChatMessage[];
+  isStreaming: boolean;
+  error: string | null;
+  threadId: string | null;
+  sendMessage: (content: string) => Promise<void>;
+  createNewThread: () => Promise<string | null>;
+  clearMessages: () => void;
+  retry: () => Promise<void>;
+}
+
+export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraphChatReturn {
+  const client = useLangGraphClient();
+  const { agentRole, threadId: initialThreadId, onMessage, onError, onStreamStart, onStreamEnd } = options;
+
+  // Local state
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(initialThreadId || null);
+  const [lastMessage, setLastMessage] = useState<string>('');
+
+  // Zustand store integration
+  const addMessage = useProjectStore(state => state.addMessage);
+  const setIsProcessing = useAgentStore(state => state.setIsProcessing);
+  const setCurrentAgent = useUIStore(state => state.setCurrentAgent);
+
+  // Update current agent when role changes (map ux-expert to analyst for now)
+  useEffect(() => {
+    const agentMapping: Record<AgentRole, "analyst" | "pm" | "ux-expert" | "architect"> = {
+      'analyst': 'analyst',
+      'pm': 'pm', 
+      'ux-expert': 'ux-expert',
+      'architect': 'architect'
+    };
+    setCurrentAgent(agentMapping[agentRole]);
+  }, [agentRole, setCurrentAgent]);
+
+  /**
+   * Create a new thread
+   */
+  const createNewThread = useCallback(async (): Promise<string | null> => {
+    if (!client) {
+      setError('LangGraph client not available');
+      return null;
+    }
+
+    try {
+      const thread = await client.createThread({
+        agent_role: agentRole,
+        created_from: 'krum-ai-chat',
+      });
+      
+      const newThreadId = thread.thread_id;
+      setThreadId(newThreadId);
+      setMessages([]);
+      setError(null);
+      
+      return newThreadId;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to create thread';
+      setError(errorMessage);
+      onError?.(err instanceof Error ? err : new Error(errorMessage));
+      return null;
+    }
+  }, [client, agentRole, onError]);
+
+  /**
+   * Send a message and handle streaming response
+   */
+  const sendMessage = useCallback(async (content: string) => {
+    if (!client) {
+      setError('LangGraph client not available');
+      return;
+    }
+
+    let currentThreadId = threadId;
+    
+    // Create thread if none exists
+    if (!currentThreadId) {
+      currentThreadId = await createNewThread();
+      if (!currentThreadId) return;
+    }
+
+    setIsStreaming(true);
+    setError(null);
+    setLastMessage(content);
+    setIsProcessing(true);
+    onStreamStart?.();
+
+    // Add user message immediately (optimistic update)
+    const userMessage: ChatMessage = {
+      content: content,
+      sender: 'user',
+      id: `user-${Date.now()}`,
+      timestamp: new Date(),
+      agentType: agentRole,
+    };
+
+    setMessages(prev => [...prev, userMessage]);
+    addMessage({
+      content: content,
+      sender: 'user',
+      agentType: agentRole,
+    });
+
+    try {
+      const chatConfig: ChatConfig = {
+        agentRole,
+        threadId: currentThreadId,
+        configurable: {},
+      };
+
+      let assistantMessage: ChatMessage = {
+        content: '',
+        sender: 'assistant',
+        id: `assistant-${Date.now()}`,
+        timestamp: new Date(),
+        agentType: agentRole,
+      };
+
+      let isFirstChunk = true;
+
+      // Stream the response
+      for await (const chunk of client.streamChat(currentThreadId, content, chatConfig)) {
+        if (chunk && typeof chunk === 'object') {
+          // Handle different chunk types from LangGraph
+          if ('data' in chunk && chunk.data) {
+            if (isFirstChunk) {
+              // Add assistant message on first chunk
+              setMessages(prev => [...prev, assistantMessage]);
+              addMessage({
+                content: '',
+                sender: 'analyst', // Map to existing sender type
+                agentType: agentRole,
+              });
+              isFirstChunk = false;
+            }
+
+            // Update assistant message content (simplified for now)
+            const chunkContent = typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data);
+            assistantMessage = { ...assistantMessage, content: assistantMessage.content + chunkContent };
+            
+            setMessages(prev => 
+              prev.map(msg => 
+                msg.id === assistantMessage.id 
+                  ? assistantMessage
+                  : msg
+              )
+            );
+
+            onMessage?.(assistantMessage);
+          }
+        }
+      }
+
+      // Final update to Zustand store
+      addMessage({
+        content: assistantMessage.content,
+        sender: 'analyst', // Map to existing sender type
+        agentType: agentRole,
+      });
+
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to send message';
+      setError(errorMessage);
+      onError?.(err instanceof Error ? err : new Error(errorMessage));
+    } finally {
+      setIsStreaming(false);
+      setIsProcessing(false);
+      onStreamEnd?.();
+    }
+  }, [client, threadId, agentRole, createNewThread, onMessage, onError, onStreamStart, onStreamEnd, addMessage, setIsProcessing]);
+
+  /**
+   * Retry last message
+   */
+  const retry = useCallback(async () => {
+    if (lastMessage) {
+      await sendMessage(lastMessage);
+    }
+  }, [lastMessage, sendMessage]);
+
+  /**
+   * Clear messages
+   */
+  const clearMessages = useCallback(() => {
+    setMessages([]);
+    setError(null);
+  }, []);
+
+  return {
+    messages,
+    isStreaming,
+    error,
+    threadId,
+    sendMessage,
+    createNewThread,
+    clearMessages,
+    retry,
+  };
+}
