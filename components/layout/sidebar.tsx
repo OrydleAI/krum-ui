@@ -10,9 +10,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { ThreadHistory } from "@/components/chat/thread-history"
 import { useProjectStore, useUserStore, useUIStore } from "@/lib/stores/app-store"
 import { cn } from "@/lib/utils"
 import { useRouter } from "next/navigation"
+import { parseAsString, useQueryState } from "nuqs"
 
 interface SidebarProps {
   collapsed: boolean
@@ -24,6 +26,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { projects, activeProject, setActiveProject } = useProjectStore()
   const { profile } = useUserStore()
   const { darkMode, setDarkMode } = useUIStore()
+  const [threadId, setThreadId] = useQueryState('thread', parseAsString)
 
   const handleNewProject = () => {
     router.push("/")
@@ -32,6 +35,14 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const handleProjectSelect = (project: any) => {
     setActiveProject(project)
     router.push("/chat")
+  }
+
+  const handleThreadSelect = (newThreadId: string) => {
+    setThreadId(newThreadId)
+  }
+
+  const handleNewThread = () => {
+    setThreadId(null)
   }
 
   return (
@@ -154,6 +165,23 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             ))}
           </motion.div>
         </div>
+
+        {/* Thread History - Phase 4 Addition */}
+        {!collapsed && activeProject && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.3, delay: 0.3 }}
+            className="mt-4"
+          >
+            <ThreadHistory
+              currentThreadId={threadId}
+              onThreadSelect={handleThreadSelect}
+              onNewThread={handleNewThread}
+            />
+          </motion.div>
+        )}
       </div>
 
       {/* User Profile */}

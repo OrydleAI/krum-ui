@@ -12,12 +12,15 @@ import { WorkflowProgress } from "../shared/workflow-progress"
 import { FileTree } from "./file-tree"
 import { FileViewer } from "./file-viewer"
 import { TodoList } from "./todo-list"
+import { SubAgentIndicator } from "./sub-agent-indicator"
+import { SubAgentPanel } from "./sub-agent-panel"
+import { ToolCallBox } from "./tool-call-box"
 import { ScrumTab } from "./scrum-tab"
 import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
 import { useLangGraphChat } from "@/hooks/use-langgraph-chat"
 import { useLangGraphAuth } from "@/providers/langgraph-auth"
 import type { AgentRole } from "@/lib/langgraph/types"
-import type { TodoItem } from "@/lib/types/agent-state"
+import type { TodoItem, SubAgent, ToolCall } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import { parseAsString, useQueryState } from "nuqs"
@@ -39,78 +42,15 @@ export function MainChatInterface() {
   const [isDragging, setIsDragging] = useState(false)
   
   // Files and todos state from agent memory
-  const [agentFiles, setAgentFiles] = useState<Record<string, string>>({
-    // Temporary demo files to test the interface
-    "src/components/Button.tsx": `import React from 'react';
-
-interface ButtonProps {
-  children: React.ReactNode;
-  onClick?: () => void;
-  variant?: 'primary' | 'secondary';
-}
-
-export const Button: React.FC<ButtonProps> = ({ 
-  children, 
-  onClick, 
-  variant = 'primary' 
-}) => {
-  return (
-    <button 
-      onClick={onClick}
-      className={\`btn btn-\${variant}\`}
-    >
-      {children}
-    </button>
-  );
-};`,
-    "README.md": `# Project Setup
-
-This project demonstrates the Deep Agents file system integration.
-
-## Features
-- Real-time file generation from agent memory state
-- Hierarchical file tree display
-- Modal file viewer with syntax highlighting
-- Todo extraction from agent workflows
-
-## Usage
-1. Chat with agents
-2. Files appear in the Files tab
-3. Click files to view content
-4. Check todos at bottom
-`,
-    "package.json": `{
-  "name": "agent-generated-project",
-  "version": "1.0.0",
-  "dependencies": {
-    "react": "^18.0.0",
-    "typescript": "^5.0.0"
-  }
-}`
-  })
-  const [agentTodos, setAgentTodos] = useState<TodoItem[]>([
-    {
-      id: "1",
-      content: "Create user authentication system",
-      status: "in_progress",
-      createdAt: new Date()
-    },
-    {
-      id: "2", 
-      content: "Design database schema",
-      status: "pending",
-      createdAt: new Date()
-    },
-    {
-      id: "3",
-      content: "Set up CI/CD pipeline", 
-      status: "completed",
-      createdAt: new Date()
-    }
-  ])
+  const [agentFiles, setAgentFiles] = useState<Record<string, string>>({})
+  const [agentTodos, setAgentTodos] = useState<TodoItem[]>([])
+  const [agentSubAgents, setAgentSubAgents] = useState<SubAgent[]>([])
+  const [agentToolCalls, setAgentToolCalls] = useState<ToolCall[]>([])
   const [selectedFile, setSelectedFile] = useState<string>("")
   const [fileViewerOpen, setFileViewerOpen] = useState(false)
   const [fileViewerContent, setFileViewerContent] = useState("")
+  const [selectedSubAgent, setSelectedSubAgent] = useState<SubAgent | null>(null)
+  const [subAgentPanelOpen, setSubAgentPanelOpen] = useState(false)
 
   // LangGraph chat integration with file and todo extraction
   const {
@@ -120,6 +60,8 @@ This project demonstrates the Deep Agents file system integration.
     threadId: currentThreadId,
     files,
     todos,
+    subAgents,
+    toolCalls,
     sendMessage,
     createNewThread,
     clearMessages,
@@ -163,6 +105,28 @@ This project demonstrates the Deep Agents file system integration.
         toast({
           title: "Tasks Updated",
           description: `${activeTodos} active task(s). Check the task list below!`,
+        })
+      }
+    },
+    onSubAgentsUpdate: (newSubAgents: SubAgent[]) => {
+      setAgentSubAgents(newSubAgents)
+      // Notify user of sub-agent activity
+      const activeSubAgents = newSubAgents.filter(sa => sa.status === "active").length
+      if (activeSubAgents > 0) {
+        toast({
+          title: "Sub-Agents Active",
+          description: `${activeSubAgents} sub-agent(s) are working...`,
+        })
+      }
+    },
+    onToolCallsUpdate: (newToolCalls: ToolCall[]) => {
+      setAgentToolCalls(newToolCalls)
+      // Notify user of tool executions
+      const pendingTools = newToolCalls.filter(tc => tc.status === "pending").length
+      if (pendingTools > 0) {
+        toast({
+          title: "Tools Executing",
+          description: `${pendingTools} tool(s) are running...`,
         })
       }
     },
@@ -256,6 +220,16 @@ This project demonstrates the Deep Agents file system integration.
     setFileViewerOpen(false)
     setSelectedFile("")
     setFileViewerContent("")
+  }
+
+  const handleSubAgentSelect = (subAgent: SubAgent) => {
+    setSelectedSubAgent(subAgent)
+    setSubAgentPanelOpen(true)
+  }
+
+  const handleCloseSubAgentPanel = () => {
+    setSubAgentPanelOpen(false)
+    setSelectedSubAgent(null)
   }
 
   const handleAgentChange = (agent: string) => {

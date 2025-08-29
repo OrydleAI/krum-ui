@@ -10,7 +10,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useLangGraphClient } from '@/providers/langgraph-auth';
 import { useProjectStore, useUIStore, useAgentStore } from '@/lib/stores/app-store';
 import type { AgentRole, ChatConfig } from '@/lib/langgraph/types';
-import type { TodoItem, AgentStateUpdate } from '@/lib/types/agent-state';
+import type { TodoItem, AgentStateUpdate, SubAgent, ToolCall } from '@/lib/types/agent-state';
 
 interface ChatMessage {
   id: string;
@@ -29,6 +29,8 @@ interface UseLangGraphChatOptions {
   onStreamEnd?: () => void;
   onFilesUpdate?: (files: Record<string, string>) => void;
   onTodosUpdate?: (todos: TodoItem[]) => void;
+  onSubAgentsUpdate?: (subAgents: SubAgent[]) => void;
+  onToolCallsUpdate?: (toolCalls: ToolCall[]) => void;
 }
 
 interface UseLangGraphChatReturn {
@@ -38,6 +40,8 @@ interface UseLangGraphChatReturn {
   threadId: string | null;
   files: Record<string, string>;
   todos: TodoItem[];
+  subAgents: SubAgent[];
+  toolCalls: ToolCall[];
   sendMessage: (content: string) => Promise<void>;
   createNewThread: () => Promise<string | null>;
   clearMessages: () => void;
@@ -46,7 +50,7 @@ interface UseLangGraphChatReturn {
 
 export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraphChatReturn {
   const client = useLangGraphClient();
-  const { agentRole, threadId: initialThreadId, onMessage, onError, onStreamStart, onStreamEnd, onFilesUpdate, onTodosUpdate } = options;
+  const { agentRole, threadId: initialThreadId, onMessage, onError, onStreamStart, onStreamEnd, onFilesUpdate, onTodosUpdate, onSubAgentsUpdate, onToolCallsUpdate } = options;
 
   // Local state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -56,6 +60,8 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
   const [lastMessage, setLastMessage] = useState<string>('');
   const [files, setFiles] = useState<Record<string, string>>({});
   const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [subAgents, setSubAgents] = useState<SubAgent[]>([]);
+  const [toolCalls, setToolCalls] = useState<ToolCall[]>([]);
 
   // Zustand store integration
   const addMessage = useProjectStore(state => state.addMessage);
@@ -64,7 +70,7 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
 
   /**
    * Handle state updates from agent following Deep Agents pattern
-   * Extracts files and todos from nodeData in real-time
+   * Extracts files, todos, sub-agents, and tool calls from nodeData in real-time
    */
   const handleUpdateEvent = useCallback(
     (data: AgentStateUpdate) => {
@@ -86,9 +92,27 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
             return newTodos;
           });
         }
+
+        // Extract sub-agents from agent execution
+        if (nodeData?.subAgents) {
+          setSubAgents(prevSubAgents => {
+            const newSubAgents = nodeData.subAgents || [];
+            onSubAgentsUpdate?.(newSubAgents);
+            return newSubAgents;
+          });
+        }
+
+        // Extract tool calls from agent actions
+        if (nodeData?.toolCalls) {
+          setToolCalls(prevToolCalls => {
+            const newToolCalls = nodeData.toolCalls || [];
+            onToolCallsUpdate?.(newToolCalls);
+            return newToolCalls;
+          });
+        }
       });
     },
-    [onFilesUpdate, onTodosUpdate],
+    [onFilesUpdate, onTodosUpdate, onSubAgentsUpdate, onToolCallsUpdate],
   );
 
   // Update current agent when role changes (map ux-expert to analyst for now)
@@ -260,6 +284,8 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
     setError(null);
     setFiles({});
     setTodos([]);
+    setSubAgents([]);
+    setToolCalls([]);
   }, []);
 
   return {
@@ -269,6 +295,8 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
     threadId,
     files,
     todos,
+    subAgents,
+    toolCalls,
     sendMessage,
     createNewThread,
     clearMessages,
