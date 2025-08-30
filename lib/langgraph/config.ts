@@ -4,12 +4,12 @@
  */
 
 export const langGraphConfig = {
-  // API Configuration
-  apiUrl: process.env.LANGGRAPH_API_URL || 'http://localhost:2024',
-  apiKey: process.env.LANGGRAPH_API_KEY,
+  // API Configuration  
+  apiUrl: process.env.NEXT_PUBLIC_LANGGRAPH_DEPLOYMENT_URL || 'http://localhost:2024',
+  // No API key required for Deep Agents pattern
   
   // Agent Configuration
-  defaultAgentId: process.env.LANGGRAPH_AGENT_ID || 'agent',
+  defaultAgentId: process.env.NEXT_PUBLIC_LANGGRAPH_AGENT_ID || 'agent',
   
   // Agent role mappings for Krum AI
   agentRoles: {
@@ -37,7 +37,7 @@ export type AgentRole = keyof typeof langGraphConfig.agentRoles;
  * Validate required environment variables
  */
 export function validateConfig() {
-  const required = ['LANGGRAPH_API_URL'];
+  const required = ['NEXT_PUBLIC_LANGGRAPH_DEPLOYMENT_URL'];
   const missing = required.filter(key => !process.env[key]);
   
   if (missing.length > 0) {

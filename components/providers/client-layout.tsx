@@ -4,6 +4,7 @@ import type React from "react"
 import { useUIStore } from "@/lib/stores/app-store"
 import { useEffect } from "react"
 import { LangGraphAuthProvider } from "@/providers/langgraph-auth"
+import { NuqsAdapter } from "nuqs/adapters/next/app"
 
 interface ClientLayoutProps {
   children: React.ReactNode
@@ -21,8 +22,10 @@ export function ClientLayout({ children }: ClientLayoutProps) {
   }, [darkMode])
 
   return (
-    <LangGraphAuthProvider>
-      {children}
-    </LangGraphAuthProvider>
+    <NuqsAdapter>
+      <LangGraphAuthProvider>
+        {children}
+      </LangGraphAuthProvider>
+    </NuqsAdapter>
   )
 }

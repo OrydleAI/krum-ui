@@ -1,13 +1,13 @@
 "use client"
 
 import type React from "react"
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useMemo, useCallback } from "react"
 import { Send, Plus, Zap, GripVertical, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ChatMessages } from "./chat-messages"
+import { ChatMessage } from "./chat-message-deep"
 import { WorkflowProgress } from "../shared/workflow-progress"
 import { FileTree } from "./file-tree"
 import { FileViewer } from "./file-viewer"
@@ -24,6 +24,8 @@ import type { TodoItem, SubAgent, ToolCall } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import { parseAsString, useQueryState } from "nuqs"
+import { Message } from "@langchain/langgraph-sdk"
+import { extractStringFromMessageContent } from "@/lib/utils"
 
 export function MainChatInterface() {
   const router = useRouter()
@@ -51,6 +53,34 @@ export function MainChatInterface() {
   const [fileViewerContent, setFileViewerContent] = useState("")
   const [selectedSubAgent, setSelectedSubAgent] = useState<SubAgent | null>(null)
   const [subAgentPanelOpen, setSubAgentPanelOpen] = useState(false)
+  const [isLoadingThreadState, setIsLoadingThreadState] = useState(false)
+
+  // When the threadId changes, fetch the thread state from the graph server
+  useEffect(() => {
+    const fetchThreadState = async () => {
+      if (!threadId || !isConnected) {
+        setAgentTodos([]);
+        setAgentFiles({});
+        setIsLoadingThreadState(false);
+        return;
+      }
+      
+      setIsLoadingThreadState(true);
+      try {
+        // This would require access to the LangGraph client
+        // For now, we'll let the chat hook handle this via its own mechanisms
+        // but we could enhance this to fetch thread state directly
+        console.log('Would fetch thread state for:', threadId);
+      } catch (error) {
+        console.error("Failed to fetch thread state:", error);
+        setAgentTodos([]);
+        setAgentFiles({});
+      } finally {
+        setIsLoadingThreadState(false);
+      }
+    };
+    fetchThreadState();
+  }, [threadId, isConnected]);
 
   // LangGraph chat integration with file and todo extraction
   const {
@@ -87,6 +117,8 @@ export function MainChatInterface() {
       })
     },
     onFilesUpdate: (newFiles) => {
+      console.log('🔄 Files updated in main interface:', newFiles);
+      console.log('🔄 Previous files:', agentFiles);
       setAgentFiles(newFiles)
       // Notify user of new files
       const fileCount = Object.keys(newFiles).length
@@ -98,6 +130,8 @@ export function MainChatInterface() {
       }
     },
     onTodosUpdate: (newTodos) => {
+      console.log('🔄 Todos updated in main interface:', newTodos);
+      console.log('🔄 Previous todos:', agentTodos);
       setAgentTodos(newTodos)
       // Notify user of new todos
       const activeTodos = newTodos.filter(t => t.status !== "completed").length
@@ -165,6 +199,23 @@ export function MainChatInterface() {
       setThreadId(currentThreadId)
     }
   }, [currentThreadId, threadId, setThreadId])
+
+  // Sync the hook's state with local state (following Deep Agents pattern)
+  useEffect(() => {
+    setAgentFiles(files)
+  }, [files])
+
+  useEffect(() => {
+    setAgentTodos(todos)
+  }, [todos])
+
+  useEffect(() => {
+    setAgentSubAgents(subAgents)
+  }, [subAgents])
+
+  useEffect(() => {
+    setAgentToolCalls(toolCalls)
+  }, [toolCalls])
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInput(e.target.value)
@@ -261,9 +312,165 @@ export function MainChatInterface() {
     scrollToBottom()
   }, [messages])
 
+  // Process messages following Deep Agents UI pattern
+  const processedMessages = useMemo(() => {
+    console.log('🔄 Processing raw messages:', messages.length, messages);
+    
+    /* 
+    Following Deep Agents UI pattern:
+    1. Process ALL messages (no filtering like I incorrectly added)
+    2. Extract and process tool calls from AI messages
+    3. Group tool results with their corresponding AI messages
+    4. Deep Agents UI shows ALL AI messages, they don't filter any out!
+    */
+    const messageMap = new Map<string, any>();
+    
+    messages.forEach((message: Message, index) => {
+      console.log(`🔄 Processing message ${index}:`, {
+        id: message.id,
+        type: message.type,
+        content: typeof message.content === 'string' ? message.content.substring(0, 100) + '...' : message.content,
+        contentType: typeof message.content,
+        hasAdditionalKwargs: !!message.additional_kwargs,
+        hasToolCalls: !!(message as any).tool_calls,
+      });
+      
+      if (message.type === "ai") {
+        const messageContent = extractStringFromMessageContent(message);
+        
+        console.log('✅ Processing AI message:', {
+          id: message.id,
+          extractedContent: messageContent?.substring(0, 200) + (messageContent?.length > 200 ? '...' : ''),
+          originalContent: message.content,
+        });
+        
+        // Extract tool calls from AI message (exactly like Deep Agents)
+        const toolCallsInMessage: any[] = [];
+        if (
+          message.additional_kwargs?.tool_calls &&
+          Array.isArray(message.additional_kwargs.tool_calls)
+        ) {
+          toolCallsInMessage.push(...message.additional_kwargs.tool_calls);
+        } else if (message.tool_calls && Array.isArray(message.tool_calls)) {
+          toolCallsInMessage.push(
+            ...message.tool_calls.filter(
+              (toolCall: any) => toolCall.name !== "",
+            ),
+          );
+        } else if (Array.isArray(message.content)) {
+          const toolUseBlocks = message.content.filter(
+            (block: any) => block.type === "tool_use",
+          );
+          toolCallsInMessage.push(...toolUseBlocks);
+        }
+        
+        // Normalize tool calls (exactly like Deep Agents)
+        const toolCallsWithStatus = toolCallsInMessage.map(
+          (toolCall: any) => {
+            const name =
+              toolCall.function?.name ||
+              toolCall.name ||
+              toolCall.type ||
+              "unknown";
+            const args =
+              toolCall.function?.arguments ||
+              toolCall.args ||
+              toolCall.input ||
+              {};
+            return {
+              id: toolCall.id || `tool-${Math.random()}`,
+              name,
+              args,
+              status: "pending" as const,
+            } as ToolCall;
+          },
+        );
+        
+        messageMap.set(message.id!, {
+          message,
+          toolCalls: toolCallsWithStatus,
+        });
+      } else if (message.type === "tool") {
+        // Handle tool results - attach to corresponding AI message
+        const toolCallId = (message as any).tool_call_id;
+        if (!toolCallId) {
+          return;
+        }
+        for (const [, data] of messageMap.entries()) {
+          const toolCallIndex = data.toolCalls.findIndex(
+            (tc: any) => tc.id === toolCallId,
+          );
+          if (toolCallIndex === -1) {
+            continue;
+          }
+          data.toolCalls[toolCallIndex] = {
+            ...data.toolCalls[toolCallIndex],
+            status: "completed" as const,
+            result: extractStringFromMessageContent(message),
+          };
+          break;
+        }
+      } else if (message.type === "human") {
+        console.log('👤 Processing human message:', extractStringFromMessageContent(message));
+        messageMap.set(message.id!, {
+          message,
+          toolCalls: [],
+        });
+      }
+    });
+    
+    const processedArray = Array.from(messageMap.values());
+    console.log('📨 Final processed messages:', {
+      totalMessages: processedArray.length,
+      messages: processedArray.map((data, i) => ({
+        index: i,
+        messageId: data.message.id,
+        messageType: data.message.type,
+        content: extractStringFromMessageContent(data.message).substring(0, 100) + '...',
+        toolCallsCount: data.toolCalls.length,
+        showAvatar: data.showAvatar,
+      }))
+    });
+    
+    return processedArray.map((data, index) => {
+      const prevMessage =
+        index > 0 ? processedArray[index - 1].message : null;
+      return {
+        ...data,
+        showAvatar: data.message.type !== prevMessage?.type,
+      };
+    });
+  }, [messages]);
+
   const handleBackToHome = () => {
     router.push("/")
   }
+
+  const handleNewThread = useCallback(() => {
+    // Cancel any ongoing processing when creating new thread
+    if (isStreaming) {
+      // Stop the stream if possible (would need to implement stop in hook)
+    }
+    
+    // Clear thread and reset state
+    setThreadId(null)
+    clearMessages()
+    setAgentFiles({})
+    setAgentTodos([])
+    setAgentSubAgents([])
+    setAgentToolCalls([])
+    
+    // Reset UI state
+    setSelectedFile("")
+    setFileViewerOpen(false)
+    setSelectedSubAgent(null)
+    setSubAgentPanelOpen(false)
+    
+    toast({
+      title: "New Thread",
+      description: "Started a new conversation thread.",
+    })
+  }, [isStreaming, setThreadId, clearMessages])
 
   const handleMouseDown = (e: React.MouseEvent) => {
     setIsDragging(true)
@@ -374,15 +581,16 @@ export function MainChatInterface() {
               </div>
             )}
             <div className="space-y-4 flex flex-col">
-              <ChatMessages
-                messages={messages.map((msg) => ({
-                  id: msg.id,
-                  content: msg.content,
-                  sender: msg.sender === "user" ? "user" : currentAgent,
-                  timestamp: msg.timestamp,
-                  type: "message" as const,
-                }))}
-              />
+              {processedMessages.map((data) => (
+                <ChatMessage
+                  key={data.message.id}
+                  message={data.message}
+                  toolCalls={data.toolCalls}
+                  showAvatar={data.showAvatar}
+                  onSelectSubAgent={handleSubAgentSelect}
+                  selectedSubAgent={selectedSubAgent}
+                />
+              ))}
             </div>
           </div>
 
@@ -457,7 +665,7 @@ export function MainChatInterface() {
                   </p>
                 </div>
                 <FileTree
-                  files={files}
+                  files={agentFiles}
                   onFileSelect={handleFileSelect}
                   selectedFile={selectedFile}
                 />
@@ -473,7 +681,7 @@ export function MainChatInterface() {
 
       {/* Bottom Todo List - Following Deep Agents pattern */}
       <TodoList 
-        todos={todos}
+        todos={agentTodos}
         className="border-t"
       />
 

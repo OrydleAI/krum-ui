@@ -22,7 +22,7 @@ export class LangGraphClient {
 
     this.client = new Client({
       apiUrl: langGraphConfig.apiUrl,
-      apiKey: langGraphConfig.apiKey,
+      // No API key needed for Deep Agents pattern
     });
   }
 

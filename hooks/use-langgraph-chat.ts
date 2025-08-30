@@ -6,24 +6,20 @@
 
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useStream } from "@langchain/langgraph-sdk/react";
+import { type Message } from "@langchain/langgraph-sdk";
 import { useLangGraphClient } from '@/providers/langgraph-auth';
 import { useProjectStore, useUIStore, useAgentStore } from '@/lib/stores/app-store';
 import type { AgentRole, ChatConfig } from '@/lib/langgraph/types';
 import type { TodoItem, AgentStateUpdate, SubAgent, ToolCall } from '@/lib/types/agent-state';
-
-interface ChatMessage {
-  id: string;
-  content: string;
-  sender: 'user' | 'assistant';
-  timestamp: Date;
-  agentType: AgentRole;
-}
+import { extractStringFromMessageContent } from '@/lib/utils';
+import { v4 as uuidv4 } from "uuid";
 
 interface UseLangGraphChatOptions {
   agentRole: AgentRole;
   threadId?: string;
-  onMessage?: (message: ChatMessage) => void;
+  onMessage?: (message: Message) => void;
   onError?: (error: Error) => void;
   onStreamStart?: () => void;
   onStreamEnd?: () => void;
@@ -34,7 +30,7 @@ interface UseLangGraphChatOptions {
 }
 
 interface UseLangGraphChatReturn {
-  messages: ChatMessage[];
+  messages: Message[];
   isStreaming: boolean;
   error: string | null;
   threadId: string | null;
@@ -53,7 +49,7 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
   const { agentRole, threadId: initialThreadId, onMessage, onError, onStreamStart, onStreamEnd, onFilesUpdate, onTodosUpdate, onSubAgentsUpdate, onToolCallsUpdate } = options;
 
   // Local state
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(initialThreadId || null);
@@ -69,14 +65,41 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
   const setCurrentAgent = useUIStore(state => state.setCurrentAgent);
 
   /**
+   * Create a human message (user message)
+   */
+  const createHumanMessage = useCallback((content: string): Message => {
+    return {
+      id: `human-${Date.now()}`,
+      type: 'human',
+      content,
+    };
+  }, []);
+
+  /**
+   * Create an AI message (assistant message)
+   */
+  const createAIMessage = useCallback((content: string = ''): Message => {
+    return {
+      id: `ai-${Date.now()}`,
+      type: 'ai', 
+      content,
+    };
+  }, []);
+
+  /**
    * Handle state updates from agent following Deep Agents pattern
    * Extracts files, todos, sub-agents, and tool calls from nodeData in real-time
    */
   const handleUpdateEvent = useCallback(
     (data: AgentStateUpdate) => {
-      Object.entries(data).forEach(([_, nodeData]) => {
+      console.log('🔄 Agent state update received:', data);
+      
+      Object.entries(data).forEach(([nodeId, nodeData]) => {
+        console.log(`📦 Processing node ${nodeId}:`, nodeData);
+        
         // Extract files from agent memory state
         if (nodeData?.files) {
+          console.log('📁 Files update:', nodeData.files);
           setFiles(prevFiles => {
             const newFiles = { ...prevFiles, ...nodeData.files };
             onFilesUpdate?.(newFiles);
@@ -85,27 +108,43 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
         }
 
         // Extract todos from agent workflows
-        if (nodeData?.todos) {
+        if (nodeData?.todos || nodeData?.todo_list || nodeData?.todoList) {
+          const todoData = nodeData.todos || nodeData.todo_list || nodeData.todoList;
+          console.log('✅ Todos update:', todoData);
           setTodos(prevTodos => {
-            const newTodos = nodeData.todos || [];
+            const newTodos = Array.isArray(todoData) ? todoData : [];
+            onTodosUpdate?.(newTodos);
+            return newTodos;
+          });
+        }
+
+        // Also check for todo updates in different formats (following Deep Agents pattern)
+        if (nodeData?.memory && nodeData.memory.todos) {
+          console.log('✅ Memory todos update:', nodeData.memory.todos);
+          setTodos(prevTodos => {
+            const newTodos = nodeData.memory.todos || [];
             onTodosUpdate?.(newTodos);
             return newTodos;
           });
         }
 
         // Extract sub-agents from agent execution
-        if (nodeData?.subAgents) {
+        if (nodeData?.subAgents || nodeData?.sub_agents) {
+          const subAgentData = nodeData.subAgents || nodeData.sub_agents;
+          console.log('🤖 Sub-agents update:', subAgentData);
           setSubAgents(prevSubAgents => {
-            const newSubAgents = nodeData.subAgents || [];
+            const newSubAgents = subAgentData || [];
             onSubAgentsUpdate?.(newSubAgents);
             return newSubAgents;
           });
         }
 
         // Extract tool calls from agent actions
-        if (nodeData?.toolCalls) {
+        if (nodeData?.toolCalls || nodeData?.tool_calls) {
+          const toolCallData = nodeData.toolCalls || nodeData.tool_calls;
+          console.log('🛠️ Tool calls update:', toolCallData);
           setToolCalls(prevToolCalls => {
-            const newToolCalls = nodeData.toolCalls || [];
+            const newToolCalls = toolCallData || [];
             onToolCallsUpdate?.(newToolCalls);
             return newToolCalls;
           });
@@ -179,13 +218,7 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
     onStreamStart?.();
 
     // Add user message immediately (optimistic update)
-    const userMessage: ChatMessage = {
-      content: content,
-      sender: 'user',
-      id: `user-${Date.now()}`,
-      timestamp: new Date(),
-      agentType: agentRole,
-    };
+    const userMessage = createHumanMessage(content);
 
     setMessages(prev => [...prev, userMessage]);
     addMessage({
@@ -201,40 +234,75 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
         configurable: {},
       };
 
-      let assistantMessage: ChatMessage = {
-        content: '',
-        sender: 'assistant',
-        id: `assistant-${Date.now()}`,
-        timestamp: new Date(),
-        agentType: agentRole,
-      };
-
+      let assistantMessage = createAIMessage();
       let isFirstChunk = true;
 
       // Stream the response
       for await (const chunk of client.streamChat(currentThreadId, content, chatConfig)) {
+        console.log('📡 Raw stream chunk received:', {
+          chunkType: typeof chunk,
+          isArray: Array.isArray(chunk),
+          chunkPreview: JSON.stringify(chunk).substring(0, 200) + '...',
+        });
+
         if (chunk && typeof chunk === 'object') {
-          // Handle state updates from agent memory following Deep Agents pattern
-          if ('data' in chunk && chunk.data) {
-            // Check if this is an agent state update
+          // Handle LangGraph stream chunks - can be [messageChunk, metadata] tuples or direct chunks
+          let messageContent = '';
+          
+          // Handle different chunk formats from LangGraph
+          if (Array.isArray(chunk) && chunk.length >= 2) {
+            console.log('📡 Processing tuple format chunk');
+            // [messageChunk, metadata] tuple format for messages stream mode
+            const [messageChunk, metadata] = chunk;
+            if (messageChunk && typeof messageChunk === 'object' && 'content' in messageChunk && typeof messageChunk.content === 'string') {
+              messageContent = messageChunk.content;
+            }
+          } else if ('data' in chunk && chunk.data) {
+            // Handle state updates from agent memory following Deep Agents pattern
             if (typeof chunk.data === 'object' && chunk.data !== null) {
               handleUpdateEvent(chunk.data as AgentStateUpdate);
             }
 
-            if (isFirstChunk) {
-              // Add assistant message on first chunk
-              setMessages(prev => [...prev, assistantMessage]);
-              addMessage({
-                content: '',
-                sender: 'analyst', // Map to existing sender type
-                agentType: agentRole,
-              });
-              isFirstChunk = false;
+            // Extract message content from different chunk.data formats
+            if ('messages' in chunk.data && Array.isArray(chunk.data.messages)) {
+              // Extract content from messages array
+              for (const message of chunk.data.messages) {
+                if (message && typeof message === 'object' && 'content' in message && typeof message.content === 'string') {
+                  messageContent += message.content;
+                }
+              }
+            } else if ('content' in chunk.data && typeof chunk.data.content === 'string') {
+              // Direct content field
+              messageContent = chunk.data.content;
+            } else if (Array.isArray(chunk.data)) {
+              // Handle direct array of messages
+              for (const message of chunk.data) {
+                if (message && typeof message === 'object' && 'content' in message && typeof message.content === 'string') {
+                  messageContent += message.content;
+                }
+              }
+            } else if (typeof chunk.data === 'string') {
+              messageContent = chunk.data;
             }
+          } else if ('content' in chunk && typeof chunk.content === 'string') {
+            // Direct message chunk with content
+            messageContent = chunk.content;
+          }
 
-            // Update assistant message content (simplified for now)
-            const chunkContent = typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data);
-            assistantMessage = { ...assistantMessage, content: assistantMessage.content + chunkContent };
+          // Update assistant message if we have content
+          if (messageContent && isFirstChunk) {
+            // Add assistant message on first chunk with content
+            setMessages(prev => [...prev, assistantMessage]);
+            addMessage({
+              content: '',
+              sender: 'analyst', // Map to existing sender type
+              agentType: agentRole,
+            });
+            isFirstChunk = false;
+          }
+
+          if (messageContent) {
+            assistantMessage = { ...assistantMessage, content: (assistantMessage.content || '') + messageContent };
             
             setMessages(prev => 
               prev.map(msg => 
@@ -251,7 +319,7 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
 
       // Final update to Zustand store
       addMessage({
-        content: assistantMessage.content,
+        content: extractStringFromMessageContent(assistantMessage),
         sender: 'analyst', // Map to existing sender type
         agentType: agentRole,
       });
@@ -289,7 +357,24 @@ export function useLangGraphChat(options: UseLangGraphChatOptions): UseLangGraph
   }, []);
 
   return {
-    messages,
+    messages: useMemo(() => {
+      console.log('🎯 useLangGraphChat returning messages:', {
+        count: messages.length,
+        messageTypes: messages.map(m => m.type),
+        messageIds: messages.map(m => m.id),
+        messageContentPreviews: messages.map(m => ({
+          id: m.id,
+          type: m.type,
+          contentType: typeof m.content,
+          contentPreview: typeof m.content === 'string' 
+            ? m.content.substring(0, 100) + '...'
+            : Array.isArray(m.content) 
+              ? `Array[${m.content.length}]: ${JSON.stringify(m.content).substring(0, 100)}...`
+              : m.content
+        }))
+      });
+      return messages;
+    }, [messages]),
     isStreaming,
     error,
     threadId,
