@@ -5,68 +5,119 @@
 
 "use client"
 
-import React, { useState } from "react"
+import React, { useState, useEffect, useCallback, useMemo } from "react"
 import { formatDistanceToNow } from "date-fns"
-import { Search, Plus, MessageSquare, Clock, User } from "lucide-react"
+import { Search, MessageSquare, Clock, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Badge } from "@/components/ui/badge"
-import { useLangGraphStore } from "@/lib/stores/langgraph-store"
-import { useLangGraphAuth } from "@/providers/langgraph-auth"
+import { createClient } from "@/lib/langgraph/client"
+import { useAuthContext } from "@/providers/langgraph-auth"
+import { getConfig } from "@/lib/langgraph/config"
+import { extractStringFromMessageContent } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
-import type { AgentRole } from "@/lib/langgraph/types"
 
 interface ThreadHistoryProps {
   onThreadSelect: (threadId: string) => void
-  onNewThread: () => void
   currentThreadId?: string | null
 }
 
-export function ThreadHistory({ onThreadSelect, onNewThread, currentThreadId }: ThreadHistoryProps) {
-  const { toast } = useToast()
-  const { isConnected, client } = useLangGraphAuth()
-  const { threads, activeThreadId, setActiveThread } = useLangGraphStore()
-  const [searchQuery, setSearchQuery] = useState("")
-  const [isLoading, setIsLoading] = useState(false)
+interface Thread {
+  id: string
+  title: string
+  createdAt: Date
+  updatedAt: Date
+}
 
-  // Filter threads based on search query
-  const filteredThreads = threads.filter(thread => 
-    thread.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    thread.agent_role.toLowerCase().includes(searchQuery.toLowerCase())
-  )
+export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistoryProps) {
+  const { toast } = useToast()
+  const { session } = useAuthContext()
+  const [threads, setThreads] = useState<Thread[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [searchQuery, setSearchQuery] = useState("")
+  const deployment = useMemo(() => getConfig(), [])
+
+  const fetchThreads = useCallback(async () => {
+    if (!deployment?.deploymentUrl || !session?.accessToken) return
+    setIsLoading(true)
+    try {
+      const client = createClient(session.accessToken)
+      const response = await client.threads.search({
+        limit: 30,
+        sortBy: "created_at",
+        sortOrder: "desc",
+      })
+      const threadList: Thread[] = response.map((thread: any) => {
+        let displayContent = `Thread ${thread.thread_id.slice(0, 8)}`
+        try {
+          if (
+            thread.values &&
+            typeof thread.values === "object" &&
+            "messages" in thread.values
+          ) {
+            const messages = (thread.values as any).messages
+            if (Array.isArray(messages) && messages.length > 0) {
+              displayContent = extractStringFromMessageContent(messages[0])
+            }
+          }
+        } catch (error) {
+          console.warn(
+            `Failed to get first message for thread ${thread.thread_id}:`,
+            error,
+          )
+        }
+        return {
+          id: thread.thread_id,
+          title: displayContent,
+          createdAt: new Date(thread.created_at),
+          updatedAt: new Date(thread.updated_at || thread.created_at),
+        } as Thread
+      })
+      setThreads(
+        threadList.sort(
+          (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
+        ),
+      )
+    } catch (error) {
+      console.error("Failed to fetch threads:", error)
+    } finally {
+      setIsLoading(false)
+    }
+  }, [deployment?.deploymentUrl, session?.accessToken])
+
+  useEffect(() => {
+    fetchThreads()
+  }, [fetchThreads, currentThreadId])
+
+  const groupedThreads = useMemo(() => {
+    const groups: Record<string, Thread[]> = {
+      today: [],
+      yesterday: [],
+      week: [],
+      older: [],
+    }
+    const now = new Date()
+    threads.forEach((thread) => {
+      const diff = now.getTime() - thread.updatedAt.getTime()
+      const days = Math.floor(diff / (1000 * 60 * 60 * 24))
+      if (days === 0) groups.today.push(thread)
+      else if (days === 1) groups.yesterday.push(thread)
+      else if (days < 7) groups.week.push(thread)
+      else groups.older.push(thread)
+    })
+    return groups
+  }, [threads])
+
+  const filteredThreads = useMemo(() => {
+    if (!searchQuery) return threads
+    return threads.filter(thread =>
+      thread.title.toLowerCase().includes(searchQuery.toLowerCase())
+    )
+  }, [threads, searchQuery])
 
   const handleThreadClick = (threadId: string) => {
-    setActiveThread(threadId)
     onThreadSelect(threadId)
-  }
-
-  const handleNewThread = () => {
-    onNewThread()
-    toast({
-      title: "New Thread",
-      description: "Starting fresh conversation...",
-    })
-  }
-
-  const getAgentColor = (role: AgentRole) => {
-    const colors = {
-      analyst: "bg-blue-500",
-      pm: "bg-green-500",
-      "ux-expert": "bg-pink-500",
-      architect: "bg-purple-500",
-    }
-    return colors[role] || "bg-gray-500"
-  }
-
-  const getAgentLabel = (role: AgentRole) => {
-    const labels = {
-      analyst: "Analyst",
-      pm: "PM",
-      "ux-expert": "UX Expert",
-      architect: "Architect",
-    }
-    return labels[role] || role
   }
 
   return (
@@ -75,87 +126,104 @@ export function ThreadHistory({ onThreadSelect, onNewThread, currentThreadId }: 
       <div className="p-4 border-b">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-semibold text-sm">Chat History</h3>
-          <Button
-            onClick={handleNewThread}
-            size="sm"
-            variant="ghost"
-            disabled={!isConnected}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
         </div>
         
         {/* Search */}
         <div className="relative">
-          <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder="Search conversations..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8 h-8 text-sm"
+            className="pl-9 h-8 text-sm"
           />
         </div>
       </div>
 
       {/* Connection Status */}
-      {!isConnected && (
+      {!session?.accessToken && (
         <div className="p-4 text-center text-sm text-muted-foreground">
-          <div className="animate-pulse">Connecting to LangGraph...</div>
+          <div className="animate-pulse">Connecting...</div>
         </div>
       )}
 
       {/* Thread List */}
       <ScrollArea className="flex-1">
         <div className="p-2 space-y-1">
-          {filteredThreads.length === 0 ? (
+          {isLoading ? (
+            <div className="p-4 text-center text-sm text-muted-foreground">
+              Loading threads...
+            </div>
+          ) : filteredThreads.length === 0 ? (
             <div className="p-4 text-center text-muted-foreground text-sm">
               {searchQuery ? "No conversations found" : "No conversations yet"}
             </div>
-          ) : (
+          ) : searchQuery ? (
+            // Show filtered results without grouping when searching
             filteredThreads.map((thread) => (
-              <div
+              <ThreadItem
                 key={thread.id}
+                thread={thread}
+                isActive={currentThreadId === thread.id}
                 onClick={() => handleThreadClick(thread.id)}
-                className={`
-                  p-3 rounded-lg cursor-pointer transition-all hover:bg-muted/50
-                  ${(currentThreadId === thread.id || activeThreadId === thread.id) 
-                    ? 'bg-primary/10 border border-primary/20' 
-                    : 'hover:bg-muted'
-                  }
-                `}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    {/* Thread Title */}
-                    <div className="font-medium text-sm truncate">
-                      {thread.title || `${getAgentLabel(thread.agent_role)} Chat`}
-                    </div>
-                    
-                    {/* Agent Badge */}
-                    <div className="flex items-center gap-2 mt-1">
-                      <Badge
-                        variant="secondary"
-                        className={`${getAgentColor(thread.agent_role)} text-white text-xs px-2 py-0`}
-                      >
-                        {getAgentLabel(thread.agent_role)}
-                      </Badge>
-                      
-                      {/* Message Count */}
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <MessageSquare className="h-3 w-3" />
-                        {thread.message_count}
-                      </div>
-                    </div>
-                  </div>
-                  
-                  {/* Timestamp */}
-                  <div className="text-xs text-muted-foreground flex items-center gap-1">
-                    <Clock className="h-3 w-3" />
-                    {formatDistanceToNow(new Date(thread.updated_at), { addSuffix: true })}
-                  </div>
-                </div>
-              </div>
+              />
             ))
+          ) : (
+            // Show grouped threads when not searching
+            <>
+              {groupedThreads.today.length > 0 && (
+                <div className="mb-4">
+                  <h4 className="text-xs font-medium text-muted-foreground mb-2 px-2">Today</h4>
+                  {groupedThreads.today.map((thread) => (
+                    <ThreadItem
+                      key={thread.id}
+                      thread={thread}
+                      isActive={currentThreadId === thread.id}
+                      onClick={() => handleThreadClick(thread.id)}
+                    />
+                  ))}
+                </div>
+              )}
+              {groupedThreads.yesterday.length > 0 && (
+                <div className="mb-4">
+                  <h4 className="text-xs font-medium text-muted-foreground mb-2 px-2">Yesterday</h4>
+                  {groupedThreads.yesterday.map((thread) => (
+                    <ThreadItem
+                      key={thread.id}
+                      thread={thread}
+                      isActive={currentThreadId === thread.id}
+                      onClick={() => handleThreadClick(thread.id)}
+                    />
+                  ))}
+                </div>
+              )}
+              {groupedThreads.week.length > 0 && (
+                <div className="mb-4">
+                  <h4 className="text-xs font-medium text-muted-foreground mb-2 px-2">This Week</h4>
+                  {groupedThreads.week.map((thread) => (
+                    <ThreadItem
+                      key={thread.id}
+                      thread={thread}
+                      isActive={currentThreadId === thread.id}
+                      onClick={() => handleThreadClick(thread.id)}
+                    />
+                  ))}
+                </div>
+              )}
+              {groupedThreads.older.length > 0 && (
+                <div className="mb-4">
+                  <h4 className="text-xs font-medium text-muted-foreground mb-2 px-2">Older</h4>
+                  {groupedThreads.older.map((thread) => (
+                    <ThreadItem
+                      key={thread.id}
+                      thread={thread}
+                      isActive={currentThreadId === thread.id}
+                      onClick={() => handleThreadClick(thread.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       </ScrollArea>
@@ -169,3 +237,34 @@ export function ThreadHistory({ onThreadSelect, onNewThread, currentThreadId }: 
     </div>
   )
 }
+
+const ThreadItem = React.memo<{
+  thread: Thread;
+  isActive: boolean;
+  onClick: () => void;
+}>(({ thread, isActive, onClick }) => {
+  return (
+    <div
+      onClick={onClick}
+      className={`
+        p-3 rounded-lg cursor-pointer transition-all hover:bg-muted/50
+        ${isActive ? 'bg-primary/10 border border-primary/20' : 'hover:bg-muted'}
+      `}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex-1 min-w-0">
+          {/* Thread Title */}
+          <div className="font-medium text-sm truncate">
+            {thread.title}
+          </div>
+        </div>
+      
+        {/* Timestamp */}
+        <div className="text-xs text-muted-foreground flex items-center gap-1">
+          <Clock className="h-3 w-3" />
+          {formatDistanceToNow(thread.updatedAt, { addSuffix: true })}
+        </div>
+      </div>
+    </div>
+  )
+})

@@ -14,8 +14,6 @@ export interface TodoItem {
 export interface FileItem {
   name: string;
   content: string;
-  path?: string;
-  language?: string;
 }
 
 export interface SubAgent {
@@ -35,17 +33,9 @@ export interface ToolCall {
   status: "pending" | "completed" | "error";
 }
 
-/**
- * Agent state structure from LangGraph stream updates
- * Following Deep Agents pattern: nodeData contains files, todos, subAgents, etc.
- */
-export interface AgentStateUpdate {
-  [node: string]: {
-    files?: Record<string, string>;
-    todos?: TodoItem[];
-    subAgents?: SubAgent[];
-    toolCalls?: ToolCall[];
-    messages?: any[];
-    [key: string]: any;
-  };
+export interface Thread {
+  id: string;
+  title: string;
+  createdAt: Date;
+  updatedAt: Date;
 }

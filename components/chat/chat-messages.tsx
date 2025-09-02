@@ -1,84 +1,84 @@
 "use client"
 
+import React, { useEffect, useMemo } from "react";
 import { motion } from "framer-motion"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Copy, AlertCircle, User, Bot } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
-import type { ToolCall } from "@/lib/types/agent-state"
+import type { SubAgent, ToolCall } from "@/lib/types/agent-state"
 import { Message } from "@langchain/langgraph-sdk"
 import { extractStringFromMessageContent } from "@/lib/utils"
 import { MarkdownContent } from "./markdown-content"
+import { SubAgentIndicator } from "./sub-agent-indicator";
+import { ToolCallBox } from "./tool-call-box";
 
-interface ProcessedMessage {
-  message: Message
-  toolCalls: ToolCall[]
-  showAvatar: boolean
+interface ChatMessageProps {
+  message: Message;
+  toolCalls: ToolCall[];
+  showAvatar: boolean;
+  onSelectSubAgent: (subAgent: SubAgent) => void;
+  selectedSubAgent: SubAgent | null;
 }
 
-interface ChatMessagesProps {
-  messages: ProcessedMessage[]
-  currentAgent: string
-}
-
-const agentConfig = {
-  analyst: { name: "Analyst", initials: "A", color: "bg-blue-500" },
-  pm: { name: "Product Manager", initials: "PM", color: "bg-green-500" },
-  "ux-expert": { name: "UX Expert", initials: "UX", color: "bg-pink-500" },
-  architect: { name: "Architect", initials: "AR", color: "bg-purple-500" },
-}
-
-export function ChatMessages({ messages, currentAgent }: ChatMessagesProps) {
-  const copyMessage = (content: string) => {
-    navigator.clipboard.writeText(content)
-  }
-
-  return (
-    <>
-      {messages.map((data, index) => {
-        const { message, toolCalls, showAvatar } = data
-        const isUser = message.type === "human"
-        const isSystem = message.type === "system"
-        
-        // Extract content exactly like Deep Agents does
-        const messageContent = extractStringFromMessageContent(message)
-        const hasContent = messageContent && messageContent.trim() !== ""
-        const hasToolCalls = toolCalls && toolCalls.length > 0
-        
-        // If no meaningful content and no tool calls, don't render anything (like Deep Agents)
-        if (!hasContent && !hasToolCalls && !isSystem) {
-          return null
-        }
-
-        if (isSystem) {
+export const ChatMessage = React.memo<ChatMessageProps>(
+  ({ message, toolCalls, showAvatar, onSelectSubAgent, selectedSubAgent }) => {
+    const isUser = message.type === "human";
+    const messageContent = extractStringFromMessageContent(message);
+    const hasContent = messageContent && messageContent.trim() !== "";
+    const hasToolCalls = toolCalls.length > 0;
+    const subAgents = useMemo(() => {
+      return toolCalls
+        .filter((toolCall: ToolCall) => {
           return (
-            <motion.div
-              key={message.id}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 }}
-              className="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-r-lg"
-            >
-              <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 text-yellow-600" />
-                <span className="text-sm text-yellow-800 font-medium">System Notification</span>
-              </div>
-              <p className="text-sm text-yellow-700 mt-1">{messageContent}</p>
-            </motion.div>
-          )
-        }
+            toolCall.name === "task" &&
+            toolCall.args["subagent_type"] &&
+            toolCall.args["subagent_type"] !== "" &&
+            toolCall.args["subagent_type"] !== null
+          );
+        })
+        .map((toolCall: ToolCall) => {
+          return {
+            id: toolCall.id,
+            name: toolCall.name,
+            subAgentName: toolCall.args["subagent_type"],
+            input: toolCall.args["description"],
+            output: toolCall.result,
+            status: toolCall.status,
+          };
+        });
+    }, [toolCalls]);
 
-        const agent = !isUser && !isSystem ? agentConfig[currentAgent as keyof typeof agentConfig] : null
+    const copyMessage = (content: string) => {
+      navigator.clipboard.writeText(content)
+    }
+    
+    const subAgentsString = useMemo(() => {
+      return JSON.stringify(subAgents);
+    }, [subAgents]);
 
-        return (
-          <motion.div
+    useEffect(() => {
+      if (
+        subAgents.some(
+          (subAgent: SubAgent) => subAgent.id === selectedSubAgent?.id,
+        )
+      ) {
+        onSelectSubAgent(
+          subAgents.find(
+            (subAgent: SubAgent) => subAgent.id === selectedSubAgent?.id,
+          )!,
+        );
+      }
+    }, [selectedSubAgent, onSelectSubAgent, subAgentsString]);
+
+    return (
+      <motion.div
             key={message.id}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.1 }}
+            transition={{ duration: 0.3 }}
             className={`flex gap-3 group ${isUser ? "flex-row-reverse" : ""}`}
           >
-            {/* Avatar - Match Deep Agents pattern */}
             <div className={`flex-shrink-0 ${!showAvatar ? "invisible" : ""}`}>
               {isUser ? (
                 <Avatar className="h-8 w-8">
@@ -88,14 +88,13 @@ export function ChatMessages({ messages, currentAgent }: ChatMessagesProps) {
                 </Avatar>
               ) : (
                 <Avatar className="h-8 w-8">
-                  <AvatarFallback className={`text-white text-xs ${agent?.color || "bg-gray-500"}`}>
-                    {agent?.initials || <Bot className="h-4 w-4" />}
+                  <AvatarFallback className={`text-white text-xs ${"bg-gray-500"}`}>
+                    {<Bot className="h-4 w-4" />}
                   </AvatarFallback>
                 </Avatar>
               )}
             </div>
-
-            {/* Message Content */}
+        {/* Message Content */}
             <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} max-w-[70%]`}>
               {/* Message Bubble - Only show if there's actual content (Deep Agents pattern) */}
               {hasContent && (
@@ -125,56 +124,28 @@ export function ChatMessages({ messages, currentAgent }: ChatMessagesProps) {
                   </Button>
                 </div>
               )}
-
-              {/* Tool Calls Display - Exactly like Deep Agents */}
-              {hasToolCalls && (
-                <div className="mt-2 space-y-2 w-full">
-                  {toolCalls.map((toolCall) => {
-                    // Skip "task" tool calls for sub-agents (Deep Agents pattern)
-                    if (toolCall.name === "task") return null
-                    
-                    return (
-                      <div
-                        key={toolCall.id}
-                        className={`px-3 py-2 rounded-lg border text-xs ${
-                          toolCall.status === "completed"
-                            ? "bg-green-50 border-green-200 text-green-800"
-                            : toolCall.status === "error"
-                            ? "bg-red-50 border-red-200 text-red-800"
-                            : "bg-blue-50 border-blue-200 text-blue-800"
-                        }`}
-                      >
-                        <div className="font-medium mb-1">
-                          🛠️ {toolCall.name}
-                          <span className={`ml-2 px-1.5 py-0.5 rounded text-xs ${
-                            toolCall.status === "completed" 
-                              ? "bg-green-100 text-green-800"
-                              : toolCall.status === "error"
-                              ? "bg-red-100 text-red-800"
-                              : "bg-blue-100 text-blue-800"
-                          }`}>
-                            {toolCall.status}
-                          </span>
-                        </div>
-                        {toolCall.args && (
-                          <div className="text-xs text-muted-foreground mb-1">
-                            Args: {JSON.stringify(toolCall.args, null, 2)}
-                          </div>
-                        )}
-                        {toolCall.result && (
-                          <div className="text-xs mt-1">
-                            <strong>Result:</strong> {toolCall.result}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+          {hasToolCalls && (
+            <div className="mt-2 space-y-2 w-full">
+              {toolCalls.map((toolCall: ToolCall) => {
+                if (toolCall.name === "task") return null;
+                return <ToolCallBox key={toolCall.id} toolCall={toolCall} />;
+              })}
             </div>
-          </motion.div>
-        )
-      })}
-    </>
-  )
-}
+          )}
+          {!isUser && subAgents.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {subAgents.map((subAgent: SubAgent) => (
+                <SubAgentIndicator
+                  key={subAgent.id}
+                  subAgent={subAgent}
+                  onClick={() => onSelectSubAgent(subAgent)}
+                  isSelected={selectedSubAgent?.id === subAgent.id}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </motion.div>
+    );
+  },
+);
