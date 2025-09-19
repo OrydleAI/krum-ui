@@ -29,3 +29,5 @@ next-env.d.ts
 deep-agents-ui
 .github
 .env.local
+TODO.md
+PROMPT.md

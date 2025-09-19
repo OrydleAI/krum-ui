@@ -15,45 +15,126 @@ import { ProjectCreationLoading } from "@/components/loading/project-creation-lo
 import { useProjectStore } from "@/lib/stores/app-store"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
+import { useSession } from "next-auth/react"
+import Link from "next/link"
+import { createProject } from "@/lib/actions/projects"
+import { createThreadInProject } from "@/lib/actions/threads"
+import { createClient } from "@/lib/langgraph/client"
+import { useAuthContext } from "@/providers/langgraph-auth"
 
 export function Homepage() {
   const router = useRouter()
   const { toast } = useToast()
+  const { data: session, status } = useSession()
+  const { session: authSession } = useAuthContext()
   const [input, setInput] = useState("")
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [showToolsModal, setShowToolsModal] = useState(false)
   const [isCreatingProject, setIsCreatingProject] = useState(false)
-  const { addProject, setActiveProject } = useProjectStore()
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Show loading state while checking authentication
+  if (status === "loading") {
+    return (
+      <div className="h-full bg-gradient-to-br from-background to-muted flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    )
+  }
+
+  // Show sign in prompt for unauthenticated users
+  if (!session) {
+    return (
+      <div className="h-full bg-gradient-to-br from-background to-muted flex items-center justify-center p-6">
+        <div className="w-full max-w-md text-center">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6 }}
+          >
+            <h1 className="text-4xl font-bold text-foreground mb-4 font-[family-name:var(--font-work-sans)]">
+              Welcome to Krum AI
+            </h1>
+            <p className="text-xl text-muted-foreground mb-8 font-[family-name:var(--font-open-sans)]">
+              Transform your ideas into fully-planned software projects with our multi-agent development team
+            </p>
+            <div className="space-y-3">
+              <Button asChild className="w-full" size="lg">
+                <Link href="/login">Sign In</Link>
+              </Button>
+              <Button asChild variant="outline" className="w-full" size="lg">
+                <Link href="/signup">Create Account</Link>
+              </Button>
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    )
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!input.trim()) return
+    if (!input.trim() || !session?.user?.id || !authSession?.accessToken) return
 
     setIsCreatingProject(true)
+    
+    try {
+      // 1. Create project in database
+      const projectResult = await createProject(
+        input.slice(0, 50) + (input.length > 50 ? "..." : ""), // Project name (truncated)
+        parseInt(session.user.id), // userId
+        input // Project description (full message)
+      )
+
+      if (!projectResult.success || !projectResult.project) {
+        throw new Error(projectResult.error || "Failed to create project")
+      }
+
+      const project = projectResult.project
+
+      // 2. Create LangGraph thread
+      const langGraphClient = createClient(authSession.accessToken)
+      const thread = await langGraphClient.threads.create()
+
+      // 3. Store thread metadata in database
+      const threadResult = await createThreadInProject(
+        project.id,
+        thread.thread_id,
+        parseInt(session.user.id),
+        input.slice(0, 100) + (input.length > 100 ? "..." : "") // Thread title
+      )
+
+      if (!threadResult.success) {
+        console.warn("Failed to store thread metadata:", threadResult.error)
+        // Continue anyway - the LangGraph thread exists
+      }
+
+      // 4. Navigate to the chat interface with the message to be sent
+      // The chat interface will handle sending the message to LangGraph
+      router.push(`/chat?projectId=${project.id}&threadId=${thread.thread_id}&initialMessage=${encodeURIComponent(input)}`)
+
+      toast({
+        title: "Project Created",
+        description: `"${project.name}" has been created successfully!`,
+      })
+
+    } catch (error) {
+      console.error("Error creating project and thread:", error)
+      toast({
+        title: "Error",
+        description: "Failed to create project. Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsCreatingProject(false)
+    }
   }
 
   const handleProjectCreationComplete = () => {
-    // Create new project
-    const newProject = {
-      id: crypto.randomUUID(),
-      name: input.slice(0, 50) + (input.length > 50 ? "..." : ""),
-      description: input,
-      lastActivity: new Date(),
-      status: "active" as const,
-      workflowStep: "brief" as const,
-    }
-
-    addProject(newProject)
-    setActiveProject(newProject)
+    // This function is no longer needed but kept for compatibility
     setIsCreatingProject(false)
-    setInput("") // Clear input after project creation
-
-    toast({
-      title: "Project Created",
-      description: "Your project has been created successfully!",
-    })
-
-    router.push("/chat")
   }
 
   if (isCreatingProject) {
@@ -71,10 +152,10 @@ export function Homepage() {
           className="text-center mb-12"
         >
           <h1 className="text-4xl font-bold text-foreground mb-4 font-[family-name:var(--font-work-sans)]">
-            Welcome to Krum AI
+            Welcome back, {session.user?.name?.split(' ')[0] || 'there'}!
           </h1>
           <p className="text-xl text-muted-foreground max-w-2xl mx-auto font-[family-name:var(--font-open-sans)]">
-            Transform your ideas into fully-planned software projects with our multi-agent development team
+            Ready to transform your next idea into a fully-planned software project?
           </p>
         </motion.div>
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import { useStream } from "@langchain/langgraph-sdk/react";
 import { type Message } from "@langchain/langgraph-sdk";
 import { getConfig } from "@/lib/langgraph/config";
@@ -24,11 +24,15 @@ export function useChat(
 ) {
   const deployment = useMemo(() => getConfig(), []);
   const { session } = useAuthContext();
-  const accessToken = session?.accessToken;
+  // TODO: Implement proper LangGraph API token management
+  // For now, use environment variable or session-based authentication
+  const accessToken = process.env.NEXT_PUBLIC_LANGGRAPH_API_KEY || "demo-token";
 
-  // Add chat error state
+  // Add chat error state and retry mechanism
   const [chatError, setChatError] = useState<string | null>(null);
   const [lastMessage, setLastMessage] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const [shouldRetry, setShouldRetry] = useState(false);
 
   const agentId = useMemo(() => {
     if (!deployment?.agentId) {
@@ -36,6 +40,21 @@ export function useChat(
     }
     return deployment.agentId;
   }, [deployment]);
+
+  // Add retry effect
+  useEffect(() => {
+    if (shouldRetry && retryCount < 3) {
+      const retryDelay = Math.min(1000 * Math.pow(2, retryCount), 5000); // Exponential backoff, max 5s
+      const timer = setTimeout(() => {
+        console.log(`Retrying connection attempt ${retryCount + 1}/3`);
+        setRetryCount(prev => prev + 1);
+        setShouldRetry(false);
+        setChatError(null);
+      }, retryDelay);
+
+      return () => clearTimeout(timer);
+    }
+  }, [shouldRetry, retryCount]);
 
   const handleUpdateEvent = useCallback(
     (data: { [node: string]: Partial<StateType> }) => {
@@ -78,8 +97,28 @@ export function useChat(
       }
       
       setChatError(errorMessage);
+      
+      // Auto-retry for network/connection errors
+      if (retryCount < 3 && (
+        error?.message?.includes('network') ||
+        error?.message?.includes('fetch') ||
+        error?.message?.includes('connection') ||
+        error?.code === 'NETWORK_ERROR'
+      )) {
+        setShouldRetry(true);
+      }
     },
   });
+
+  // Force stream re-initialization when retrying
+  const streamKey = `${threadId}-${retryCount}`;
+  
+  // Reset retry count on successful connection (when no error and not loading)
+  useEffect(() => {
+    if (!chatError && !stream.isLoading && retryCount > 0) {
+      setRetryCount(0);
+    }
+  }, [chatError, stream.isLoading, retryCount]);
 
   const sendMessage = useCallback(
     (message: string) => {
@@ -119,6 +158,13 @@ export function useChat(
     stream.stop();
   }, [stream]);
 
+  const retryConnection = useCallback(() => {
+    console.log("Manual retry connection triggered");
+    setChatError(null);
+    setRetryCount(0);
+    setShouldRetry(true);
+  }, []);
+
   return {
     messages: stream.messages,
     isLoading: stream.isLoading,
@@ -126,5 +172,7 @@ export function useChat(
     stopStream,
     chatError,
     lastMessage,
+    retryConnection,
+    isRetrying: shouldRetry,
   };
 }

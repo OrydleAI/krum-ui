@@ -4,6 +4,8 @@ import { Work_Sans, Open_Sans } from "next/font/google"
 import "./globals.css"
 import { ToastProvider } from "@/components/providers/toast-provider"
 import { ClientLayout } from "@/components/providers/client-layout"
+import AuthProvider from "@/components/providers/auth-provider"
+import { Toaster } from "@/components/ui/sonner"
 
 const workSans = Work_Sans({
   subsets: ["latin"],
@@ -33,8 +35,11 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${workSans.variable} ${openSans.variable} antialiased`}>
       <body className="min-h-screen bg-background font-sans antialiased">
-        <ClientLayout>{children}</ClientLayout>
-        <ToastProvider />
+        <AuthProvider>
+          <ClientLayout>{children}</ClientLayout>
+          <ToastProvider />
+          <Toaster />
+        </AuthProvider>
       </body>
     </html>
   )

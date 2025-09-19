@@ -5,10 +5,8 @@ import { Send, Plus, Zap, GripVertical, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ChatMessage } from "./chat-messages"
-import { FileTree } from "./file-tree"
-import { FileViewer } from "./file-viewer"
+import { FileExplorer } from "./file-explorer"
 import { TodoList } from "./todo-list"
 import { SubAgentPanel } from "./sub-agent-panel"
 import { ScrumTab } from "./scrum-tab"
@@ -20,6 +18,7 @@ import { useToast } from "@/hooks/use-toast"
 import { Message } from "@langchain/langgraph-sdk"
 import { extractStringFromMessageContent } from "@/lib/utils"
 import { useChat } from "../../hooks/useChat"; //deep
+import type { Project, ProjectThread } from "@/lib/types/database";
 
 interface ChatInterfaceProps {
   threadId: string | null;
@@ -35,6 +34,9 @@ interface ChatInterfaceProps {
   todos: TodoItem[];
   files: Record<string, string>;
   authError?: string | null;
+  currentProject?: Project | null;
+  currentThread?: ProjectThread | null;
+  initialMessage?: string | null;
 }
 
 export const ChatInterface = React.memo<ChatInterfaceProps>(
@@ -50,6 +52,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     todos,
     files,
     authError,
+    currentProject,
+    currentThread,
+    initialMessage,
   }) => {
   const { toast } = useToast()
   const { activeProject } = useProjectStore()
@@ -68,25 +73,49 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [agentTodos, setAgentTodos] = useState<TodoItem[]>([])
   const [agentSubAgents, setAgentSubAgents] = useState<SubAgent[]>([])
   const [agentToolCalls, setAgentToolCalls] = useState<ToolCall[]>([])
-  const [selectedFile, setSelectedFile] = useState<string>("")
-  const [fileViewerOpen, setFileViewerOpen] = useState(false)
-  const [fileViewerContent, setFileViewerContent] = useState("")
   const [subAgentPanelOpen, setSubAgentPanelOpen] = useState(false)
   const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false); //deep
 
-  const { messages, isLoading, sendMessage, stopStream, chatError, lastMessage } = useChat( //deep
+  const { messages, isLoading, sendMessage, stopStream, chatError, lastMessage, retryConnection, isRetrying } = useChat( //deep
       threadId,
       setThreadId,
       onTodosUpdate,
       onFilesUpdate,
     );
 
-  // Add handleRetry function
-  const handleRetry = useCallback(() => {
-    if (lastMessage) {
-      sendMessage(lastMessage);
+  // Auto-send initial message from homepage
+  useEffect(() => {
+    if (initialMessage && threadId && !isLoading && messages.length === 0) {
+      const decodedMessage = decodeURIComponent(initialMessage);
+      console.log("Auto-sending initial message:", decodedMessage);
+      sendMessage(decodedMessage);
+      
+      // Remove the initialMessage from URL to prevent re-sending
+      const url = new URL(window.location.href);
+      url.searchParams.delete('initialMessage');
+      window.history.replaceState({}, '', url.toString());
     }
-  }, [lastMessage, sendMessage]);
+  }, [initialMessage, threadId, isLoading, messages.length, sendMessage]);
+
+  // Update handleRetry function to use connection retry for connection errors, message retry for message errors
+  const handleRetry = useCallback(() => {
+    if (chatError && (
+      chatError.includes('network') || 
+      chatError.includes('Network') ||
+      chatError.includes('connection') ||
+      chatError.includes('deployment') ||
+      chatError.includes('fetch')
+    )) {
+      // Connection error - retry connection
+      retryConnection();
+    } else if (lastMessage) {
+      // Message error - retry last message
+      sendMessage(lastMessage);
+    } else {
+      // Generic retry - try connection retry
+      retryConnection();
+    }
+  }, [chatError, lastMessage, sendMessage, retryConnection]);
 
   // Handle sub-agent selection and panel opening
   const handleSelectSubAgent = useCallback((subAgent: SubAgent) => {
@@ -225,30 +254,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       });
     }, [messages]);
 
-  const handleFileSelect = (fileName: string, content: string) => {
-    setSelectedFile(fileName)
-    setFileViewerContent(content)
-    setFileViewerOpen(true)
-  }
-
-  const handleCloseFileViewer = () => {
-    setFileViewerOpen(false)
-    setSelectedFile("")
-    setFileViewerContent("")
-  }
-
   const handleCloseSubAgentPanel = () => {
     setSubAgentPanelOpen(false)
     setSelectedSubAgent(null)
-  }
-
-  const handleAgentChange = (agent: string) => {
-    setCurrentAgent(agent as AgentRole)
-    // Continue in same thread with new agent
-    toast({
-      title: "Agent Switched",
-      description: `Now chatting with ${agent}. Context preserved.`,
-    })
   }
 
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -290,8 +298,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     { value: "architect", label: "Architect", color: "bg-purple-500" },
   ] as const
 
-  // Show connection status or authentication errors
-  if (authError || chatError) {
+  // Show connection status or authentication errors only if no messages exist yet
+  // If there are messages, show errors in-chat instead of full-page overlay
+  if ((authError || chatError) && messages.length === 0) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center space-y-4">
@@ -299,9 +308,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           <div className="text-red-500 text-sm">
             {authError || chatError}
           </div>
-          <Button onClick={handleRetry}>
-            <RotateCcw className="w-4 h-4 mr-2" />
-            Retry Connection
+          <Button onClick={handleRetry} disabled={isRetrying}>
+            <RotateCcw className={`w-4 h-4 mr-2 ${isRetrying ? 'animate-spin' : ''}`} />
+            {isRetrying ? 'Retrying...' : 'Retry Connection'}
           </Button>
         </div>
       </div>
@@ -314,19 +323,35 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       <div className="border-b border-border bg-card p-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <h1 className="text-lg font-semibold">{activeProject?.name || "Project Chat"}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-semibold">{currentProject?.name || "Project Chat"}</h1>
+              {currentThread && (
+                <>
+                  <span className="text-muted-foreground">/</span>
+                  <span className="text-sm text-muted-foreground">
+                    {currentThread.title || `Thread ${currentThread.langgraph_thread_id.slice(0, 8)}`}
+                  </span>
+                  {currentThread.is_latest && (
+                    <span className="text-xs bg-primary/10 text-primary px-2 py-1 rounded-full">
+                      Latest
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
             {threadId && (
               <div className="text-xs text-muted-foreground">
                 Thread: {threadId.slice(0, 8)}...
               </div>
             )}
-          </div>
-          <div className="flex items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
               onClick={handleNewThread}
               className="text-xs"
+              disabled={!currentProject}
             >
               <Plus className="h-3 w-3 mr-1" />
               New Thread
@@ -336,34 +361,72 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       </div>
 
       {/* Main Content */}
-      <div ref={containerRef} className="flex-1 flex overflow-hidden relative">
+      <div ref={containerRef} className="flex-1 flex overflow-hidden relative min-h-0">
         {/* Left Panel - Chat Area */}
-        <div className="flex flex-col border-r border-border" style={{ width: `${leftPanelWidth}%` }}>
+        <div className="flex flex-col border-r border-border overflow-hidden" style={{ width: `${leftPanelWidth}%` }}>
+          {/* Todo List - At top of chat area */}
+          <TodoList 
+            todos={todos}
+            className=""
+          />
+          
           {/* Chat Messages */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4 flex flex-col-reverse">
             <div ref={messagesEndRef} />
-            {isLoading && (
+            {(isLoading || isRetrying) && (
               <div className="flex items-center gap-2 text-muted-foreground">
                 <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                <span className="text-sm">{agents.find((a) => a.value === currentAgent)?.label} is thinking...</span>
+                <span className="text-sm">
+                  {isRetrying 
+                    ? "Reconnecting to LangGraph..." 
+                    : `${agents.find((a) => a.value === currentAgent)?.label} is thinking...`
+                  }
+                </span>
               </div>
             )}
-            {chatError && (
+            {(chatError || (authError && messages.length > 0)) && (
               <div className="bg-red-50 border border-red-200 p-3 rounded-lg">
                 <div className="flex items-center justify-between">
-                  <div className="text-red-700 text-sm">{chatError}</div>
-                  <Button variant="ghost" size="sm" onClick={handleRetry}>
-                    <RotateCcw className="h-3 w-3 mr-1" />
-                    Retry
+                  <div className="text-red-700 text-sm">{chatError || authError}</div>
+                  <Button variant="ghost" size="sm" onClick={handleRetry} disabled={isRetrying}>
+                    <RotateCcw className={`h-3 w-3 mr-1 ${isRetrying ? 'animate-spin' : ''}`} />
+                    {isRetrying ? 'Retrying...' : 'Retry'}
                   </Button>
                 </div>
               </div>
             )}
             <div className="space-y-4 flex flex-col">
               {processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (
-                <div className="text-center text-muted-foreground py-8">
-                  <div className="text-lg font-medium mb-2">Welcome to Krum AI</div>
-                  <div className="text-sm">Start a conversation with your AI assistant. Select an agent and type your message below.</div>
+                <div className="text-center text-muted-foreground py-12">
+                  {!threadId ? (
+                    // No thread selected - project has no threads
+                    <div>
+                      <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <Plus className="h-6 w-6 text-primary" />
+                      </div>
+                      <div className="text-lg font-medium mb-2">Start Your First Conversation</div>
+                      <div className="text-sm mb-4">
+                        This project doesn't have any threads yet. Click "New Thread" to start your first conversation with Krum AI.
+                      </div>
+                      <Button 
+                        onClick={handleNewThread} 
+                        className="mx-auto"
+                        disabled={!currentProject}
+                      >
+                        <Plus className="h-4 w-4 mr-2" />
+                        Start New Thread
+                      </Button>
+                    </div>
+                  ) : (
+                    // Thread selected but no messages
+                    <div>
+                      <div className="text-lg font-medium mb-2">Welcome to Krum AI</div>
+                      <div className="text-sm">
+                        Start a conversation with your AI assistant in "{currentProject?.name}". 
+                        Select an agent and type your message below.
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 processedMessages.map((data) => (
@@ -383,23 +446,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           {/* Chat Input */}
           <div className="border-t border-border p-4">
             <form onSubmit={handleSubmit} className="flex gap-2">
-              {/* Agent Selector */}
-              <Select value={currentAgent} onValueChange={handleAgentChange}>
-                <SelectTrigger className="w-40">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {agents.map((agent) => (
-                    <SelectItem key={agent.value} value={agent.value}>
-                      <div className="flex items-center gap-2">
-                        <div className={`w-3 h-3 rounded-full ${agent.color}`} />
-                        {agent.label}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
               {/* Input Field */}
               <div className="flex-1 relative">
                 <Input
@@ -428,56 +474,50 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         </div>
 
         <div
-          className="w-1 bg-border hover:bg-primary/20 cursor-col-resize flex items-center justify-center group"
+          className="w-1 bg-border hover:bg-primary/20 cursor-col-resize flex items-center justify-center group shrink-0"
           onMouseDown={handleMouseDown}
         >
           <GripVertical className="h-4 w-4 text-muted-foreground group-hover:text-primary" />
         </div>
 
         {/* Right Panel - Tabbed Content */}
-        <div className="flex flex-col" style={{ width: `${100 - leftPanelWidth}%` }}>
-          <Tabs value={activeTab} onValueChange={(value: any) => setActiveTab(value)} className="flex-1 flex flex-col">
-            <TabsList className="grid w-full grid-cols-2 m-4 mb-0">
-              <TabsTrigger value="files">Files</TabsTrigger>
-              <TabsTrigger value="scrum">Scrum</TabsTrigger>
-            </TabsList>
+        <div className="flex flex-col overflow-hidden border-l border-border flex-1 min-w-0 p-2">
+          <div className="flex w-full bg-muted text-muted-foreground h-9 items-center justify-center rounded-lg p-[3px] shrink-0 mb-2">
+            <button
+              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
+                activeTab === "files" 
+                  ? "bg-background text-foreground shadow-sm" 
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setActiveTab("files")}
+            >
+              Files
+            </button>
+            <button
+              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
+                activeTab === "scrum" 
+                  ? "bg-background text-foreground shadow-sm" 
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setActiveTab("scrum")}
+            >
+              Scrum
+            </button>
+          </div>
 
-            <TabsContent value="files" className="flex-1 m-4 mt-2">
-              <div className="flex flex-col h-full border rounded-lg bg-card">
-                <div className="p-4 border-b bg-muted/50">
-                  <h3 className="text-sm font-medium">Agent Generated Files</h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Files created by agents from memory state
-                  </p>
-                </div>
-                <FileTree
-                  files={files}
-                  onFileSelect={handleFileSelect}
-                  selectedFile={selectedFile}
-                />
-              </div>
-            </TabsContent>
+          {activeTab === "files" && (
+            <div className="flex-1 overflow-hidden min-h-0">
+              <FileExplorer files={files} className="h-full" />
+            </div>
+          )}
 
-            <TabsContent value="scrum" className="flex-1 m-4 mt-2">
+          {activeTab === "scrum" && (
+            <div className="flex-1 overflow-hidden min-h-0">
               <ScrumTab />
-            </TabsContent>
-          </Tabs>
+            </div>
+          )}
         </div>
       </div>
-
-      {/* Bottom Todo List - Following Deep Agents pattern */}
-      <TodoList 
-        todos={todos}
-        className="border-t"
-      />
-
-      {/* File Viewer Modal */}
-      <FileViewer
-        fileName={selectedFile}
-        content={fileViewerContent}
-        isOpen={fileViewerOpen}
-        onClose={handleCloseFileViewer}
-      />
 
       {/* Sub Agent Panel */}
       {selectedSubAgent && subAgentPanelOpen && (

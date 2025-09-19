@@ -1,0 +1,97 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model projects {
+  id                     Int               @id @default(autoincrement())
+  user_id                Int
+  name                   String            @db.VarChar(255)
+  description            String?
+  status                 String?           @default("active") @db.VarChar(50)
+  created_at             DateTime?         @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime?         @default(now()) @db.Timestamptz(6)
+  latest_thread_id       String?           @db.VarChar(255)
+  langgraph_thread_count Int?              @default(0)
+  project_threads        project_threads[]
+  user                   user              @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "idx_projects_user_id")
+}
+
+model schema_migrations {
+  version String @id @db.VarChar
+}
+
+model account {
+  id                  Int     @id(map: "accounts_pkey") @default(autoincrement())
+  user_id             Int
+  type                String  @db.VarChar(255)
+  provider            String  @db.VarChar(255)
+  provider_account_id String  @db.VarChar(255)
+  refresh_token       String?
+  access_token        String?
+  expires_at          Int?
+  token_type          String? @db.VarChar(255)
+  scope               String? @db.VarChar(255)
+  id_token            String?
+  session_state       String? @db.VarChar(255)
+  user                user    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "accounts_user_id_fkey")
+
+  @@unique([provider, provider_account_id], map: "accounts_provider_provider_account_id_key")
+  @@index([provider, provider_account_id], map: "idx_accounts_provider")
+  @@index([user_id], map: "idx_accounts_user_id")
+}
+
+model session {
+  id            Int      @id(map: "sessions_pkey") @default(autoincrement())
+  session_token String   @unique(map: "sessions_session_token_key") @db.VarChar(255)
+  user_id       Int
+  expires       DateTime @db.Timestamptz(6)
+  user          user     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "sessions_user_id_fkey")
+
+  @@index([session_token], map: "idx_sessions_session_token")
+  @@index([user_id], map: "idx_sessions_user_id")
+}
+
+model user {
+  id             Int        @id(map: "users_pkey") @default(autoincrement())
+  email          String     @unique(map: "users_email_key") @db.VarChar(255)
+  name           String?    @db.VarChar(255)
+  password_hash  String?    @db.VarChar(255)
+  email_verified Boolean?   @default(false)
+  image          String?    @db.VarChar(500)
+  account        account[]
+  projects       projects[]
+  session        session[]
+
+  @@index([email], map: "idx_users_email")
+}
+
+model verification_token {
+  identifier String   @db.VarChar(255)
+  token      String   @db.VarChar(255)
+  expires    DateTime @db.Timestamptz(6)
+
+  @@id([identifier, token], map: "verification_tokens_pkey")
+  @@map("verificationToken")
+}
+
+model project_threads {
+  id                  Int       @id @default(autoincrement())
+  project_id          Int
+  langgraph_thread_id String    @unique @db.VarChar(255)
+  title               String?   @db.VarChar(255)
+  is_latest           Boolean?  @default(false)
+  created_at          DateTime? @default(now()) @db.Timestamptz(6)
+  last_message_at     DateTime? @default(now()) @db.Timestamptz(6)
+  projects            projects  @relation(fields: [project_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([langgraph_thread_id], map: "idx_project_threads_langgraph_id")
+  @@index([project_id, is_latest], map: "idx_project_threads_latest")
+  @@index([project_id], map: "idx_project_threads_project_id")
+}

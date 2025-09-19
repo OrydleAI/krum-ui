@@ -61,9 +61,9 @@ export function KanbanBoard() {
       </div>
 
       {/* Board */}
-      <div className="flex-1 p-4">
+      <div className="flex-1 p-4 overflow-hidden">
         <DndContext collisionDetection={closestCorners} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-          <div className="grid grid-cols-4 gap-4 h-full">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 h-full overflow-x-auto min-w-0">
             {columns.map((column) => (
               <KanbanColumn
                 key={column.id}

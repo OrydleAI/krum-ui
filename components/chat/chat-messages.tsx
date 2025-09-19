@@ -12,6 +12,7 @@ import { extractStringFromMessageContent } from "@/lib/utils"
 import { MarkdownContent } from "./markdown-content"
 import { SubAgentIndicator } from "./sub-agent-indicator";
 import { ToolCallBox } from "./tool-call-box";
+import { toast } from "sonner";
 
 interface ChatMessageProps {
   message: Message;
@@ -49,8 +50,17 @@ export const ChatMessage = React.memo<ChatMessageProps>(
         });
     }, [toolCalls]);
 
-    const copyMessage = (content: string) => {
-      navigator.clipboard.writeText(content)
+    const copyMessage = async (content: string) => {
+      try {
+        await navigator.clipboard.writeText(content)
+        toast.success("Copied to clipboard!", {
+          duration: 2000,
+        })
+      } catch (err) {
+        toast.error("Failed to copy message", {
+          duration: 2000,
+        })
+      }
     }
     
     const subAgentsString = useMemo(() => {

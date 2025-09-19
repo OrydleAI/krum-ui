@@ -31,12 +31,12 @@ export function KanbanColumn({
   const { isOver, setNodeRef } = useDroppable({ id })
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full min-w-[200px]">
       {/* Column Header */}
       <div className={`bg-muted rounded-t-xl p-3 border-t-4 ${color}`}>
         <div className="flex items-center justify-between">
-          <h4 className="font-semibold text-sm">{title}</h4>
-          <span className="text-xs text-muted-foreground bg-background px-2 py-1 rounded">{stories.length}</span>
+          <h4 className="font-semibold text-sm truncate">{title}</h4>
+          <span className="text-xs text-muted-foreground bg-background px-2 py-1 rounded shrink-0">{stories.length}</span>
         </div>
       </div>
 

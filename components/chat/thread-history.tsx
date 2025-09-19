@@ -7,11 +7,8 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from "react"
 import { formatDistanceToNow } from "date-fns"
-import { Search, MessageSquare, Clock, User } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Clock } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Badge } from "@/components/ui/badge"
 import { createClient } from "@/lib/langgraph/client"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { getConfig } from "@/lib/langgraph/config"
@@ -35,7 +32,6 @@ export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistory
   const { session } = useAuthContext()
   const [threads, setThreads] = useState<Thread[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [searchQuery, setSearchQuery] = useState("")
   const deployment = useMemo(() => getConfig(), [])
 
   const fetchThreads = useCallback(async () => {
@@ -109,13 +105,6 @@ export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistory
     return groups
   }, [threads])
 
-  const filteredThreads = useMemo(() => {
-    if (!searchQuery) return threads
-    return threads.filter(thread =>
-      thread.title.toLowerCase().includes(searchQuery.toLowerCase())
-    )
-  }, [threads, searchQuery])
-
   const handleThreadClick = (threadId: string) => {
     onThreadSelect(threadId)
   }
@@ -124,19 +113,8 @@ export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistory
     <div className="flex flex-col h-full bg-card border rounded-lg">
       {/* Header */}
       <div className="p-4 border-b">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between">
           <h3 className="font-semibold text-sm">Chat History</h3>
-        </div>
-        
-        {/* Search */}
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search conversations..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 h-8 text-sm"
-          />
         </div>
       </div>
 
@@ -147,29 +125,19 @@ export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistory
         </div>
       )}
 
-      {/* Thread List */}
-      <ScrollArea className="flex-1">
+      {/* Thread List - Make this container scrollable and prevent overflow */}
+      <ScrollArea className="flex-1 h-0">
         <div className="p-2 space-y-1">
           {isLoading ? (
             <div className="p-4 text-center text-sm text-muted-foreground">
               Loading threads...
             </div>
-          ) : filteredThreads.length === 0 ? (
+          ) : threads.length === 0 ? (
             <div className="p-4 text-center text-muted-foreground text-sm">
-              {searchQuery ? "No conversations found" : "No conversations yet"}
+              No conversations yet
             </div>
-          ) : searchQuery ? (
-            // Show filtered results without grouping when searching
-            filteredThreads.map((thread) => (
-              <ThreadItem
-                key={thread.id}
-                thread={thread}
-                isActive={currentThreadId === thread.id}
-                onClick={() => handleThreadClick(thread.id)}
-              />
-            ))
           ) : (
-            // Show grouped threads when not searching
+            // Show grouped threads
             <>
               {groupedThreads.today.length > 0 && (
                 <div className="mb-4">

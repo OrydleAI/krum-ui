@@ -3,5 +3,9 @@
 import { KanbanBoard } from "@/components/scrum/kanban-board"
 
 export function ScrumTab() {
-  return <KanbanBoard />
+  return (
+    <div className="h-full overflow-hidden">
+      <KanbanBoard />
+    </div>
+  )
 }

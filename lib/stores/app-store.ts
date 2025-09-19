@@ -1,8 +1,10 @@
 import { create } from "zustand"
+import type { Project, ProjectWithLatestThread, ProjectThread } from "@/lib/types/database"
 
 // User store for profile and preferences
 interface UserState {
   profile: {
+    id: number
     name: string
     email: string
     avatar?: string
@@ -16,11 +18,7 @@ interface UserState {
 }
 
 export const useUserStore = create<UserState>()((set) => ({
-  profile: {
-    name: "John Doe",
-    email: "john@example.com",
-    avatar: undefined,
-  },
+  profile: null, // Will be set from NextAuth session
   preferences: {
     theme: "light",
     sidebarCollapsed: true,
@@ -32,7 +30,7 @@ export const useUserStore = create<UserState>()((set) => ({
     })),
 }))
 
-// Project store for active project and chat history
+// Project store for active project and thread management
 interface Message {
   id: string
   content: string
@@ -42,39 +40,74 @@ interface Message {
   agentType?: string
 }
 
-interface Project {
-  id: string
-  name: string
-  description: string
-  lastActivity: Date
-  status: "active" | "completed" | "archived"
-  workflowStep: "brief" | "prd" | "architecture" | "stories" | "implementation"
-}
-
 interface ProjectState {
+  // Project Management
+  projects: ProjectWithLatestThread[]
   activeProject: Project | null
-  projects: Project[]
+  currentProjectId: number | null
+  
+  // Thread Management
+  projectThreads: ProjectThread[]
+  activeThreadId: string | null
+  
+  // Chat State
   chatHistory: Message[]
   fileContents: Record<string, string>
+  
+  // Project Actions
+  setProjects: (projects: ProjectWithLatestThread[]) => void
   setActiveProject: (project: Project | null) => void
-  addProject: (project: Project) => void
-  updateProject: (id: string, updates: Partial<Project>) => void
+  addProject: (project: ProjectWithLatestThread) => void
+  updateProject: (id: number, updates: Partial<Project>) => void
+  
+  // Thread Actions
+  setProjectThreads: (threads: ProjectThread[]) => void
+  setActiveThread: (threadId: string | null) => void
+  addThread: (thread: ProjectThread) => void
+  
+  // Chat Actions
   addMessage: (message: Omit<Message, "id" | "timestamp">) => void
   setFileContent: (filename: string, content: string) => void
+  
+  // Project Context
+  setProjectContext: (projectId: number | null) => void
 }
 
 export const useProjectStore = create<ProjectState>()((set, get) => ({
-  activeProject: null,
+  // Project Management State
   projects: [],
+  activeProject: null,
+  currentProjectId: null,
+  
+  // Thread Management State
+  projectThreads: [],
+  activeThreadId: null,
+  
+  // Chat State
   chatHistory: [],
   fileContents: {},
-  setActiveProject: (project) => set({ activeProject: project }),
+  
+  // Project Actions
+  setProjects: (projects) => set({ projects }),
+  setActiveProject: (project) => set({ 
+    activeProject: project,
+    currentProjectId: project?.id || null 
+  }),
   addProject: (project) => set((state) => ({ projects: [...state.projects, project] })),
   updateProject: (id, updates) =>
     set((state) => ({
       projects: state.projects.map((p) => (p.id === id ? { ...p, ...updates } : p)),
       activeProject: state.activeProject?.id === id ? { ...state.activeProject, ...updates } : state.activeProject,
     })),
+  
+  // Thread Actions
+  setProjectThreads: (threads) => set({ projectThreads: threads }),
+  setActiveThread: (threadId) => set({ activeThreadId: threadId }),
+  addThread: (thread) => set((state) => ({ 
+    projectThreads: [thread, ...state.projectThreads] 
+  })),
+  
+  // Chat Actions
   addMessage: (message) =>
     set((state) => ({
       chatHistory: [
@@ -90,6 +123,9 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     set((state) => ({
       fileContents: { ...state.fileContents, [filename]: content },
     })),
+  
+  // Project Context
+  setProjectContext: (projectId) => set({ currentProjectId: projectId }),
 }))
 
 // UI store for interface state

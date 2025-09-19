@@ -1,26 +1,148 @@
 "use client"
 
 import React, { useState, useCallback, useEffect } from "react"
-import { useQueryState } from "nuqs"
+import { useSearchParams, useRouter } from "next/navigation"
+import { useSession } from "next-auth/react"
+import { Plus } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/langgraph/client";
 import { AppLayout } from "@/components/layout/app-layout"
 import { ChatInterface } from "@/components/chat/main-chat-interface"
 import { useAuthContext } from "@/providers/langgraph-auth"
+import { getProject } from "@/lib/actions/projects"
+import { getLatestThreadForProject, createThreadInProject } from "@/lib/actions/threads"
 import type { SubAgent, TodoItem } from "@/lib/types/agent-state"
+import type { Project, ProjectThread } from "@/lib/types/database"
 
 export default function ChatPage() {
-  const { session } = useAuthContext();
-  const [threadId, setThreadId] = useQueryState("thread")
-  const [selectedSubAgent, setSelectedSubAgent] = useState<SubAgent | null>(null)
-  const [todos, setTodos] = useState<TodoItem[]>([])
-  const [files, setFiles] = useState<Record<string, string>>({})
-  const [isLoadingThreadState, setIsLoadingThreadState] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(null)
+  const { session: authSession } = useAuthContext();
+  const { data: nextAuthSession } = useSession();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  
+  const projectId = searchParams.get("projectId") ? parseInt(searchParams.get("projectId")!) : null;
+  const threadIdParam = searchParams.get("threadId");
+  const initialMessage = searchParams.get("initialMessage");
+  
+  const [currentProject, setCurrentProject] = useState<Project | null>(null);
+  const [currentThread, setCurrentThread] = useState<ProjectThread | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(threadIdParam);
+  const [selectedSubAgent, setSelectedSubAgent] = useState<SubAgent | null>(null);
+  const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [files, setFiles] = useState<Record<string, string>>({});
+  const [isLoadingThreadState, setIsLoadingThreadState] = useState(false);
+  const [isLoadingProject, setIsLoadingProject] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [noProjectsFound, setNoProjectsFound] = useState(false);
+  const [hasAutoSentMessage, setHasAutoSentMessage] = useState(false);
+
+  // Handle default /chat routing - redirect to most recent project
+  useEffect(() => {
+    const handleDefaultRouting = async () => {
+      if (projectId || !nextAuthSession?.user?.id) return;
+      
+      setIsLoadingProject(true);
+      try {
+        const { getUserProjects } = await import("@/lib/actions/projects");
+        const result = await getUserProjects(parseInt(nextAuthSession.user.id));
+        
+        if (result.success && result.projects && result.projects.length > 0) {
+          // Redirect to the most recently updated project
+          const mostRecentProject = result.projects[0]; // getUserProjects returns ordered by updated_at desc
+          router.replace(`/chat?projectId=${mostRecentProject.id}`);
+        } else {
+          // No projects exist, show onboarding
+          setNoProjectsFound(true);
+        }
+      } catch (error) {
+        console.error("Error loading projects for default routing:", error);
+        setNoProjectsFound(true);
+      } finally {
+        setIsLoadingProject(false);
+      }
+    };
+
+    handleDefaultRouting();
+  }, [projectId, nextAuthSession?.user?.id, router]);
+
+  // Load project data when projectId changes
+  useEffect(() => {
+    const loadProject = async () => {
+      if (!projectId || !nextAuthSession?.user?.id) {
+        setCurrentProject(null);
+        setCurrentThread(null);
+        return;
+      }
+
+      setIsLoadingProject(true);
+      try {
+        const projectResult = await getProject(projectId, parseInt(nextAuthSession.user.id));
+        
+        if (projectResult.success && projectResult.project) {
+          // Transform to match our expected Project type
+          const project: Project = {
+            id: projectResult.project.id,
+            user_id: projectResult.project.user_id,
+            name: projectResult.project.name,
+            description: projectResult.project.description,
+            status: projectResult.project.status,
+            created_at: projectResult.project.created_at,
+            updated_at: projectResult.project.updated_at,
+            latest_thread_id: (projectResult.project as any).project_threads?.[0]?.langgraph_thread_id || null,
+            langgraph_thread_count: (projectResult.project as any).project_threads?.length || 0,
+          };
+          
+          setCurrentProject(project);
+          
+          // If no specific thread is requested, get the latest thread
+          if (!threadIdParam) {
+            const latestThreadResult = await getLatestThreadForProject(projectId, parseInt(nextAuthSession.user.id));
+            
+            if (latestThreadResult.success && latestThreadResult.thread) {
+              setCurrentThread(latestThreadResult.thread);
+              setThreadId(latestThreadResult.thread.langgraph_thread_id);
+              // Update URL to include the thread
+              router.replace(`/chat?projectId=${projectId}&threadId=${latestThreadResult.thread.langgraph_thread_id}`);
+            } else {
+              // No threads exist for this project
+              setCurrentThread(null);
+              setThreadId(null);
+            }
+          } else {
+            // Find the specific thread in the project
+            const thread = (projectResult.project as any).project_threads?.find(
+              (t: any) => t.langgraph_thread_id === threadIdParam
+            );
+            
+            if (thread) {
+              setCurrentThread(thread);
+              setThreadId(threadIdParam);
+            } else {
+              // Thread not found, redirect to project without thread
+              router.replace(`/chat?projectId=${projectId}`);
+              setCurrentThread(null);
+              setThreadId(null);
+            }
+          }
+        } else {
+          // Project not found or access denied
+          router.push("/");
+        }
+      } catch (error) {
+        console.error("Error loading project:", error);
+        router.push("/");
+      } finally {
+        setIsLoadingProject(false);
+      }
+    };
+
+    loadProject();
+  }, [projectId, threadIdParam, nextAuthSession?.user?.id]);
 
   // When the threadId changes, fetch the thread state from the graph server
   useEffect(() => {
     const fetchThreadState = async () => {
-      if (!threadId || !session?.accessToken) {
+      if (!threadId || !authSession?.accessToken) {
         setTodos([])
         setFiles({})
         setIsLoadingThreadState(false)
@@ -29,7 +151,7 @@ export default function ChatPage() {
       
       setIsLoadingThreadState(true)
       try {
-        const client = createClient(session.accessToken);
+        const client = createClient(authSession.accessToken);
         const state = await client.threads.getState(threadId);
 
         if (state.values) {
@@ -40,7 +162,7 @@ export default function ChatPage() {
           setTodos(currentState.todos || []);
           setFiles(currentState.files || {});
         }
-        console.log('Would fetch thread state for:', threadId)
+        console.log('Fetched thread state for:', threadId)
       } catch (error: any) {
         console.error("Failed to fetch thread state:", error)
         
@@ -60,15 +182,54 @@ export default function ChatPage() {
       }
     }
     fetchThreadState()
-  }, [threadId, session?.accessToken]);
+  }, [threadId, authSession?.accessToken]);
 
-  const handleNewThread = useCallback(() => {
-    setThreadId(null)
-    setSelectedSubAgent(null)
-    setTodos([])
-    setFiles({})
-    setAuthError(null)
-  }, [setThreadId])
+  const handleNewThread = useCallback(async () => {
+    if (!projectId || !nextAuthSession?.user?.id) {
+      return;
+    }
+
+    try {
+      // Create a new thread in LangGraph
+      const langGraphClient = createClient(authSession?.accessToken || '');
+      const newThread = await langGraphClient.threads.create();
+      
+      // Store the thread metadata in our database
+      const result = await createThreadInProject(
+        projectId,
+        newThread.thread_id,
+        parseInt(nextAuthSession.user.id),
+        "New Thread"
+      );
+
+      if (result.success) {
+        // Navigate to the new thread
+        router.push(`/chat?projectId=${projectId}&threadId=${newThread.thread_id}`);
+        
+        // Reset state
+        setSelectedSubAgent(null);
+        setTodos([]);
+        setFiles({});
+        setAuthError(null);
+      } else {
+        console.error("Failed to create thread:", result.error);
+      }
+    } catch (error) {
+      console.error("Error creating new thread:", error);
+    }
+  }, [projectId, nextAuthSession?.user?.id, authSession?.accessToken, router]);
+
+  const handleThreadIdChange = useCallback((value: string | ((old: string | null) => string | null) | null) => {
+    if (!projectId) return;
+    
+    const newThreadId = typeof value === 'function' ? value(threadId) : value;
+    
+    if (newThreadId) {
+      router.push(`/chat?projectId=${projectId}&threadId=${newThreadId}`);
+    } else {
+      router.push(`/chat?projectId=${projectId}`);
+    }
+  }, [projectId, threadId, router]);
 
   const handleTodosUpdate = useCallback((newTodos: TodoItem[]) => {
     setTodos(newTodos)
@@ -78,12 +239,69 @@ export default function ChatPage() {
     setFiles(newFiles)
   }, [])
 
+  // Show loading state while project is loading
+  if (isLoadingProject) {
+    return (
+      <AppLayout>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center">
+            <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
+            <p className="text-muted-foreground">Loading project...</p>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  // Show onboarding if user has no projects
+  if (noProjectsFound) {
+    return (
+      <AppLayout>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center max-w-md">
+            <div className="mb-6">
+              <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Plus className="h-8 w-8 text-primary" />
+              </div>
+              <h2 className="text-2xl font-semibold mb-2">Create Your First Project</h2>
+              <p className="text-muted-foreground mb-6">
+                Projects help you organize your conversations and workflows. Start by creating your first project to begin chatting with Krum AI.
+              </p>
+            </div>
+            <Button 
+              onClick={() => router.push("/")}
+              size="lg"
+              className="w-full"
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Create New Project
+            </Button>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  // Show message if no project is selected
+  if (!projectId || !currentProject) {
+    return (
+      <AppLayout>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center">
+            <h2 className="text-xl font-semibold mb-2">No Project Selected</h2>
+            <p className="text-muted-foreground">Please select a project from the sidebar to start chatting.</p>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
   return (
     <AppLayout>
       <ChatInterface 
         threadId={threadId}
         selectedSubAgent={selectedSubAgent}
-        setThreadId={setThreadId}
+        setThreadId={handleThreadIdChange}
         setSelectedSubAgent={setSelectedSubAgent}
         onTodosUpdate={handleTodosUpdate}
         onFilesUpdate={handleFilesUpdate}
@@ -92,6 +310,9 @@ export default function ChatPage() {
         todos={todos}
         files={files}
         authError={authError}
+        currentProject={currentProject}
+        currentThread={currentThread}
+        initialMessage={initialMessage}
       />
     </AppLayout>
   )

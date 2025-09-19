@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { CheckCircle, Clock, Circle, ChevronUp, ChevronDown, ListTodo } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { TodoItem } from "@/lib/types/agent-state";
 
@@ -20,6 +19,24 @@ interface TodoListProps {
 export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
+  const todoRef = useRef<HTMLDivElement>(null);
+
+  // Handle click outside to close
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (todoRef.current && !todoRef.current.contains(event.target as Node)) {
+        setIsExpanded(false);
+      }
+    };
+
+    if (isExpanded) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isExpanded]);
 
   // Group todos by status following Deep Agents pattern
   const groupedTodos = useMemo(() => {
@@ -59,10 +76,12 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
         {todoItems.map((todo, index) => (
           <div
             key={`${todo.status}_${todo.id}_${index}`}
-            className="flex items-start gap-2 p-2 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors"
+            className="flex items-start gap-2 p-2 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors max-w-full overflow-hidden"
           >
-            {getStatusIcon(todo.status)}
-            <span className={`text-sm flex-1 ${
+            <div className="flex-shrink-0 mt-0.5">
+              {getStatusIcon(todo.status)}
+            </div>
+            <span className={`text-sm break-words leading-relaxed flex-1 min-w-0 overflow-hidden ${
               todo.status === "completed" ? "line-through text-muted-foreground" : ""
             }`}>
               {todo.content}
@@ -74,12 +93,12 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
   };
 
   return (
-    <div className={`border-t bg-background ${className}`}>
+    <div ref={todoRef} className={`relative bg-background ${className}`}>
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
         <CollapsibleTrigger asChild>
           <Button
             variant="ghost"
-            className="w-full justify-between h-12 px-4 text-sm font-medium hover:bg-muted/50"
+            className="w-full justify-between h-12 px-4 text-sm font-medium hover:bg-muted/50 border-b"
           >
             <div className="flex items-center gap-2">
               <ListTodo size={16} />
@@ -100,9 +119,9 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
         </CollapsibleTrigger>
         
         <CollapsibleContent>
-          <div className="border-t">
-            <ScrollArea className="max-h-64">
-              <div className="p-4 space-y-4">
+          <div className="absolute top-full left-0 right-0 bg-background border border-border rounded-b-lg shadow-lg z-50 max-w-full overflow-hidden">
+            <div className="max-h-64 overflow-y-auto scrollbar-thin scrollbar-thumb-muted-foreground scrollbar-track-muted">
+              <div className="p-4 space-y-4 max-w-full overflow-hidden">
                 {/* Active tasks (in_progress first, then pending) */}
                 {renderTodoGroup("In Progress", groupedTodos.in_progress)}
                 {renderTodoGroup("Pending", groupedTodos.pending)}
@@ -128,10 +147,12 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
                         {groupedTodos.completed.map((todo, index) => (
                           <div
                             key={`completed_${todo.id}_${index}`}
-                            className="flex items-start gap-2 p-2 rounded-md bg-muted/20"
+                            className="flex items-start gap-2 p-2 rounded-md bg-muted/20 max-w-full overflow-hidden"
                           >
-                            {getStatusIcon(todo.status)}
-                            <span className="text-sm flex-1 line-through text-muted-foreground">
+                            <div className="flex-shrink-0 mt-0.5">
+                              {getStatusIcon(todo.status)}
+                            </div>
+                            <span className="text-sm line-through text-muted-foreground break-words leading-relaxed flex-1 min-w-0 overflow-hidden">
                               {todo.content}
                             </span>
                           </div>
@@ -148,7 +169,7 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
                   </div>
                 )}
               </div>
-            </ScrollArea>
+            </div>
           </div>
         </CollapsibleContent>
       </Collapsible>
