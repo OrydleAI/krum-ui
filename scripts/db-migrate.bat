@@ -3,7 +3,7 @@ REM Database migration and introspection script for Windows
 REM Usage: npm run db:migrate
 
 echo 🗄️  Running Dbmate migrations...
-dbmate up
+dbmate --env-file .env.local up
 if %errorlevel% neq 0 exit /b %errorlevel%
 
 echo 🔍 Introspecting database schema into Prisma...

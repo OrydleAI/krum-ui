@@ -1,0 +1,200 @@
+/**
+ * useFileTree Hook
+ * Custom hook for fetching and managing file trees from sandboxes
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { FileNode } from '@/lib/types/sandbox';
+import { useFileSystemStore } from '@/lib/stores/file-system-store';
+import { getCachedFileTree, fileTreeCache } from '@/lib/utils/file-tree-cache';
+import { buildFileTree } from '@/lib/utils/file-tree';
+
+interface UseFileTreeOptions {
+  sandboxId: string;
+  basePath?: string;
+  autoLoad?: boolean;
+}
+
+interface UseFileTreeReturn {
+  tree: FileNode | null;
+  isLoading: boolean;
+  error: string | null;
+  refetch: () => Promise<void>;
+  invalidate: () => void;
+}
+
+export function useFileTree({
+  sandboxId,
+  basePath = '',
+  autoLoad = true,
+}: UseFileTreeOptions): UseFileTreeReturn {
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  
+  const { 
+    fileTrees, 
+    setFileTree, 
+    setLoadingTree, 
+    setTreeError 
+  } = useFileSystemStore();
+  
+  const tree = fileTrees.get(sandboxId) || null;
+
+  const fetchFileTree = useCallback(async () => {
+    setIsLoading(true);
+    setLoadingTree(true);
+    setError(null);
+    setTreeError(null);
+
+    try {
+      // Try to get from cache or fetch
+      const fileTree = await getCachedFileTree(
+        sandboxId,
+        basePath,
+        async () => {
+          // Fetch from API
+          const response = await fetch(
+            `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(basePath)}`
+          );
+
+          if (!response.ok) {
+            const data = await response.json();
+            throw new Error(data.error || 'Failed to fetch file tree');
+          }
+
+          const data = await response.json();
+          
+          if (!data.success) {
+            throw new Error(data.error || 'Failed to fetch file tree');
+          }
+
+          // Build hierarchical tree from flat list
+          return buildFileTree(data.tree, data.basePath);
+        }
+      );
+
+      // Update store
+      setFileTree(sandboxId, fileTree);
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to load file tree';
+      setError(errorMessage);
+      setTreeError(errorMessage);
+      console.error('Error fetching file tree:', err);
+    } finally {
+      setIsLoading(false);
+      setLoadingTree(false);
+    }
+  }, [sandboxId, basePath, setFileTree, setLoadingTree, setTreeError]);
+
+  const invalidate = useCallback(() => {
+    fileTreeCache.invalidate(sandboxId, basePath);
+  }, [sandboxId, basePath]);
+
+  // Auto-load on mount
+  useEffect(() => {
+    if (autoLoad && sandboxId) {
+      fetchFileTree();
+    }
+  }, [autoLoad, sandboxId, fetchFileTree]);
+
+  return {
+    tree,
+    isLoading,
+    error,
+    refetch: fetchFileTree,
+    invalidate,
+  };
+}
+
+/**
+ * useFileContent Hook
+ * Custom hook for fetching file content
+ */
+interface UseFileContentOptions {
+  sandboxId: string;
+  filePath: string | null;
+  autoLoad?: boolean;
+}
+
+interface UseFileContentReturn {
+  content: string | null;
+  fileType: 'code' | 'text' | 'markdown' | 'binary' | null;
+  language: string | null;
+  size: number | null;
+  isLoading: boolean;
+  error: string | null;
+  refetch: () => Promise<void>;
+}
+
+export function useFileContent({
+  sandboxId,
+  filePath,
+  autoLoad = true,
+}: UseFileContentOptions): UseFileContentReturn {
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  
+  const { openFiles, setFileContent, setLoadingFile, setFileError } = useFileSystemStore();
+  
+  const fileContent = filePath ? openFiles.get(filePath) : null;
+
+  const fetchFileContent = useCallback(async () => {
+    if (!filePath) return;
+
+    setIsLoading(true);
+    setLoadingFile(true);
+    setError(null);
+    setFileError(null);
+
+    try {
+      const response = await fetch(
+        `/api/sandbox/${sandboxId}/files/read?path=${encodeURIComponent(filePath)}`
+      );
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || 'Failed to read file');
+      }
+
+      const data = await response.json();
+      
+      if (!data.success) {
+        throw new Error(data.error || 'Failed to read file');
+      }
+
+      // Store in state
+      setFileContent(filePath, {
+        path: filePath,
+        content: data.content,
+        fileType: data.fileType,
+        language: data.language,
+        size: data.size,
+      });
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to load file';
+      setError(errorMessage);
+      setFileError(errorMessage);
+      console.error('Error reading file:', err);
+    } finally {
+      setIsLoading(false);
+      setLoadingFile(false);
+    }
+  }, [sandboxId, filePath, setFileContent, setLoadingFile, setFileError]);
+
+  // Auto-load when file path changes
+  useEffect(() => {
+    if (autoLoad && filePath && !fileContent) {
+      fetchFileContent();
+    }
+  }, [autoLoad, filePath, fileContent, fetchFileContent]);
+
+  return {
+    content: fileContent?.content || null,
+    fileType: fileContent?.fileType || null,
+    language: fileContent?.language || null,
+    size: fileContent?.size || null,
+    isLoading,
+    error,
+    refetch: fetchFileContent,
+  };
+}

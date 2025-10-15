@@ -5,7 +5,8 @@ import type React from "react"
 import { useState } from "react"
 import { useRef, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Plus, Send, Zap, Search, Upload, MoreHorizontal, RefreshCw, ChevronLeft, ChevronRight, User, Settings, LogOut } from "lucide-react"
+import { Plus, Send, Zap, Search, Upload, MoreHorizontal, RefreshCw, ChevronLeft, ChevronRight, User, Settings, LogOut, Trash2 } from "lucide-react"
+import { DeleteProjectDialog } from "@/components/homepage/delete-project-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -38,10 +39,27 @@ export function Homepage() {
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [showToolsModal, setShowToolsModal] = useState(false)
   const [isCreatingProject, setIsCreatingProject] = useState(false)
+  const [deleteProjectId, setDeleteProjectId] = useState<number | null>(null)
+  const [deleteProjectName, setDeleteProjectName] = useState<string>('')
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Fetch projects data
   const { projects, loading: projectsLoading, refetch: refetchProjects } = useProjects()
+
+  // Handle delete project
+  const handleDeleteClick = (project: any) => {
+    setDeleteProjectId(project.id)
+    // Ensure project.name is converted to string
+    setDeleteProjectName(String(project.name || 'Unnamed Project'))
+    setShowDeleteDialog(true)
+  }
+
+  const handleDeleteSuccess = () => {
+    refetchProjects()
+    setDeleteProjectId(null)
+    setDeleteProjectName('')
+  }
 
   // Auto-resize textarea function
   const adjustTextareaHeight = () => {
@@ -174,7 +192,7 @@ export function Homepage() {
 
       toast({
         title: "Project Created",
-        description: `"${project.name}" has been created successfully!`,
+        description: `"${project.name}" has been created! ${project.sandbox_id ? '🚀 Sandbox is being set up...' : ''}`,
       })
 
     } catch (error) {
@@ -251,8 +269,8 @@ export function Homepage() {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 bg-gradient-to-br from-background to-muted flex items-center justify-center p-6">
-        <div className="w-full max-w-4xl">
+      <div className="flex-1 bg-gradient-to-br from-background to-muted overflow-y-auto p-6">
+        <div className="w-full max-w-4xl mx-auto">
         {/* Welcome Section */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -417,6 +435,7 @@ export function Homepage() {
                       <TableHead className="text-right font-medium text-muted-foreground/70 px-6 py-3">
                         Last modified
                       </TableHead>
+                      <TableHead className="w-[50px]"></TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -431,7 +450,7 @@ export function Homepage() {
                       </TableRow>
                     ) : currentProjects.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+                        <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
                           No projects found. Create your first project above to get started.
                         </TableCell>
                       </TableRow>
@@ -440,29 +459,60 @@ export function Homepage() {
                       currentProjects.map((project) => (
                         <TableRow 
                           key={project.id} 
-                          className="border-border hover:bg-muted/50 cursor-pointer transition-colors"
-                          onClick={() => router.push(`/chat?projectId=${project.id}`)}
+                          className="border-border hover:bg-muted/50 transition-colors group"
                         >
-                          <TableCell className="px-6 py-4">
-                            <div className="font-medium text-foreground">{project.name}</div>
+                          <TableCell 
+                            className="px-6 py-4 cursor-pointer" 
+                            onClick={() => router.push(`/chat?projectId=${project.id}`)}
+                          >
+                            <div className="flex items-center gap-2">
+                              <div className="font-medium text-foreground">{project.name}</div>
+                              {project.sandbox_id ? (
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20">
+                                  🚀 Sandbox
+                                </span>
+                              ) : null}
+                            </div>
                           </TableCell>
-                          <TableCell className="px-6 py-4">
+                          <TableCell 
+                            className="px-6 py-4 cursor-pointer" 
+                            onClick={() => router.push(`/chat?projectId=${project.id}`)}
+                          >
                             <div className="text-sm text-muted-foreground max-w-md truncate">
                               {project.description || "No description"}
                             </div>
                           </TableCell>
-                          <TableCell className="px-6 py-4">
+                          <TableCell 
+                            className="px-6 py-4 cursor-pointer" 
+                            onClick={() => router.push(`/chat?projectId=${project.id}`)}
+                          >
                             <div className="text-sm text-foreground">
                               {project.langgraph_thread_count || 0}
                             </div>
                           </TableCell>
-                          <TableCell className="px-6 py-4 text-right">
+                          <TableCell 
+                            className="px-6 py-4 text-right cursor-pointer" 
+                            onClick={() => router.push(`/chat?projectId=${project.id}`)}
+                          >
                             <div className="text-sm text-muted-foreground">
                               {project.updated_at 
                                 ? formatDistanceToNow(new Date(project.updated_at), { addSuffix: true })
                                 : 'Never'
                               }
                             </div>
+                          </TableCell>
+                          <TableCell className="px-2 py-4">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleDeleteClick(project)
+                              }}
+                              className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))
@@ -475,6 +525,7 @@ export function Homepage() {
                         <TableCell className="px-6 py-4">&nbsp;</TableCell>
                         <TableCell className="px-6 py-4">&nbsp;</TableCell>
                         <TableCell className="px-6 py-4">&nbsp;</TableCell>
+                        <TableCell className="px-2 py-4">&nbsp;</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -554,6 +605,15 @@ export function Homepage() {
       {/* Modals */}
       <FileUploadModal open={showUploadModal} onOpenChange={setShowUploadModal} />
       <ToolsModal open={showToolsModal} onOpenChange={setShowToolsModal} />
+      {deleteProjectId !== null && deleteProjectName && (
+        <DeleteProjectDialog 
+          isOpen={showDeleteDialog}
+          onClose={() => setShowDeleteDialog(false)}
+          projectId={deleteProjectId}
+          projectName={deleteProjectName}
+          onSuccess={handleDeleteSuccess}
+        />
+      )}
     </div>
   )
 }

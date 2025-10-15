@@ -2,13 +2,15 @@
 
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { createSandbox } from "@/lib/daytona/client";
 
 /**
- * Create a new project for a user
+ * Create a new project for a user with automatic Daytona sandbox creation
  * Using the actual field names the Prisma client expects
  */
 export async function createProject(name: string, userId: number, description?: string) {
   try {
+    // 1. Create the project in database
     const project = await prisma.projects.create({
       data: {
         name,
@@ -17,6 +19,33 @@ export async function createProject(name: string, userId: number, description?: 
         status: "active",
       },
     });
+
+    // 2. Attempt to create Daytona sandbox directly (non-blocking)
+    // If sandbox creation fails, the project still exists
+    try {
+      // Create sandbox using Daytona client
+      const sandbox = await createSandbox(project.id);
+      
+      // Store sandbox metadata in database
+      await prisma.project_sandboxes.create({
+        data: {
+          project_id: project.id,
+          sandbox_id: sandbox.id,
+          sandbox_state: sandbox.state || 'Running',
+        },
+      });
+      
+      // Update project with sandbox_id
+      await prisma.projects.update({
+        where: { id: project.id },
+        data: { sandbox_id: sandbox.id },
+      });
+      
+      console.log(`✅ Sandbox created for project ${project.id}: ${sandbox.id}`);
+    } catch (sandboxError) {
+      console.warn(`⚠️ Sandbox creation error for project ${project.id}:`, sandboxError);
+      // Project still created successfully, sandbox can be created manually later
+    }
 
     revalidatePath("/chat");
     return { success: true, project };
@@ -153,6 +182,42 @@ export async function updateProjectLatestThread(
   } catch (error) {
     console.error("Error updating project latest thread:", error);
     return { success: false, error: "Failed to update project" };
+  }
+}
+
+/**
+ * Manually create a Daytona sandbox for an existing project
+ */
+export async function createSandboxForProject(projectId: number, projectName: string) {
+  try {
+    // Create sandbox using Daytona client
+    const sandbox = await createSandbox(projectId);
+    
+    // Store sandbox metadata in database
+    await prisma.project_sandboxes.create({
+      data: {
+        project_id: projectId,
+        sandbox_id: sandbox.id,
+        sandbox_state: sandbox.state || 'Running',
+      },
+    });
+    
+    // Update project with sandbox_id
+    await prisma.projects.update({
+      where: { id: projectId },
+      data: { sandbox_id: sandbox.id },
+    });
+
+    revalidatePath("/");
+    revalidatePath("/chat");
+    
+    return { success: true, sandboxId: sandbox.id };
+  } catch (error) {
+    console.error("Error creating sandbox for project:", error);
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : "Failed to create sandbox" 
+    };
   }
 }
 

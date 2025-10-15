@@ -10,11 +10,8 @@ Comprehensive guide for integrating LangGraph SDK into React applications. Usefu
 - Onboarding new developers
 - Understanding LangGraph patterns and best practices
 
-### [Deep Agents Implementation](./DEEP_AGENTS_ACTUAL_IMPLEMENTATION.md)
-Reference implementation patterns from the Deep Agents UI project. Contains:
-- Real-world implementation examples
-- Message processing patterns
-- State management strategies
+### [Daytona Integration Guide](./daytona-integration-guide.md)
+Battle-tested code patterns for integrating Daytona into your projects. All code snippets have been validated in production and provide reliable ways to interact with Daytona's AsyncSandbox API.
 
 ### [LangGraph SDK Documentation](./LANGGRAPH_SDK_DOCUMENTATION.md)
 Project-specific documentation for our LangGraph implementation. Covers:

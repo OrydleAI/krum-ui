@@ -19,6 +19,7 @@ export interface Project {
   updated_at: Date | null;
   latest_thread_id: string | null;
   langgraph_thread_count: number | null;
+  sandbox_id: string | null;
 }
 
 export interface ProjectThread {

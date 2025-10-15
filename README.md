@@ -40,6 +40,13 @@ graph LR
 - **Real-time Streaming** - Live agent communication via WebSocket streams
 - **Thread Management** - Persistent conversation threads with state
 
+### Daytona Sandbox Integration ⚡ NEW
+- **@daytonaio/sdk** - Daytona TypeScript SDK for remote development environments
+- **Read-Only File System** - View and navigate sandbox files with full folder support
+- **Sandbox Lifecycle** - Automatic creation, connection, and management
+- **Progress**: Phase 1 Complete (20%) - Backend infrastructure fully operational
+- **Documentation**: [Implementation Plan](./docs/DAYTONA_SANDBOX_INTEGRATION_PLAN.md) | [Phase 1 Summary](./docs/PHASE_1_COMPLETE.md)
+
 ### UI & Styling
 - **Tailwind CSS 4.1.9** - Utility-first CSS framework
 - **Shadcn/UI** - Modern React component library with Radix UI primitives

@@ -14,7 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ChatMessage } from "./chat-messages"
-import { FileExplorer } from "./file-explorer"
+import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
 import { TodoList } from "./todo-list"
 import { SubAgentPanel } from "./sub-agent-panel"
 import { ScrumTab } from "./scrum-tab"
@@ -625,7 +625,24 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
           {activeTab === "files" && (
             <div className="flex-1 overflow-hidden min-h-0">
-              <FileExplorer files={files} className="h-full" />
+              {currentProject?.sandbox_id ? (
+                <SandboxFileExplorer 
+                  sandboxId={currentProject.sandbox_id} 
+                  className="h-full" 
+                />
+              ) : (
+                <div className="flex items-center justify-center h-full">
+                  <div className="text-center space-y-2">
+                    <FolderOpen className="h-12 w-12 mx-auto text-muted-foreground/50" />
+                    <p className="text-sm text-muted-foreground">
+                      No sandbox connected to this project
+                    </p>
+                    <p className="text-xs text-muted-foreground/70">
+                      Create a Daytona sandbox for this project to view files
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

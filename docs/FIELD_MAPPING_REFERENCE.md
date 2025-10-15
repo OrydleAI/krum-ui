@@ -212,3 +212,125 @@ model projectThreads {
 3. **Database compatibility** - Database columns match OAuth provider conventions
 4. **Maintainable** - Standard pattern that other developers will recognize
 5. **Future-proof** - Compatible with NextAuth updates
+
+---
+
+## Extended: Daytona Sandbox Integration Models ✅
+
+**Update Date**: October 12, 2025
+
+The field mapping pattern has been extended to support Daytona sandbox integration with remote development environments.
+
+### Project Sandboxes Table Field Mappings
+**Prisma Model (camelCase)** → **Database Column (snake_case)**
+- `sandboxId` → `sandbox_id` (Primary Key, VARCHAR(255))
+- `projectId` → `project_id` (Foreign Key to projects)
+- `workspaceName` → `workspace_name`
+- `workspaceTarget` → `workspace_target`
+- `sandboxState` → `sandbox_state` (Running, Stopped, Error, Creating)
+- `createdAt` → `created_at`
+- `updatedAt` → `updated_at`
+- `lastAccessedAt` → `last_accessed_at`
+
+### Projects Table Extension
+**New Field Added**:
+- `sandboxId` → `sandbox_id` (VARCHAR(255), nullable, foreign key to project_sandboxes)
+
+### Complete Prisma Schema for Sandbox Integration
+```prisma
+model projects {
+  id                                                       Int                @id @default(autoincrement())
+  user_id                                                  Int
+  name                                                     String             @db.VarChar(255)
+  description                                              String?
+  status                                                   String?            @default("active") @db.VarChar(50)
+  created_at                                               DateTime?          @default(now()) @db.Timestamptz(6)
+  updated_at                                               DateTime?          @default(now()) @db.Timestamptz(6)
+  latest_thread_id                                         String?            @db.VarChar(255)
+  langgraph_thread_count                                   Int?               @default(0)
+  sandbox_id                                               String?            @db.VarChar(255)
+  project_sandboxes_project_sandboxes_project_idToprojects project_sandboxes? @relation("project_sandboxes_project_idToprojects")
+  project_threads                                          project_threads[]
+  project_sandboxes_projects_sandbox_idToproject_sandboxes project_sandboxes? @relation("projects_sandbox_idToproject_sandboxes", fields: [sandbox_id], references: [sandbox_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_projects_sandbox")
+  user                                                     user               @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "idx_projects_user_id")
+}
+
+model project_sandboxes {
+  sandbox_id                                            String     @id @db.VarChar(255)
+  project_id                                            Int        @unique
+  workspace_name                                        String     @db.VarChar(255)
+  workspace_target                                      String     @db.VarChar(255)
+  sandbox_state                                         String     @default("Creating") @db.VarChar(50)
+  created_at                                            DateTime?  @default(now()) @db.Timestamptz(6)
+  updated_at                                            DateTime?  @default(now()) @db.Timestamptz(6)
+  last_accessed_at                                      DateTime?  @db.Timestamptz(6)
+  projects_project_sandboxes_project_idToprojects       projects   @relation("project_sandboxes_project_idToprojects", fields: [project_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects_projects_sandbox_idToproject_sandboxes       projects[] @relation("projects_sandbox_idToproject_sandboxes")
+
+  @@index([project_id], map: "idx_project_sandboxes_project_id")
+  @@index([sandbox_id], map: "idx_project_sandboxes_sandbox_id")
+  @@index([sandbox_state], map: "idx_project_sandboxes_state")
+}
+```
+
+### TypeScript Interface Mapping (lib/types/database.ts)
+```typescript
+export interface Project {
+  id: number;
+  user_id: number;
+  name: string;
+  description: string | null;
+  status: string | null;
+  created_at: Date | null;
+  updated_at: Date | null;
+  latest_thread_id: string | null;
+  langgraph_thread_count: number | null;
+  sandbox_id: string | null; // NEW FIELD
+}
+
+export interface ProjectSandbox {
+  sandbox_id: string; // Daytona sandbox ID
+  project_id: number;
+  workspace_name: string;
+  workspace_target: string;
+  sandbox_state: 'Creating' | 'Running' | 'Stopped' | 'Error';
+  created_at: Date | null;
+  updated_at: Date | null;
+  last_accessed_at: Date | null;
+}
+```
+
+### API Endpoints Using These Models
+1. **POST `/api/sandbox/create`** - Creates new sandbox, updates `projects.sandbox_id`
+2. **GET `/api/sandbox/[sandboxId]/status`** - Reads from `project_sandboxes`
+3. **DELETE `/api/sandbox/[sandboxId]`** - Cascade deletes sandbox and updates project
+4. **GET `/api/sandbox/[sandboxId]/files/tree`** - Uses sandbox_id to fetch files
+5. **GET `/api/sandbox/[sandboxId]/files/read`** - Uses sandbox_id to read file content
+6. **DELETE `/api/projects/[projectId]`** - Cascade deletes project → sandbox → threads
+
+### Database Migration Applied
+**Migration**: `20251010224658_add_project_sandboxes.sql`
+- Created `project_sandboxes` table
+- Added `sandbox_id` column to `projects` table
+- Added foreign key constraints
+- Added indexes for performance
+- Cascade delete on project deletion
+
+### Field Naming Consistency ✅
+All database tables follow the same pattern:
+- **Table names**: snake_case, plural (projects, project_threads, project_sandboxes)
+- **Column names**: snake_case (user_id, created_at, sandbox_id)
+- **Prisma models**: camelCase with @map directives
+- **TypeScript interfaces**: snake_case to match database exactly
+
+This consistent pattern ensures:
+- Seamless NextAuth integration
+- Type-safe Prisma operations
+- Clear database-to-code mapping
+- Easy debugging and maintenance
+
+**Status**: Production Ready ✅  
+**Migration Status**: Applied and Verified ✅  
+**Prisma Client**: Generated with project_sandboxes model ✅

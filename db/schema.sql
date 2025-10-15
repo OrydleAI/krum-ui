@@ -69,60 +69,72 @@ ALTER SEQUENCE public.accounts_id_seq OWNED BY public.account.id;
 
 
 --
--- Name: chat_messages; Type: TABLE; Schema: public; Owner: -
+-- Name: project_sandboxes; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.chat_messages (
-    id integer NOT NULL,
-    thread_id integer NOT NULL,
-    role character varying(50) NOT NULL,
-    content text NOT NULL,
-    metadata jsonb,
-    created_at timestamp with time zone DEFAULT now()
-);
-
-
---
--- Name: chat_messages_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.chat_messages_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: chat_messages_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.chat_messages_id_seq OWNED BY public.chat_messages.id;
-
-
---
--- Name: chat_threads; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.chat_threads (
+CREATE TABLE public.project_sandboxes (
     id integer NOT NULL,
     project_id integer NOT NULL,
-    user_id integer NOT NULL,
-    title character varying(255),
-    status character varying(50) DEFAULT 'active'::character varying,
-    last_message_at timestamp with time zone DEFAULT now(),
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now()
+    sandbox_id character varying(255) NOT NULL,
+    sandbox_state character varying(50) DEFAULT 'pending'::character varying NOT NULL,
+    daytona_snapshot character varying(255),
+    resources jsonb DEFAULT '{"cpu": 2, "disk": 20, "memory": 4}'::jsonb,
+    workspace_path character varying(500) DEFAULT '/workspace'::character varying,
+    error_message text,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    last_accessed_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    auto_stop_minutes integer DEFAULT 60
 );
 
 
 --
--- Name: chat_threads_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: TABLE project_sandboxes; Type: COMMENT; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.chat_threads_id_seq
+COMMENT ON TABLE public.project_sandboxes IS 'Stores metadata for Daytona sandboxes associated with projects';
+
+
+--
+-- Name: COLUMN project_sandboxes.sandbox_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.project_sandboxes.sandbox_id IS 'Daytona sandbox identifier from Daytona API';
+
+
+--
+-- Name: COLUMN project_sandboxes.sandbox_state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.project_sandboxes.sandbox_state IS 'Current state: pending, starting, running, stopping, stopped, error';
+
+
+--
+-- Name: COLUMN project_sandboxes.resources; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.project_sandboxes.resources IS 'Resource allocation: cpu (cores), memory (GiB), disk (GiB)';
+
+
+--
+-- Name: COLUMN project_sandboxes.workspace_path; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.project_sandboxes.workspace_path IS 'Working directory path in the sandbox';
+
+
+--
+-- Name: COLUMN project_sandboxes.last_accessed_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.project_sandboxes.last_accessed_at IS 'Last time user interacted with sandbox (for auto-stop)';
+
+
+--
+-- Name: project_sandboxes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.project_sandboxes_id_seq
     AS integer
     START WITH 1
     INCREMENT BY 1
@@ -132,10 +144,45 @@ CREATE SEQUENCE public.chat_threads_id_seq
 
 
 --
--- Name: chat_threads_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+-- Name: project_sandboxes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-ALTER SEQUENCE public.chat_threads_id_seq OWNED BY public.chat_threads.id;
+ALTER SEQUENCE public.project_sandboxes_id_seq OWNED BY public.project_sandboxes.id;
+
+
+--
+-- Name: project_threads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_threads (
+    id integer NOT NULL,
+    project_id integer NOT NULL,
+    langgraph_thread_id character varying(255) NOT NULL,
+    title character varying(255),
+    is_latest boolean DEFAULT false,
+    created_at timestamp with time zone DEFAULT now(),
+    last_message_at timestamp with time zone DEFAULT now()
+);
+
+
+--
+-- Name: project_threads_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.project_threads_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: project_threads_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.project_threads_id_seq OWNED BY public.project_threads.id;
 
 
 --
@@ -148,9 +195,11 @@ CREATE TABLE public.projects (
     name character varying(255) NOT NULL,
     description text,
     status character varying(50) DEFAULT 'active'::character varying,
-    agent_config jsonb,
     created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now()
+    updated_at timestamp with time zone DEFAULT now(),
+    latest_thread_id character varying(255),
+    langgraph_thread_count integer DEFAULT 0,
+    sandbox_id character varying(255)
 );
 
 
@@ -268,17 +317,17 @@ ALTER TABLE ONLY public.account ALTER COLUMN id SET DEFAULT nextval('public.acco
 
 
 --
--- Name: chat_messages id; Type: DEFAULT; Schema: public; Owner: -
+-- Name: project_sandboxes id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.chat_messages ALTER COLUMN id SET DEFAULT nextval('public.chat_messages_id_seq'::regclass);
+ALTER TABLE ONLY public.project_sandboxes ALTER COLUMN id SET DEFAULT nextval('public.project_sandboxes_id_seq'::regclass);
 
 
 --
--- Name: chat_threads id; Type: DEFAULT; Schema: public; Owner: -
+-- Name: project_threads id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.chat_threads ALTER COLUMN id SET DEFAULT nextval('public.chat_threads_id_seq'::regclass);
+ALTER TABLE ONLY public.project_threads ALTER COLUMN id SET DEFAULT nextval('public.project_threads_id_seq'::regclass);
 
 
 --
@@ -319,19 +368,35 @@ ALTER TABLE ONLY public.account
 
 
 --
--- Name: chat_messages chat_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: project_sandboxes project_sandboxes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.chat_messages
-    ADD CONSTRAINT chat_messages_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.project_sandboxes
+    ADD CONSTRAINT project_sandboxes_pkey PRIMARY KEY (id);
 
 
 --
--- Name: chat_threads chat_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: project_sandboxes project_sandboxes_sandbox_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.chat_threads
-    ADD CONSTRAINT chat_threads_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.project_sandboxes
+    ADD CONSTRAINT project_sandboxes_sandbox_id_key UNIQUE (sandbox_id);
+
+
+--
+-- Name: project_threads project_threads_langgraph_thread_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_threads
+    ADD CONSTRAINT project_threads_langgraph_thread_id_key UNIQUE (langgraph_thread_id);
+
+
+--
+-- Name: project_threads project_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_threads
+    ADD CONSTRAINT project_threads_pkey PRIMARY KEY (id);
 
 
 --
@@ -364,6 +429,14 @@ ALTER TABLE ONLY public.session
 
 ALTER TABLE ONLY public.session
     ADD CONSTRAINT sessions_session_token_key UNIQUE (session_token);
+
+
+--
+-- Name: project_sandboxes unique_project_sandbox; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_sandboxes
+    ADD CONSTRAINT unique_project_sandbox UNIQUE (project_id);
 
 
 --
@@ -405,31 +478,45 @@ CREATE INDEX idx_accounts_user_id ON public.account USING btree (user_id);
 
 
 --
--- Name: idx_chat_messages_created_at; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_project_sandboxes_project_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_chat_messages_created_at ON public.chat_messages USING btree (created_at);
-
-
---
--- Name: idx_chat_messages_thread_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_chat_messages_thread_id ON public.chat_messages USING btree (thread_id);
+CREATE INDEX idx_project_sandboxes_project_id ON public.project_sandboxes USING btree (project_id);
 
 
 --
--- Name: idx_chat_threads_project_id; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_project_sandboxes_sandbox_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_chat_threads_project_id ON public.chat_threads USING btree (project_id);
+CREATE INDEX idx_project_sandboxes_sandbox_id ON public.project_sandboxes USING btree (sandbox_id);
 
 
 --
--- Name: idx_chat_threads_user_id; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_project_sandboxes_state; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_chat_threads_user_id ON public.chat_threads USING btree (user_id);
+CREATE INDEX idx_project_sandboxes_state ON public.project_sandboxes USING btree (sandbox_state);
+
+
+--
+-- Name: idx_project_threads_langgraph_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_project_threads_langgraph_id ON public.project_threads USING btree (langgraph_thread_id);
+
+
+--
+-- Name: idx_project_threads_latest; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_project_threads_latest ON public.project_threads USING btree (project_id, is_latest);
+
+
+--
+-- Name: idx_project_threads_project_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_project_threads_project_id ON public.project_threads USING btree (project_id);
 
 
 --
@@ -461,13 +548,6 @@ CREATE INDEX idx_users_email ON public."user" USING btree (email);
 
 
 --
--- Name: chat_threads update_chat_threads_updated_at; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER update_chat_threads_updated_at BEFORE UPDATE ON public.chat_threads FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
-
-
---
 -- Name: projects update_projects_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -483,27 +563,27 @@ ALTER TABLE ONLY public.account
 
 
 --
--- Name: chat_messages chat_messages_thread_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: projects fk_projects_sandbox; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.chat_messages
-    ADD CONSTRAINT chat_messages_thread_id_fkey FOREIGN KEY (thread_id) REFERENCES public.chat_threads(id) ON DELETE CASCADE;
-
-
---
--- Name: chat_threads chat_threads_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.chat_threads
-    ADD CONSTRAINT chat_threads_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.projects
+    ADD CONSTRAINT fk_projects_sandbox FOREIGN KEY (sandbox_id) REFERENCES public.project_sandboxes(sandbox_id);
 
 
 --
--- Name: chat_threads chat_threads_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: project_sandboxes project_sandboxes_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.chat_threads
-    ADD CONSTRAINT chat_threads_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.project_sandboxes
+    ADD CONSTRAINT project_sandboxes_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_threads project_threads_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_threads
+    ADD CONSTRAINT project_threads_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
@@ -535,4 +615,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20250912230522'),
     ('20250913001119'),
     ('20250913001832'),
-    ('20250913002908');
+    ('20250913002908'),
+    ('20250917092008'),
+    ('20250917093239'),
+    ('20251010224658');
