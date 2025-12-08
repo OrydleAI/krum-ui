@@ -5,7 +5,11 @@
 
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
+import { enableMapSet } from 'immer';
 import { FileNode, FileContent } from '@/lib/types/sandbox';
+
+// Enable Immer MapSet plugin for Map and Set support
+enableMapSet();
 
 interface FileSystemState {
   // File tree state

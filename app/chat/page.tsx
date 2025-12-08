@@ -90,6 +90,7 @@ export default function ChatPage() {
             updated_at: projectResult.project.updated_at,
             latest_thread_id: (projectResult.project as any).project_threads?.[0]?.langgraph_thread_id || null,
             langgraph_thread_count: (projectResult.project as any).project_threads?.length || 0,
+            sandbox_id: projectResult.project.sandbox_id,
           };
           
           setCurrentProject(project);

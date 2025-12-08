@@ -640,6 +640,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                     <p className="text-xs text-muted-foreground/70">
                       Create a Daytona sandbox for this project to view files
                     </p>
+                    {/* Debug info */}
+                    {process.env.NODE_ENV === 'development' && (
+                      <p className="text-xs text-muted-foreground/50 mt-4">
+                        Debug: sandbox_id = {JSON.stringify(currentProject?.sandbox_id)}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

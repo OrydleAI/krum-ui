@@ -148,79 +148,58 @@ export function toggleFolderExpansion(
 }
 
 /**
- * Get file icon by extension
+ * Get file icon by extension (returns Lucide icon name)
  */
 export function getFileIcon(fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
   
+  // Return icon type identifier for Lucide icons
   const iconMap: Record<string, string> = {
-    // Documents
-    md: '📝',
-    txt: '📄',
-    pdf: '📕',
-    doc: '📘',
-    docx: '📘',
-    
     // Code files
-    js: '🟨',
-    jsx: '⚛️',
-    ts: '🔷',
-    tsx: '⚛️',
-    py: '🐍',
-    java: '☕',
-    cpp: '⚙️',
-    c: '⚙️',
-    cs: '💜',
-    go: '🔵',
-    rs: '🦀',
-    rb: '💎',
-    php: '🐘',
-    swift: '🦅',
-    kt: '🟣',
+    js: 'javascript',
+    jsx: 'react',
+    ts: 'typescript',
+    tsx: 'react',
     
     // Web
-    html: '🌐',
-    css: '🎨',
-    scss: '🎨',
-    json: '📋',
-    xml: '📋',
-    yaml: '⚙️',
-    yml: '⚙️',
+    html: 'code',
+    css: 'code',
+    scss: 'code',
+    json: 'braces',
+    xml: 'code',
+    yaml: 'code',
+    yml: 'code',
     
     // Config
-    env: '🔧',
-    config: '⚙️',
-    ini: '⚙️',
-    toml: '⚙️',
-    
-    // Database
-    sql: '🗄️',
-    db: '🗄️',
+    env: 'settings',
+    config: 'settings',
+    ini: 'settings',
+    toml: 'settings',
     
     // Images
-    png: '🖼️',
-    jpg: '🖼️',
-    jpeg: '🖼️',
-    gif: '🖼️',
-    svg: '🎨',
-    ico: '🖼️',
+    png: 'image',
+    jpg: 'image',
+    jpeg: 'image',
+    gif: 'image',
+    svg: 'image',
+    ico: 'image',
     
     // Misc
-    sh: '📜',
-    bash: '📜',
-    gitignore: '🚫',
-    lock: '🔒',
-    log: '📊',
+    md: 'file-text',
+    txt: 'file-text',
+    gitignore: 'git-branch',
+    lock: 'lock',
+    log: 'scroll-text',
   };
   
-  return iconMap[ext] || '📄';
+  return iconMap[ext] || 'file';
 }
 
 /**
- * Get folder icon
+ * Get folder icon (returns Lucide icon name)
  */
 export function getFolderIcon(isExpanded: boolean): string {
-  return isExpanded ? '📂' : '📁';
+  return isExpanded ? 'folder-open' : 'folder';
 }
 
 /**

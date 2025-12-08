@@ -9,7 +9,7 @@
 import React, { useEffect, useState } from 'react';
 import Editor, { OnMount } from '@monaco-editor/react';
 import { useTheme } from 'next-themes';
-import { Loader2 } from 'lucide-react';
+import { Loader2, AlertCircle } from 'lucide-react';
 import type * as Monaco from 'monaco-editor';
 
 interface CodeViewerProps {
@@ -141,54 +141,116 @@ export const CodeViewer = React.memo<CodeViewerProps>(({
   const { theme } = useTheme();
   const [isEditorReady, setIsEditorReady] = useState(false);
   const [editorTheme, setEditorTheme] = useState('vs-dark');
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const editorRef = React.useRef<any>(null);
+  const monacoRef = React.useRef<typeof Monaco | null>(null);
   
   // Update editor theme when system theme changes
   useEffect(() => {
     setEditorTheme(theme === 'light' ? 'vs-light' : 'vs-dark');
   }, [theme]);
   
+  // Reset error when content changes
+  useEffect(() => {
+    setEditorError(null);
+    setIsEditorReady(false);
+  }, [content, fileName]);
+  
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      // Dispose editor instance on unmount to prevent memory leaks
+      if (editorRef.current) {
+        try {
+          editorRef.current.dispose();
+        } catch (error) {
+          // Ignore disposal errors
+        }
+      }
+    };
+  }, []);
+  
   // Handle editor mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
-    setIsEditorReady(true);
-    
-    // Configure editor options
-    editor.updateOptions({
-      readOnly: true,
-      domReadOnly: true,
-      contextmenu: true, // Enable right-click context menu
-      quickSuggestions: false, // Disable suggestions in read-only mode
-      parameterHints: { enabled: false },
-      suggestOnTriggerCharacters: false,
-      acceptSuggestionOnCommitCharacter: false,
-      tabCompletion: 'off',
-      wordBasedSuggestions: 'off',
-      selectionHighlight: true,
-      occurrencesHighlight: 'singleFile',
-      renderLineHighlight: 'all',
-      scrollBeyondLastLine: false,
-      folding: true,
-      foldingHighlight: true,
-      showFoldingControls: 'mouseover',
-      matchBrackets: 'always',
-      autoClosingBrackets: 'never',
-      autoClosingQuotes: 'never',
+    try {
+      // Store references for cleanup
+      editorRef.current = editor;
+      monacoRef.current = monaco;
+      
+      setIsEditorReady(true);
+      setEditorError(null);
+      
+      // Configure editor options
+      editor.updateOptions({
+        readOnly: true,
+        domReadOnly: true,
+        contextmenu: true, // Enable right-click context menu
+        quickSuggestions: false, // Disable suggestions in read-only mode
+        parameterHints: { enabled: false },
+        suggestOnTriggerCharacters: false,
+        acceptSuggestionOnCommitCharacter: false,
+        tabCompletion: 'off',
+        wordBasedSuggestions: 'off',
+        selectionHighlight: true,
+        occurrencesHighlight: 'singleFile',
+        renderLineHighlight: 'all',
+        scrollBeyondLastLine: false,
+        folding: true,
+        foldingHighlight: true,
+        showFoldingControls: 'mouseover',
+        matchBrackets: 'always',
+        autoClosingBrackets: 'never',
+        autoClosingQuotes: 'never',
+      });
+      
+      // Add custom keybindings for read-only mode
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF, () => {
+        editor.trigger('keyboard', 'actions.find', {});
+      });
+      
+      // Focus editor after mount
+      editor.focus();
+    } catch (error) {
+      console.error('Monaco editor mount error:', error);
+      setEditorError('Failed to initialize editor');
+    }
+  };
+  
+  // Handle editor errors
+  const handleEditorError = (error: Error) => {
+    // Ignore canceled errors (these happen during navigation/unmounting)
+    if (error.message?.includes('Canceled') || error.message?.includes('disposed')) {
+      return;
+    }
+    console.error('Monaco editor error:', error);
+    setEditorError(error.message);
+  };
+  
+  // Handle before mount to set up Monaco configuration
+  const handleEditorWillMount = (monaco: typeof Monaco) => {
+    // Configure Monaco environment - suppress cancellation errors
+    monaco.editor.onDidCreateEditor(() => {
+      // Editor created successfully
     });
-    
-    // Add custom keybindings for read-only mode
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF, () => {
-      editor.trigger('keyboard', 'actions.find', {});
-    });
-    
-    // Focus editor after mount
-    editor.focus();
   };
   
   const monacoLanguage = getMonacoLanguage(fileName);
   
   return (
     <div className={`relative w-full h-full ${className}`}>
+      {/* Error display */}
+      {editorError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-background/80 z-10">
+          <div className="flex flex-col items-center gap-2 p-4 text-center">
+            <AlertCircle className="h-8 w-8 text-destructive" />
+            <p className="text-sm font-medium text-destructive">Editor Error</p>
+            <p className="text-xs text-muted-foreground">{editorError}</p>
+          </div>
+        </div>
+      )}
+      
       {/* Loading indicator */}
-      {!isEditorReady && (
+      {!isEditorReady && !editorError && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/80 z-10">
           <div className="flex flex-col items-center gap-2">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -198,36 +260,39 @@ export const CodeViewer = React.memo<CodeViewerProps>(({
       )}
       
       {/* Monaco Editor */}
-      <Editor
-        height="100%"
-        language={monacoLanguage}
-        value={content}
-        theme={editorTheme}
-        onMount={handleEditorDidMount}
-        loading={null} // Custom loading component above
-        options={{
-          readOnly: true,
-          minimap: {
-            enabled: minimap,
-          },
-          fontSize,
-          fontFamily: "'Fira Code', 'Courier New', monospace",
-          fontLigatures: true,
-          lineNumbers: showLineNumbers ? 'on' : 'off',
-          wordWrap,
-          scrollbar: {
-            vertical: 'auto',
-            horizontal: 'auto',
-            useShadows: true,
-            verticalScrollbarSize: 10,
-            horizontalScrollbarSize: 10,
-          },
-          overviewRulerLanes: 0,
-          hideCursorInOverviewRuler: true,
-          overviewRulerBorder: false,
-          automaticLayout: true,
-        }}
-      />
+      {!editorError && (
+        <Editor
+          height="100%"
+          language={monacoLanguage}
+          value={content}
+          theme={editorTheme}
+          beforeMount={handleEditorWillMount}
+          onMount={handleEditorDidMount}
+          loading={null} // Custom loading component above
+          options={{
+            readOnly: true,
+            minimap: {
+              enabled: minimap,
+            },
+            fontSize,
+            fontFamily: "'Fira Code', 'Courier New', monospace",
+            fontLigatures: true,
+            lineNumbers: showLineNumbers ? 'on' : 'off',
+            wordWrap,
+            scrollbar: {
+              vertical: 'auto',
+              horizontal: 'auto',
+              useShadows: true,
+              verticalScrollbarSize: 10,
+              horizontalScrollbarSize: 10,
+            },
+            overviewRulerLanes: 0,
+            hideCursorInOverviewRuler: true,
+            overviewRulerBorder: false,
+            automaticLayout: true,
+          }}
+        />
+      )}
     </div>
   );
 });

@@ -66,7 +66,13 @@ export async function DELETE(
       }
     }
 
-    // Delete sandbox metadata (will cascade if foreign key exists)
+    // First, set sandbox_id to NULL in projects table to avoid FK constraint
+    await prisma.projects.update({
+      where: { id: projectId },
+      data: { sandbox_id: null },
+    });
+
+    // Delete sandbox metadata
     await prisma.project_sandboxes.deleteMany({
       where: { project_id: projectId },
     });

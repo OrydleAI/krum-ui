@@ -11,7 +11,6 @@ import { FileNode } from '@/lib/types/sandbox';
 import { useFileTree, useFileContent } from '@/hooks/use-file-tree';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
 import { FileTreeNode, FileTreeSkeleton, EmptyFileTree, FileTreeError } from '@/components/file-system/file-tree-node';
-import { FileSearch } from '@/components/file-system/file-search';
 import { MarkdownContent } from '@/components/chat/markdown-content';
 import { CodeViewer } from '@/components/file-system/code-viewer';
 import { Button } from '@/components/ui/button';
@@ -91,12 +90,6 @@ export function SandboxFileExplorer({
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+F for search
-      if (e.ctrlKey && e.key === 'f') {
-        e.preventDefault();
-        // Focus search input
-        document.querySelector<HTMLInputElement>('input[placeholder*="Search"]')?.focus();
-      }
       // Ctrl+B to toggle sidebar
       if (e.ctrlKey && e.key === 'b') {
         e.preventDefault();
@@ -110,6 +103,13 @@ export function SandboxFileExplorer({
 
   const selectedFileName = selectedFilePath?.split('/').pop() || '';
   const isMarkdown = fileType === 'markdown';
+  
+  // Generate breadcrumb from file path (show last 3 parts max, skip root 'home')
+  const allParts = selectedFilePath 
+    ? selectedFilePath.split('/').filter(part => part !== '' && part !== 'home')
+    : [];
+  const hasMoreParts = allParts.length > 3;
+  const breadcrumbParts = hasMoreParts ? allParts.slice(-3) : allParts;
 
   return (
     <div className={cn('relative h-full border rounded-lg bg-card', className)}>
@@ -122,11 +122,10 @@ export function SandboxFileExplorer({
           )}
         >
           {/* Sidebar Header */}
-          <div className="flex items-center justify-between p-2 border-b bg-muted/50">
+          <div className="flex items-center justify-between px-3 py-1 border-b bg-background">
             {!isCollapsed && (
               <div className="flex items-center gap-2">
-                <FolderTree className="w-4 h-4" />
-                <span className="text-sm font-medium">Sandbox Files</span>
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Files</span>
               </div>
             )}
             <div className="flex items-center gap-1">
@@ -135,20 +134,20 @@ export function SandboxFileExplorer({
                   variant="ghost"
                   size="sm"
                   onClick={handleRefresh}
-                  className="h-7 w-7 p-0"
+                  className="h-6 w-6 p-0"
                   title="Refresh file tree"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-3 h-3" />
                 </Button>
               )}
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setIsCollapsed(!isCollapsed)}
-                className="h-7 w-7 p-0"
+                className="h-6 w-6 p-0"
                 title={isCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
               >
-                {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronLeft className="w-3 h-3" />}
               </Button>
             </div>
           </div>
@@ -156,15 +155,6 @@ export function SandboxFileExplorer({
           {/* File Tree Content */}
           {!isCollapsed && (
             <>
-              {/* Search */}
-              <div className="p-2 border-b">
-                <FileSearch
-                  tree={tree}
-                  onFileSelect={handleFileSelect}
-                  placeholder="Search files (Ctrl+F)"
-                />
-              </div>
-
               {/* Tree */}
               <div className="flex-1 overflow-hidden">
                 <div className="h-full max-h-full overflow-y-auto">
@@ -198,25 +188,39 @@ export function SandboxFileExplorer({
           {selectedFilePath ? (
             <>
               {/* Content Header */}
-              <div className="flex items-center justify-between p-3 border-b bg-muted/30">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <FileText className="w-4 h-4 text-green-500 shrink-0" />
-                  <span className="text-sm font-medium truncate">{selectedFileName}</span>
-                  {language && (
-                    <span className="text-xs text-muted-foreground shrink-0">
-                      ({language})
-                    </span>
+              <div className="flex items-center justify-between px-3 py-1 border-b bg-background">
+                <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto">
+                  {hasMoreParts && (
+                    <>
+                      <span className="text-xs text-muted-foreground">...</span>
+                      <ChevronRight className="w-3 h-3 text-muted-foreground shrink-0" />
+                    </>
                   )}
+                  {breadcrumbParts.map((part, index) => (
+                    <div key={index} className="flex items-center gap-1 shrink-0">
+                      {index > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground" />}
+                      <span 
+                        className={cn(
+                          "text-xs whitespace-nowrap",
+                          index === breadcrumbParts.length - 1 
+                            ? "font-medium" 
+                            : "text-muted-foreground"
+                        )}
+                      >
+                        {part}
+                      </span>
+                    </div>
+                  ))}
                 </div>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
                   onClick={handleCopyContent}
                   disabled={!content || isLoadingFile}
-                  className="h-7 gap-1.5 shrink-0"
+                  className="h-6 w-6 p-0 shrink-0"
+                  title="Copy content"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy
+                  <Copy className="w-3 h-3" />
                 </Button>
               </div>
 
@@ -256,6 +260,7 @@ export function SandboxFileExplorer({
                         </div>
                       ) : (
                         <CodeViewer
+                          key={selectedFilePath} // Force remount on file change
                           content={content || ''}
                           language="typescript"
                           fileName={selectedFilePath || 'untitled'}
