@@ -338,6 +338,14 @@ pnpm lint      # Type checking and linting
 - **Document Canvas**: Live markdown editing with syntax highlighting
 - **File Explorer**: Real-time project file tree updates
 - **Todo Synchronization**: Tasks extracted from agent memory state
+- **Preview Feature**: Live application preview with port-based iframe rendering ⚡ NEW
+
+### Preview Tab
+- **Port-Based Preview**: Enter any port number to preview running applications
+- **Daytona Integration**: Automatically generates preview URLs using sandbox IDs
+- **Iframe Display**: In-app preview with fallback to new tab for iframe restrictions
+- **Common Ports**: Quick reference for React (3000), Node.js (8080), Flask (5000), and more
+- **Real-time Updates**: Live reload when switching between different ports
 
 ### Scrum Board
 - **Kanban Layout**: Four-column board (Backlog, To Do, In Progress, Done)

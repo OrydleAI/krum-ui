@@ -132,12 +132,12 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
 interface UIState {
   sidebarCollapsed: boolean
   activeModal: string | null
-  activeTab: "files" | "scrum"
+  activeTab: "files" | "scrum" | "preview"
   currentAgent: "analyst" | "pm" | "ux-expert" | "architect"
   darkMode: boolean
   setSidebarCollapsed: (collapsed: boolean) => void
   setActiveModal: (modal: string | null) => void
-  setActiveTab: (tab: "files" | "scrum") => void
+  setActiveTab: (tab: "files" | "scrum" | "preview") => void
   setCurrentAgent: (agent: UIState["currentAgent"]) => void
   setDarkMode: (darkMode: boolean) => void
 }

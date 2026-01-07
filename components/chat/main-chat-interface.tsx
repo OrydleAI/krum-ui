@@ -18,6 +18,7 @@ import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explo
 import { TodoList } from "./todo-list"
 import { SubAgentPanel } from "./sub-agent-panel"
 import { ScrumTab } from "./scrum-tab"
+import { PreviewTab } from "./preview-tab"
 import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
 import type { AgentRole } from "@/lib/langgraph/types"
 import type { TodoItem, SubAgent, ToolCall } from "@/lib/types/agent-state"
@@ -621,6 +622,16 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
             >
               Scrum
             </button>
+            <button
+              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
+                activeTab === "preview" 
+                  ? "bg-background text-foreground shadow-sm" 
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setActiveTab("preview")}
+            >
+              Preview
+            </button>
           </div>
 
           {activeTab === "files" && (
@@ -655,6 +666,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           {activeTab === "scrum" && (
             <div className="flex-1 overflow-hidden min-h-0">
               <ScrumTab />
+            </div>
+          )}
+
+          {activeTab === "preview" && (
+            <div className="flex-1 overflow-hidden min-h-0">
+              <PreviewTab sandboxId={currentProject?.sandbox_id} />
             </div>
           )}
         </div>
