@@ -2,14 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/config';
 import { prisma } from '@/lib/db';
-import { getSandboxWorkDir, listSandboxFiles } from '@/lib/daytona/client';
+import { getSandboxWorkDir, listSandboxFilesRecursive } from '@/lib/daytona/client';
 import { FileNode } from '@/lib/types/sandbox';
 
 /**
  * GET /api/sandbox/[sandboxId]/files/tree
- * Get directory structure from sandbox
+ * Get directory structure from sandbox (recursive)
  * Query params:
  *   - path: Optional path to start from (default: workspace root)
+ *   - maxDepth: Maximum recursion depth (default: 10)
  */
 export async function GET(
   request: NextRequest,
@@ -29,6 +30,7 @@ export async function GET(
     const userId = parseInt(session.user.id);
     const { searchParams } = new URL(request.url);
     const requestedPath = searchParams.get('path') || '';
+    const maxDepth = parseInt(searchParams.get('maxDepth') || '10');
 
     // Get sandbox metadata and verify ownership
     const sandboxMetadata = await prisma.project_sandboxes.findUnique({
@@ -62,13 +64,13 @@ export async function GET(
     const workDir = await getSandboxWorkDir(sandboxId);
     const basePath = requestedPath || workDir;
 
-    // List files in the directory
-    const files = await listSandboxFiles(sandboxId, basePath);
+    // Recursively list all files in the directory tree
+    const files = await listSandboxFilesRecursive(sandboxId, basePath, maxDepth);
 
-    // Convert to FileNode structure
+    // Convert to FileNode structure with full paths
     const fileTree: FileNode[] = files.map((file: any) => ({
       name: file.name,
-      path: file.path || `${basePath}/${file.name}`,
+      path: file.path,
       type: file.isDir ? 'folder' : 'file',
       size: file.size,
       modified: file.modTime ? new Date(file.modTime) : undefined,

@@ -1,15 +1,35 @@
 /**
  * LangGraph SDK TypeScript Definitions
  * Type definitions for LangGraph integration with Krum AI
+ * 
+ * These types are designed to match the SWE_AGENT backend's EnhancedAgentState
  */
 
 import { BaseMessage } from '@langchain/core/messages';
 
-// Agent Types
-export type AgentRole = 'analyst' | 'pm' | 'ux-expert' | 'architect';
+// Re-export core types from agent-state
+export type { 
+  AgentType,
+  WorkflowStatus,
+  InterruptType,
+  InterruptData,
+  Interrupt,
+  HumanInteraction,
+  StreamStateType,
+  ApprovalCheckpoint,
+  AgentOutput,
+  RequirementInfo,
+  ProjectContext,
+  EnhancedAgentState,
+} from '@/lib/types/agent-state';
+
+import type { AgentType, WorkflowStatus } from '@/lib/types/agent-state';
+
+// Legacy alias for backward compatibility
+export type AgentRole = AgentType;
 
 export interface AgentConfig {
-  role: AgentRole;
+  role: AgentType;
   agentId: string;
   capabilities: string[];
 }
@@ -49,7 +69,7 @@ export interface StreamChunk {
 
 // Chat Types
 export interface ChatConfig {
-  agentRole: AgentRole;
+  agentRole: AgentType;
   threadId?: string;
   configurable?: Record<string, any>;
 }
@@ -76,7 +96,7 @@ export interface AgentFile {
   language?: string;
   created_at?: string;
   updated_at?: string;
-  agent_role?: AgentRole;
+  agent_role?: AgentType;
 }
 
 // Task/Todo Types (for agent-generated tasks)
@@ -85,7 +105,7 @@ export interface AgentTask {
   title: string;
   description?: string;
   status: 'pending' | 'in-progress' | 'completed' | 'cancelled';
-  agent_role?: AgentRole;
+  agent_role?: AgentType;
   created_at?: string;
   updated_at?: string;
 }
@@ -95,4 +115,13 @@ export interface LangGraphError {
   message: string;
   code?: string;
   details?: Record<string, any>;
+}
+
+// Command types for resuming from interrupts
+export interface ResumeCommand {
+  resume: boolean | string | Record<string, any>;
+}
+
+export interface CommandConfig {
+  command: ResumeCommand;
 }

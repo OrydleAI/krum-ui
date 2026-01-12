@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import type { Project, ProjectWithLatestThread, ProjectThread } from "@/lib/types/database"
+import type { AgentType, WorkflowStatus } from "@/lib/types/agent-state"
 
 // User store for profile and preferences
 interface UserState {
@@ -34,10 +35,10 @@ export const useUserStore = create<UserState>()((set) => ({
 interface Message {
   id: string
   content: string
-  sender: "user" | "analyst" | "pm" | "ux-expert" | "architect" | "system"
+  sender: "user" | AgentType | "system"
   timestamp: Date
   type?: "message" | "notification"
-  agentType?: string
+  agentType?: AgentType
 }
 
 interface ProjectState {
@@ -133,12 +134,10 @@ interface UIState {
   sidebarCollapsed: boolean
   activeModal: string | null
   activeTab: "files" | "scrum" | "preview"
-  currentAgent: "analyst" | "pm" | "ux-expert" | "architect"
   darkMode: boolean
   setSidebarCollapsed: (collapsed: boolean) => void
   setActiveModal: (modal: string | null) => void
   setActiveTab: (tab: "files" | "scrum" | "preview") => void
-  setCurrentAgent: (agent: UIState["currentAgent"]) => void
   setDarkMode: (darkMode: boolean) => void
 }
 
@@ -146,18 +145,16 @@ export const useUIStore = create<UIState>()((set) => ({
   sidebarCollapsed: true,
   activeModal: null,
   activeTab: "files",
-  currentAgent: "analyst",
   darkMode: true,
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   setActiveModal: (modal) => set({ activeModal: modal }),
   setActiveTab: (tab) => set({ activeTab: tab }),
-  setCurrentAgent: (agent) => set({ currentAgent: agent }),
   setDarkMode: (darkMode) => set({ darkMode }),
 }))
 
 // Agent store for workflow and tools
 interface AgentState {
-  workflowStep: "brief" | "prd" | "architecture" | "stories" | "implementation"
+  workflowStep: WorkflowStatus | "brief" | "prd" | "architecture" | "stories" | "implementation"
   availableTools: string[]
   isProcessing: boolean
   setWorkflowStep: (step: AgentState["workflowStep"]) => void
@@ -165,7 +162,7 @@ interface AgentState {
 }
 
 export const useAgentStore = create<AgentState>()((set) => ({
-  workflowStep: "brief",
+  workflowStep: "initializing",
   availableTools: ["brainstorm", "research", "analyze"],
   isProcessing: false,
   setWorkflowStep: (step) => set({ workflowStep: step }),

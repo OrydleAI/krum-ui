@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useRef, useEffect, useMemo, useCallback, FormEvent } from "react"
-import { Send, Plus, Zap, GripVertical, RotateCcw, ChevronDown, User, Settings, LogOut, FolderOpen } from "lucide-react"
+import { Send, Plus, Zap, GripVertical, RotateCcw, ChevronDown, User, Settings, LogOut, FolderOpen, PauseCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -19,14 +19,17 @@ import { TodoList } from "./todo-list"
 import { SubAgentPanel } from "./sub-agent-panel"
 import { ScrumTab } from "./scrum-tab"
 import { PreviewTab } from "./preview-tab"
+import { CurrentAgentIndicator } from "./current-agent-indicator"
+import { ApprovalCheckpointCard } from "./approval-checkpoint"
+import { EnhancedWorkflowProgress } from "./enhanced-workflow-progress"
 import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
-import type { AgentRole } from "@/lib/langgraph/types"
-import type { TodoItem, SubAgent, ToolCall } from "@/lib/types/agent-state"
+import type { TodoItem, SubAgent, ToolCall, ApprovalCheckpoint } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import { Message } from "@langchain/langgraph-sdk"
 import { extractStringFromMessageContent } from "@/lib/utils"
-import { useChat } from "../../hooks/useChat"; //deep
+import { useChat } from "../../hooks/useChat";
+import { useAgentState, mapWorkflowStatus } from "@/hooks/use-agent-state"
 import { useProjects } from "@/hooks/use-projects"
 import { useProjectThreads } from "@/hooks/use-project-threads"
 import { useSession, signOut } from "next-auth/react"
@@ -71,10 +74,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   }) => {
   const { toast } = useToast()
   const { activeProject } = useProjectStore()
-  const { activeTab, setActiveTab, currentAgent, setCurrentAgent } = useUIStore()
+  const { activeTab, setActiveTab } = useUIStore()
   const { workflowStep, setWorkflowStep } = useAgentStore()
-  const messagesEndRef = useRef<HTMLDivElement>(null) //deep
+  const messagesEndRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const hasAutoSentRef = useRef(false);
   
   // Session and navigation
   const { data: session } = useSession()
@@ -85,7 +89,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const { threads, loading: threadsLoading } = useProjectThreads(currentProject?.id || null)
 
   // URL state management for thread persistence
-  const [input, setInput] = useState("") //deep
+  const [input, setInput] = useState("")
   const [leftPanelWidth, setLeftPanelWidth] = useState(35)
   const [isDragging, setIsDragging] = useState(false)
   
@@ -95,20 +99,88 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [agentSubAgents, setAgentSubAgents] = useState<SubAgent[]>([])
   const [agentToolCalls, setAgentToolCalls] = useState<ToolCall[]>([])
   const [subAgentPanelOpen, setSubAgentPanelOpen] = useState(false)
-  const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false); //deep
+  const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false);
 
-  const { messages, isLoading, sendMessage, stopStream, chatError, lastMessage, retryConnection, isRetrying } = useChat( //deep
+  // Enhanced useChat hook with interrupt support
+  const { 
+    messages, 
+    isLoading, 
+    sendMessage, 
+    stopStream, 
+    chatError, 
+    lastMessage, 
+    retryConnection, 
+    isRetrying,
+    // Interrupt/Approval state
+    pendingInterrupt,
+    approvalCheckpoints,
+    isWaitingApproval,
+    approveInterrupt,
+    rejectInterrupt,
+    getPendingCheckpoint,
+    // Agent state
+    currentAgent: chatCurrentAgent,
+    workflowStatus: chatWorkflowStatus,
+    streamState,
+  } = useChat(
       threadId,
       setThreadId,
       onTodosUpdate,
       onFilesUpdate,
+      currentProject?.sandbox_id,
     );
+  
+  // Use agent state hook for additional state extraction
+  const agentState = useAgentState(
+    streamState,
+    isLoading,
+    pendingInterrupt
+  );
+
+  // Get pending approval checkpoint for display
+  const pendingCheckpoint = useMemo(() => {
+    return approvalCheckpoints.find(cp => cp.status === "pending") || null;
+  }, [approvalCheckpoints]);
+
+  // Handle approval of checkpoint
+  const handleApproveCheckpoint = useCallback(async (checkpointId: string, feedback?: string) => {
+    try {
+      await approveInterrupt(feedback);
+      toast({
+        title: "Approved",
+        description: "Agent output approved. Continuing workflow...",
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to approve. Please try again.",
+        variant: "destructive",
+      });
+    }
+  }, [approveInterrupt, toast]);
+
+  // Handle rejection of checkpoint
+  const handleRejectCheckpoint = useCallback(async (checkpointId: string, feedback: string) => {
+    try {
+      await rejectInterrupt(feedback);
+      toast({
+        title: "Rejected",
+        description: "Agent will retry with your feedback.",
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to reject. Please try again.",
+        variant: "destructive",
+      });
+    }
+  }, [rejectInterrupt, toast]);
 
   // Auto-send initial message from homepage
   useEffect(() => {
-    if (initialMessage && threadId && !isLoading && messages.length === 0) {
+    if (initialMessage && !isLoading && messages.length === 0 && !hasAutoSentRef.current) {
       const decodedMessage = decodeURIComponent(initialMessage);
-      console.log("Auto-sending initial message:", decodedMessage);
+      hasAutoSentRef.current = true;
       sendMessage(decodedMessage);
       
       // Remove the initialMessage from URL to prevent re-sending
@@ -116,7 +188,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       url.searchParams.delete('initialMessage');
       window.history.replaceState({}, '', url.toString());
     }
-  }, [initialMessage, threadId, isLoading, messages.length, sendMessage]);
+  }, [initialMessage, isLoading, messages.length]);
 
   // Update handleRetry function to use connection retry for connection errors, message retry for message errors
   const handleRetry = useCallback(() => {
@@ -321,12 +393,22 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }
   }, [isDragging])
 
-  const agents = [
-    { value: "analyst", label: "Analyst", color: "bg-blue-500" },
-    { value: "pm", label: "Product Manager", color: "bg-green-500" },
-    { value: "ux-expert", label: "UX Expert", color: "bg-pink-500" },
-    { value: "architect", label: "Architect", color: "bg-purple-500" },
-  ] as const
+  // Agent display mapping for labels
+  const agentLabels: Record<string, string> = {
+    manager: "Manager",
+    analyst: "Business Analyst",
+    pm: "Product Manager",
+    ux_expert: "UX Expert",
+    architect: "Architect",
+    planner: "Planner",
+    scrum_master: "Scrum Master",
+    po: "Product Owner",
+    programmer: "Programmer",
+    qa: "QA Engineer",
+  }
+
+  // Get current agent label for display
+  const currentAgentLabel = chatCurrentAgent ? agentLabels[chatCurrentAgent] : null
 
   // Show connection status or authentication errors only if no messages exist yet
   // If there are messages, show errors in-chat instead of full-page overlay
@@ -483,6 +565,26 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       <div ref={containerRef} className="flex-1 flex overflow-hidden relative min-h-0">
         {/* Left Panel - Chat Area */}
         <div className="flex flex-col border-r border-border overflow-hidden" style={{ width: `${leftPanelWidth}%` }}>
+          {/* Current Agent Indicator + Workflow Progress */}
+          {(chatCurrentAgent || isLoading || isWaitingApproval) && (
+            <div className="border-b border-border p-3 space-y-2">
+              <CurrentAgentIndicator
+                currentAgent={chatCurrentAgent || agentState.currentAgent}
+                status={isWaitingApproval ? "waiting_approval" : (isLoading ? "working" : agentState.agentStatus)}
+                workflowStatus={chatWorkflowStatus || agentState.workflowStatus}
+                statusMessage={agentState.statusMessage || undefined}
+              />
+              {chatWorkflowStatus && (
+                <EnhancedWorkflowProgress
+                  currentStep={mapWorkflowStatus(chatWorkflowStatus)}
+                  isProcessing={isLoading}
+                  showLabels={true}
+                  size="sm"
+                />
+              )}
+            </div>
+          )}
+          
           {/* Todo List - At top of chat area */}
           <TodoList 
             todos={todos}
@@ -492,13 +594,36 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           {/* Chat Messages */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4 flex flex-col-reverse">
             <div ref={messagesEndRef} />
-            {(isLoading || isRetrying) && (
+            
+            {/* Pending Approval Checkpoint */}
+            {pendingCheckpoint && (
+              <div className="mb-4">
+                <ApprovalCheckpointCard
+                  checkpoint={pendingCheckpoint}
+                  onApprove={handleApproveCheckpoint}
+                  onReject={handleRejectCheckpoint}
+                />
+              </div>
+            )}
+            
+            {/* Waiting for Approval Indicator */}
+            {isWaitingApproval && !pendingCheckpoint && (
+              <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
+                <PauseCircle className="h-5 w-5" />
+                <span className="text-sm font-medium">
+                  Workflow paused - awaiting your approval
+                </span>
+              </div>
+            )}
+            
+            {/* Loading Indicator */}
+            {(isLoading || isRetrying) && !isWaitingApproval && (
               <div className="flex items-center gap-2 text-muted-foreground">
                 <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
                 <span className="text-sm">
                   {isRetrying 
                     ? "Reconnecting to LangGraph..." 
-                    : `${agents.find((a) => a.value === currentAgent)?.label} is thinking...`
+                    : `${currentAgentLabel || "Agent"} is thinking...`
                   }
                 </span>
               </div>

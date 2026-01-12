@@ -23,46 +23,84 @@ export function sortFileNodes(nodes: FileNode[]): FileNode[] {
 }
 
 /**
- * Build hierarchical tree from flat file list
+ * Build hierarchical tree from flat file list with full paths
  */
 export function buildFileTree(files: FileNode[], basePath: string): FileNode {
+  // Normalize base path
+  const normalizedBasePath = basePath.replace(/\/+$/, '').replace(/\/+/g, '/');
+  
   const root: FileNode = {
-    name: basePath.split('/').pop() || 'root',
-    path: basePath,
+    name: normalizedBasePath.split('/').pop() || 'root',
+    path: normalizedBasePath,
     type: 'folder',
     children: [],
-    isExpanded: false,
+    isExpanded: true, // Auto-expand root
   };
 
-  // Create a map for quick lookup
+  // Create a map for quick lookup - use this to prevent duplicates
   const nodeMap = new Map<string, FileNode>();
-  nodeMap.set(basePath, root);
+  nodeMap.set(normalizedBasePath, root);
 
   // Sort files first
   const sortedFiles = sortFileNodes(files);
 
   // Build tree structure
   for (const file of sortedFiles) {
-    const parentPath = file.path.substring(0, file.path.lastIndexOf('/'));
-    const parent = nodeMap.get(parentPath) || root;
-
-    if (!parent.children) {
-      parent.children = [];
+    // Normalize file path
+    const normalizedFilePath = file.path.replace(/\/+/g, '/');
+    
+    // Skip if it's the base path itself or already exists
+    if (normalizedFilePath === normalizedBasePath || nodeMap.has(normalizedFilePath)) {
+      continue;
     }
 
-    const node: FileNode = {
-      ...file,
-      children: file.type === 'folder' ? [] : undefined,
-      isExpanded: false,
-    };
+    // Extract relative path from base
+    let relativePath = normalizedFilePath;
+    if (normalizedFilePath.startsWith(normalizedBasePath + '/')) {
+      relativePath = normalizedFilePath.substring(normalizedBasePath.length + 1);
+    }
 
-    parent.children.push(node);
-    nodeMap.set(file.path, node);
+    // Split path into parts
+    const pathParts = relativePath.split('/').filter(p => p);
+    
+    // Build path progressively, creating intermediate directories as needed
+    let currentPath = normalizedBasePath;
+    
+    for (let i = 0; i < pathParts.length; i++) {
+      const part = pathParts[i];
+      const isLastPart = i === pathParts.length - 1;
+      const newPath = `${currentPath}/${part}`;
+      
+      // Check if node already exists
+      if (!nodeMap.has(newPath)) {
+        // Create new node
+        const newNode: FileNode = {
+          name: part,
+          path: newPath,
+          type: isLastPart ? file.type : 'folder',
+          size: isLastPart ? file.size : undefined,
+          modified: isLastPart ? file.modified : undefined,
+          children: (isLastPart && file.type === 'file') ? undefined : [],
+          isExpanded: false,
+        };
+        
+        // Add to parent's children
+        const parent = nodeMap.get(currentPath);
+        if (parent && parent.children) {
+          parent.children.push(newNode);
+        }
+        
+        // Add to map
+        nodeMap.set(newPath, newNode);
+      }
+      
+      currentPath = newPath;
+    }
   }
 
   // Sort children recursively
   const sortChildren = (node: FileNode) => {
-    if (node.children) {
+    if (node.children && node.children.length > 0) {
       node.children = sortFileNodes(node.children);
       node.children.forEach(sortChildren);
     }

@@ -254,6 +254,96 @@ useAgentStore: {
 - **Agent State Extraction**: Real-time todos and files from agent memory
 - **Error Recovery**: Automatic retry with exponential backoff
 
+### Backend Integration (SWE_AGENT)
+
+The frontend is designed to work with the SWE_AGENT backend LangGraph server, which uses a Human-in-the-Loop (HITL) workflow for approval-based agent orchestration.
+
+#### Agent Types
+The system supports 10 specialized agents:
+- **manager** - Coordinates workflow and routes to appropriate agents
+- **analyst** - Analyzes requirements and creates project briefs
+- **pm** - Creates Product Requirements Documents (PRD)
+- **ux_expert** - Designs user experience flows
+- **architect** - Designs technical architecture
+- **planner** - Plans implementation strategy
+- **scrum_master** - Manages sprint planning
+- **po** - Product Owner validation
+- **programmer** - Implements features
+- **qa** - Quality assurance and testing
+
+#### Workflow Status States
+The workflow progresses through these states:
+```typescript
+type WorkflowStatus =
+  | "idle" | "initializing" | "initiated" | "coordinating"
+  | "analyzing" | "analyzed"
+  | "planning" | "planned"
+  | "designing" | "designed"
+  | "architecting" | "architected"
+  | "scrum_planning" | "scrum_planned"
+  | "po_validation" | "po_validated"
+  | "programming" | "programmed"
+  | "qa_review" | "qa_reviewed"
+  | "awaiting_approval" | "approved" | "rejected"
+  | "completed" | "error" | "paused"
+```
+
+#### Interrupt Handling
+The backend uses LangGraph's `interrupt()` function to pause workflow for user approval:
+
+```typescript
+// Frontend detects interrupts from stream state
+interface Interrupt {
+  id: string;
+  value: InterruptData;
+  resumable: boolean;
+  ns?: string[];
+}
+
+interface InterruptData {
+  type: 'approval' | 'edit' | 'review' | 'validation';
+  agent: AgentType;
+  question: string;
+  content?: string;
+  full_content?: string;
+  context?: Record<string, any>;
+}
+```
+
+**Resuming from Interrupts:**
+```typescript
+// Approve interrupt
+await stream.submit(null, { 
+  command: { resume: true } 
+});
+
+// Reject with feedback
+await stream.submit(null, { 
+  command: { resume: { approved: false, feedback: "..." } } 
+});
+```
+
+#### Key Frontend Hooks
+
+**useChat Hook** (`/hooks/useChat.ts`)
+- Connects to LangGraph stream
+- Detects and manages interrupts
+- Provides `approveInterrupt()` and `rejectInterrupt()` methods
+- Tracks `currentAgent` and `workflowStatus`
+
+**useAgentState Hook** (`/hooks/use-agent-state.ts`)
+- Extracts agent state from stream data
+- Maps backend types to frontend display types
+- Provides agent output content extraction
+
+#### Type Definitions (`/lib/types/agent-state.ts`)
+All types are synchronized with the backend `EnhancedAgentState`:
+- `AgentType` - Agent type enum
+- `WorkflowStatus` - Workflow state enum
+- `InterruptData` - Interrupt payload structure
+- `ApprovalCheckpoint` - UI checkpoint for approvals
+- `StreamStateType` - Streaming state structure
+
 ## 🚀 Getting Started
 
 ### Prerequisites

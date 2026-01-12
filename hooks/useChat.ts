@@ -1,18 +1,19 @@
-import { useCallback, useMemo, useState, useEffect } from "react";
+import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { useStream } from "@langchain/langgraph-sdk/react";
 import { type Message } from "@langchain/langgraph-sdk";
 import { getConfig } from "@/lib/langgraph/config";
 import { v4 as uuidv4 } from "uuid";
-import type { TodoItem } from "../lib/types/agent-state";
+import type { 
+  TodoItem, 
+  StreamStateType, 
+  Interrupt, 
+  InterruptData,
+  ApprovalCheckpoint, 
+  AgentType, 
+  WorkflowStatus 
+} from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
-import { get } from "http";
-
-type StateType = {
-  messages: Message[];
-  todos: TodoItem[];
-  files: Record<string, string>;
-};
 
 export function useChat(
   threadId: string | null,
@@ -21,18 +22,25 @@ export function useChat(
   ) => void,
   onTodosUpdate: (todos: TodoItem[]) => void,
   onFilesUpdate: (files: Record<string, string>) => void,
+  sandboxId?: string | null,
 ) {
   const deployment = useMemo(() => getConfig(), []);
   const { session } = useAuthContext();
-  // TODO: Implement proper LangGraph API token management
-  // For now, use environment variable or session-based authentication
   const accessToken = process.env.NEXT_PUBLIC_LANGGRAPH_API_KEY || "demo-token";
 
-  // Add chat error state and retry mechanism
   const [chatError, setChatError] = useState<string | null>(null);
   const [lastMessage, setLastMessage] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [shouldRetry, setShouldRetry] = useState(false);
+  
+  // Interrupt/Approval state
+  const [pendingInterrupt, setPendingInterrupt] = useState<Interrupt | null>(null);
+  const [approvalCheckpoints, setApprovalCheckpoints] = useState<ApprovalCheckpoint[]>([]);
+  const [isWaitingApproval, setIsWaitingApproval] = useState(false);
+  
+  // Agent tracking state
+  const [currentAgent, setCurrentAgent] = useState<AgentType | null>(null);
+  const [workflowStatus, setWorkflowStatus] = useState<WorkflowStatus | null>(null);
 
   const agentId = useMemo(() => {
     if (!deployment?.agentId) {
@@ -41,10 +49,18 @@ export function useChat(
     return deployment.agentId;
   }, [deployment]);
 
+  // Ref to store current client for resume operations
+  const clientRef = useRef(createClient(accessToken || ""));
+
+  // Update client ref when access token changes
+  useEffect(() => {
+    clientRef.current = createClient(accessToken || "");
+  }, [accessToken]);
+
   // Add retry effect
   useEffect(() => {
     if (shouldRetry && retryCount < 3) {
-      const retryDelay = Math.min(1000 * Math.pow(2, retryCount), 5000); // Exponential backoff, max 5s
+      const retryDelay = Math.min(1000 * Math.pow(2, retryCount), 5000);
       const timer = setTimeout(() => {
         console.log(`Retrying connection attempt ${retryCount + 1}/3`);
         setRetryCount(prev => prev + 1);
@@ -57,23 +73,37 @@ export function useChat(
   }, [shouldRetry, retryCount]);
 
   const handleUpdateEvent = useCallback(
-    (data: { [node: string]: Partial<StateType> }) => {
-      Object.entries(data).forEach(([_, nodeData]) => {
+    (data: { [node: string]: Partial<StreamStateType> }) => {
+      Object.entries(data).forEach(([nodeName, nodeData]) => {
+        // Update todos if present
         if (nodeData?.todos) {
           onTodosUpdate(nodeData.todos);
         }
+        // Update files if present
         if (nodeData?.files) {
           onFilesUpdate(nodeData.files);
+        }
+        // Track current agent from node execution
+        if (nodeData?.current_agent) {
+          setCurrentAgent(nodeData.current_agent);
+        }
+        // Track workflow status
+        if (nodeData?.workflow_status) {
+          setWorkflowStatus(nodeData.workflow_status);
+        }
+        // Check for approval requirement
+        if (nodeData?.requires_human_approval) {
+          setIsWaitingApproval(nodeData.requires_human_approval);
         }
       });
     },
     [onTodosUpdate, onFilesUpdate],
   );
 
-  const stream = useStream<StateType>({
+  const stream = useStream<StreamStateType>({
     assistantId: agentId,
-    client: createClient(accessToken || ""),
-    reconnectOnMount: true,
+    client: clientRef.current,
+    reconnectOnMount: false,
     threadId: threadId ?? null,
     onUpdateEvent: handleUpdateEvent,
     onThreadId: setThreadId,
@@ -83,7 +113,6 @@ export function useChat(
     onError: (error: any) => {
       console.error("Stream error:", error);
       
-      // Enhanced error handling with more specific messages
       let errorMessage = "An error occurred while chatting";
       
       if (error?.message?.includes('401') || error?.message?.includes('authentication')) {
@@ -98,7 +127,6 @@ export function useChat(
       
       setChatError(errorMessage);
       
-      // Auto-retry for network/connection errors
       if (retryCount < 3 && (
         error?.message?.includes('network') ||
         error?.message?.includes('fetch') ||
@@ -110,10 +138,80 @@ export function useChat(
     },
   });
 
-  // Force stream re-initialization when retrying
-  const streamKey = `${threadId}-${retryCount}`;
-  
-  // Reset retry count on successful connection (when no error and not loading)
+  // Check for interrupts in stream state
+  useEffect(() => {
+    const checkForInterrupts = async () => {
+      if (!threadId) return;
+      
+      try {
+        const state = await clientRef.current.threads.getState(threadId);
+        
+        // Update state from values
+        if (state.values) {
+          const values = state.values as unknown as StreamStateType;
+          if (values.current_agent) setCurrentAgent(values.current_agent);
+          if (values.workflow_status) setWorkflowStatus(values.workflow_status);
+          if (values.requires_human_approval !== undefined) {
+            setIsWaitingApproval(values.requires_human_approval);
+          }
+        }
+        
+        // Check for pending interrupts
+        // @ts-ignore - interrupts might not be typed in SDK
+        if (state.tasks && Array.isArray(state.tasks)) {
+          // @ts-ignore
+          const interruptTasks = state.tasks.filter((task: any) => 
+            task.interrupts && task.interrupts.length > 0
+          );
+          
+          if (interruptTasks.length > 0) {
+            // @ts-ignore
+            const interrupt = interruptTasks[0].interrupts[0];
+            const interruptValue = interrupt.value as InterruptData | undefined;
+            
+            setPendingInterrupt({
+              id: interrupt.id || `interrupt-${Date.now()}`,
+              value: interruptValue || {} as InterruptData,
+              resumable: interrupt.resumable ?? true,
+              ns: interrupt.ns,
+            });
+            setIsWaitingApproval(true);
+            
+            // Create approval checkpoint from interrupt
+            if (interruptValue?.type === 'approval' && interruptValue?.agent) {
+              const checkpoint: ApprovalCheckpoint = {
+                id: interrupt.id || `checkpoint-${Date.now()}`,
+                agentName: interruptValue.agent,
+                agentOutput: interruptValue.full_content || interruptValue.content || 'No content',
+                timestamp: new Date(),
+                status: "pending",
+                interruptId: interrupt.id,
+              };
+              
+              setApprovalCheckpoints(prev => {
+                // Avoid duplicates
+                if (prev.some(cp => cp.id === checkpoint.id)) {
+                  return prev;
+                }
+                return [...prev, checkpoint];
+              });
+            }
+          } else {
+            setPendingInterrupt(null);
+          }
+        }
+      } catch (error) {
+        console.error("Error checking for interrupts:", error);
+      }
+    };
+
+    // Check for interrupts when stream stops loading
+    if (!stream.isLoading && threadId) {
+      checkForInterrupts();
+    }
+  }, [stream.isLoading, threadId]);
+
+  // Reset retry count on successful connection
   useEffect(() => {
     if (!chatError && !stream.isLoading && retryCount > 0) {
       setRetryCount(0);
@@ -122,9 +220,10 @@ export function useChat(
 
   const sendMessage = useCallback(
     (message: string) => {
-      // Clear error when sending new message and store last message
       setChatError(null);
       setLastMessage(message);
+      setPendingInterrupt(null);
+      setIsWaitingApproval(false);
 
       const humanMessage: Message = {
         id: uuidv4(),
@@ -134,15 +233,27 @@ export function useChat(
       
       try {
         stream.submit(
-          { messages: [humanMessage] },
+          { 
+            messages: [humanMessage],
+            current_request: message,
+            sandbox_id: sandboxId || undefined,
+          },
           {
             optimisticValues(prev) {
               const prevMessages = prev.messages ?? [];
               const newMessages = [...prevMessages, humanMessage];
-              return { ...prev, messages: newMessages };
+              return { 
+                ...prev, 
+                messages: newMessages,
+                current_request: message,
+                sandbox_id: sandboxId || undefined,
+              };
             },
             config: {
               recursion_limit: 100,
+              configurable: {
+                sandbox_id: sandboxId || undefined,
+              },
             },
           },
         );
@@ -151,7 +262,94 @@ export function useChat(
         setChatError(error.message || "Failed to send message");
       }
     },
-    [stream],
+    [stream, sandboxId],
+  );
+
+  /**
+   * Resume workflow from an interrupt (approve/reject/provide value)
+   */
+  const resumeFromInterrupt = useCallback(
+    async (resumeValue: boolean | string | Record<string, any>, feedback?: string) => {
+      if (!threadId || !pendingInterrupt) {
+        console.error("Cannot resume: no thread or pending interrupt");
+        return;
+      }
+
+      setChatError(null);
+      
+      try {
+        // Update the checkpoint status optimistically
+        const checkpointId = pendingInterrupt.id;
+        if (checkpointId) {
+          const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
+          
+          setApprovalCheckpoints(prev =>
+            prev.map(cp =>
+              cp.id === checkpointId || cp.interruptId === checkpointId
+                ? { ...cp, status: approved ? "approved" : "rejected", feedback }
+                : cp
+            )
+          );
+        }
+
+        // Prepare resume value - for approvals, it's typically a boolean
+        // For edits, it might be an object with edited_content
+        let finalResumeValue = resumeValue;
+        
+        if (feedback && typeof resumeValue === 'boolean') {
+          // Include feedback in resume value if provided
+          finalResumeValue = {
+            approved: resumeValue,
+            feedback: feedback
+          };
+        }
+
+        // Resume the workflow using the stream
+        stream.submit(
+          null,  // No new input
+          {
+            command: {
+              resume: finalResumeValue
+            },
+            config: {
+              recursion_limit: 100,
+              configurable: {
+                sandbox_id: sandboxId || undefined,
+              },
+            },
+          }
+        );
+        
+        // Clear pending interrupt
+        setPendingInterrupt(null);
+        setIsWaitingApproval(false);
+        
+      } catch (error: any) {
+        console.error("Failed to resume from interrupt:", error);
+        setChatError(error.message || "Failed to resume workflow");
+      }
+    },
+    [threadId, pendingInterrupt, stream, sandboxId],
+  );
+
+  /**
+   * Approve the current pending interrupt
+   */
+  const approveInterrupt = useCallback(
+    (feedback?: string) => {
+      return resumeFromInterrupt(true, feedback);
+    },
+    [resumeFromInterrupt],
+  );
+
+  /**
+   * Reject the current pending interrupt
+   */
+  const rejectInterrupt = useCallback(
+    (feedback?: string) => {
+      return resumeFromInterrupt(false, feedback);
+    },
+    [resumeFromInterrupt],
   );
 
   const stopStream = useCallback(() => {
@@ -165,7 +363,15 @@ export function useChat(
     setShouldRetry(true);
   }, []);
 
+  /**
+   * Get current pending checkpoint for approval UI
+   */
+  const getPendingCheckpoint = useCallback((): ApprovalCheckpoint | null => {
+    return approvalCheckpoints.find(cp => cp.status === "pending") || null;
+  }, [approvalCheckpoints]);
+
   return {
+    // Message state
     messages: stream.messages,
     isLoading: stream.isLoading,
     sendMessage,
@@ -174,5 +380,21 @@ export function useChat(
     lastMessage,
     retryConnection,
     isRetrying: shouldRetry,
+    
+    // Interrupt/Approval state
+    pendingInterrupt,
+    approvalCheckpoints,
+    isWaitingApproval,
+    approveInterrupt,
+    rejectInterrupt,
+    resumeFromInterrupt,
+    getPendingCheckpoint,
+    
+    // Agent state
+    currentAgent,
+    workflowStatus,
+    
+    // Stream state access
+    streamState: stream.values,
   };
 }

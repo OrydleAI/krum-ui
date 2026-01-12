@@ -132,6 +132,64 @@ export async function listSandboxFiles(
 }
 
 /**
+ * Recursively list all files in sandbox directory tree
+ */
+export async function listSandboxFilesRecursive(
+  sandboxId: string,
+  path: string,
+  maxDepth: number = 10
+): Promise<
+  Array<{
+    name: string;
+    path: string;
+    size: number;
+    mode: string;
+    modTime: string;
+    isDir: boolean;
+  }>
+> {
+  const daytona = getDaytonaClient();
+  const sandbox = await daytona.get(sandboxId);
+
+  const results: Array<{
+    name: string;
+    path: string;
+    size: number;
+    mode: string;
+    modTime: string;
+    isDir: boolean;
+  }> = [];
+
+  async function traverseDirectory(currentPath: string, depth: number) {
+    if (depth > maxDepth) return;
+
+    try {
+      const files = await sandbox.fs.listFiles(currentPath);
+
+      for (const file of files) {
+        const filePath = `${currentPath}/${file.name}`.replace(/\/+/g, '/');
+        
+        results.push({
+          ...file,
+          path: filePath,
+        });
+
+        // Recursively traverse subdirectories
+        if (file.isDir) {
+          await traverseDirectory(filePath, depth + 1);
+        }
+      }
+    } catch (error) {
+      console.error(`Error reading directory ${currentPath}:`, error);
+      // Continue with other directories even if one fails
+    }
+  }
+
+  await traverseDirectory(path, 0);
+  return results;
+}
+
+/**
  * Get detailed file information
  */
 export async function getSandboxFileDetails(
