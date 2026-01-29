@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/config';
-import { prisma } from '@/lib/db';
-import { deleteSandbox } from '@/lib/daytona/client';
+import { projectsApi, FastAPIError } from '@/lib/api/fastapi-client';
 
 /**
  * DELETE /api/projects/[projectId]
  * Delete a project and its associated sandbox
+ * 
+ * BFF layer - forwards to FastAPI backend
  */
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { projectId: string } }
+  { params }: { params: Promise<{ projectId: string }> }
 ) {
   try {
     // Authenticate user
@@ -22,65 +23,19 @@ export async function DELETE(
       );
     }
 
-    const projectId = parseInt(params.projectId);
-    const userId = parseInt(session.user.id);
+    const { projectId: projectIdStr } = await params;
+    const projectId = parseInt(projectIdStr);
 
-    // Verify project ownership
-    const project = await prisma.projects.findUnique({
-      where: { id: projectId },
-      select: {
-        id: true,
-        user_id: true,
-        name: true,
-        sandbox_id: true,
-      },
-    });
-
-    if (!project) {
+    if (isNaN(projectId)) {
       return NextResponse.json(
-        { success: false, error: 'Project not found' },
-        { status: 404 }
+        { success: false, error: 'Invalid project ID' },
+        { status: 400 }
       );
     }
 
-    if (project.user_id !== userId) {
-      return NextResponse.json(
-        { success: false, error: 'Forbidden' },
-        { status: 403 }
-      );
-    }
-
-    // Get associated sandbox
-    const sandboxResult = await prisma.project_sandboxes.findUnique({
-      where: { project_id: projectId },
-      select: { sandbox_id: true },
-    });
-
-    // Delete sandbox from Daytona (if exists)
-    if (sandboxResult?.sandbox_id) {
-      try {
-        await deleteSandbox(sandboxResult.sandbox_id);
-      } catch (error) {
-        console.error('Failed to delete Daytona sandbox:', error);
-        // Continue with database cleanup even if Daytona deletion fails
-      }
-    }
-
-    // First, set sandbox_id to NULL in projects table to avoid FK constraint
-    await prisma.projects.update({
-      where: { id: projectId },
-      data: { sandbox_id: null },
-    });
-
-    // Delete sandbox metadata
-    await prisma.project_sandboxes.deleteMany({
-      where: { project_id: projectId },
-    });
-
-    // Delete project (will cascade to project_threads)
-    await prisma.projects.delete({
-      where: { id: projectId },
-    });
+    // Forward delete to FastAPI
+    // FastAPI handles sandbox deletion as part of project deletion
+    await projectsApi.delete(projectId);
 
     return NextResponse.json({
       success: true,
@@ -88,6 +43,14 @@ export async function DELETE(
     });
   } catch (error) {
     console.error('Error deleting project:', error);
+    
+    if (error instanceof FastAPIError) {
+      return NextResponse.json(
+        { success: false, error: error.detail || error.message },
+        { status: error.status }
+      );
+    }
+
     return NextResponse.json(
       { 
         success: false, 

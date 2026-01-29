@@ -6,6 +6,16 @@
 [![React](https://img.shields.io/badge/React-19-61dafb?style=flat&logo=react)](https://react.dev/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-SDK-orange?style=flat&logo=langchain)](https://langchain.com/)
 
+> **📋 Architecture Migration**: This app is transitioning to UI + BFF (Backend for Frontend) only. All business logic moves to [krum-backend](../krum-backend/). See [Migration Plan](../docs/MIGRATION_PLAN_NEXTJS_FASTAPI.md) for details.
+
+## Frontend Role (Post-Migration)
+
+- **UI + Orchestration** - React components, Zustand stores, client hooks
+- **NextAuth (Identity)** - OAuth flows, session cookies, login screens
+- **BFF Layer** - Read session, forward requests to FastAPI, protect backend
+- **LangGraph Direct** - Chat streaming via SDK (unchanged, direct to LangGraph server)
+- **No business logic** - FastAPI decides all truth, Next.js is traffic cop
+
 ## 🚀 Project Overview
 
 Krum AI is a sophisticated multi-agent software development team system powered by LangGraph that orchestrates AI agents to transform user requirements into complete project specifications. The system follows a structured workflow with real-time streaming updates and comprehensive state management.
@@ -14,18 +24,18 @@ Krum AI is a sophisticated multi-agent software development team system powered 
 
 ```mermaid
 graph LR
-    A[User Input] --> B[Business Analyst]
+    A[User Input] --> B[Supervisor]
     B --> C[Product Manager]
-    C --> D[UX Expert]
-    D --> E[Technical Architect]
-    E --> F[Implementation Dashboard]
+    C --> D[Architect]
+    D --> E[Engineer]
+    E --> F[FINISH]
 ```
 
-### Updated Agent Roles
-- **📊 Business Analyst**: Analyzes requirements and creates comprehensive project briefs
-- **📋 Product Manager**: Develops detailed Product Requirements Documents (PRDs)
-- **� UX Expert**: Designs user experience flows and interface specifications
-- **�️ Technical Architect**: Designs system architecture and technical specifications
+### Agent Roles (krum-langgraph)
+- **🧠 Supervisor**: Coordinates workflow, routes to appropriate agents, handles revisions
+- **📋 Product Manager (PM)**: Gathers requirements, defines success criteria and constraints
+- **🏗️ Architect**: Designs system architecture, tech stack, and data flow
+- **🔧 Engineer**: Plans implementation, code structure, and testing strategy
 
 ## 🛠️ Tech Stack
 
@@ -377,6 +387,16 @@ cp .env.example .env.local
 NEXT_PUBLIC_LANGGRAPH_API_URL=your-langgraph-endpoint
 NEXT_PUBLIC_LANGSMITH_API_KEY=your-api-key
 NEXT_PUBLIC_AGENT_ID=your-agent-id
+
+# FastAPI Backend URL (required for BFF layer)
+FASTAPI_URL=http://localhost:8000
+
+# Database (for NextAuth adapter)
+DATABASE_URL=postgresql://user:pass@localhost:5432/krum
+
+# NextAuth
+NEXTAUTH_SECRET=your-secret-here
+NEXTAUTH_URL=http://localhost:3000
 ```
 
 4. **Start development server**

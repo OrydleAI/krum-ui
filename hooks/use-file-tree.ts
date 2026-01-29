@@ -68,8 +68,13 @@ export function useFileTree({
             throw new Error(data.error || 'Failed to fetch file tree');
           }
 
+          // Store work_dir in localStorage for reference (agents use this path)
+          if (data.workDir) {
+            localStorage.setItem(`sandbox_workdir_${sandboxId}`, data.workDir);
+          }
+
           // Build hierarchical tree from flat list
-          return buildFileTree(data.tree, data.basePath);
+          return buildFileTree(data.tree, data.workDir || data.basePath);
         }
       );
 

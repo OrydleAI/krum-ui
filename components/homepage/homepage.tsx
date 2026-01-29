@@ -2,10 +2,9 @@
 
 import type React from "react"
 
-import { useState } from "react"
-import { useRef, useEffect } from "react"
+import { useState, useRef, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Plus, Send, Zap, Search, Upload, MoreHorizontal, RefreshCw, ChevronLeft, ChevronRight, User, Settings, LogOut, Trash2 } from "lucide-react"
+import { Plus, Send, Zap, Search, Upload, MoreHorizontal, RefreshCw, ChevronLeft, ChevronRight, User, Settings, LogOut, Trash2, Loader2 } from "lucide-react"
 import { DeleteProjectDialog } from "@/components/homepage/delete-project-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -17,15 +16,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { FileUploadModal } from "./file-upload-modal"
 import { ToolsModal } from "./tools-modal"
-import { ProjectCreationLoading } from "@/components/loading/project-creation-loading"
 import { useProjectStore } from "@/lib/stores/app-store"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import { useSession, signOut } from "next-auth/react"
 import Link from "next/link"
 import { createProject } from "@/lib/actions/projects"
-import { createThreadInProject } from "@/lib/actions/threads"
-import { createClient } from "@/lib/langgraph/client"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { useProjects } from "@/hooks/use-projects"
 import { formatDistanceToNow } from "date-fns"
@@ -43,6 +39,10 @@ export function Homepage() {
   const [deleteProjectName, setDeleteProjectName] = useState<string>('')
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  
+  // Request locking to prevent double submissions
+  const isSubmittingRef = useRef(false)
+  const hasNavigatedRef = useRef(false)
 
   // Fetch projects data
   const { projects, loading: projectsLoading, refetch: refetchProjects } = useProjects()
@@ -151,12 +151,16 @@ export function Homepage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    
+    // Prevent double submissions with ref-based locking
+    if (isSubmittingRef.current || hasNavigatedRef.current) return
     if (!input.trim() || !session?.user?.id || !authSession?.accessToken) return
 
+    isSubmittingRef.current = true
     setIsCreatingProject(true)
     
     try {
-      // 1. Create project in database
+      // Step 1: Create project in database (this is the critical path)
       const projectResult = await createProject(
         input.slice(0, 50) + (input.length > 50 ? "..." : ""), // Project name (truncated)
         parseInt(session.user.id), // userId
@@ -169,51 +173,28 @@ export function Homepage() {
 
       const project = projectResult.project
 
-      // 2. Create LangGraph thread
-      const langGraphClient = createClient(authSession.accessToken)
-      const thread = await langGraphClient.threads.create()
-
-      // 3. Store thread metadata in database
-      const threadResult = await createThreadInProject(
-        project.id,
-        thread.thread_id,
-        parseInt(session.user.id),
-        input.slice(0, 100) + (input.length > 100 ? "..." : "") // Thread title
-      )
-
-      if (!threadResult.success) {
-        console.warn("Failed to store thread metadata:", threadResult.error)
-        // Continue anyway - the LangGraph thread exists
+      // Step 2: Navigate immediately after project creation - chat page will handle thread
+      // This shifts responsibility to chat page for thread creation (resilient to partial creation)
+      if (!hasNavigatedRef.current) {
+        hasNavigatedRef.current = true
+        
+        // Navigate to chat with initialMessage - chat page will create thread if needed
+        router.push(`/chat?projectId=${project.id}&initialMessage=${encodeURIComponent(input)}`)
       }
 
-      // 4. Navigate to the chat interface with the message to be sent
-      // The chat interface will handle sending the message to LangGraph
-      router.push(`/chat?projectId=${project.id}&threadId=${thread.thread_id}&initialMessage=${encodeURIComponent(input)}`)
-
-      toast({
-        title: "Project Created",
-        description: `"${project.name}" has been created! ${project.sandbox_id ? '🚀 Sandbox is being set up...' : ''}`,
-      })
-
     } catch (error) {
-      console.error("Error creating project and thread:", error)
+      console.error("Error creating project:", error)
       toast({
         title: "Error",
         description: "Failed to create project. Please try again.",
         variant: "destructive",
       })
+      // Reset refs on error to allow retry
+      isSubmittingRef.current = false
+      hasNavigatedRef.current = false
     } finally {
       setIsCreatingProject(false)
     }
-  }
-
-  const handleProjectCreationComplete = () => {
-    // This function is no longer needed but kept for compatibility
-    setIsCreatingProject(false)
-  }
-
-  if (isCreatingProject) {
-    return <ProjectCreationLoading onComplete={handleProjectCreationComplete} />
   }
 
   return (
@@ -356,14 +337,18 @@ export function Homepage() {
                   </DropdownMenuContent>
                 </DropdownMenu>
 
-                {/* Send button */}
+                {/* Send button with inline loading */}
                 <Button
                   type="submit"
                   size="sm"
                   className="h-10 w-10 p-0 hover:scale-105 transition-all duration-200"
-                  disabled={!input.trim()}
+                  disabled={!input.trim() || isCreatingProject}
                 >
-                  <Send className="h-4 w-4" />
+                  {isCreatingProject ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
                 </Button>
                 </div>
               </div>
@@ -389,6 +374,7 @@ export function Homepage() {
                 size="sm"
                 className="hover:scale-105 transition-all duration-200 bg-transparent"
                 onClick={() => setInput(suggestion)}
+                disabled={isCreatingProject}
               >
                 {suggestion}
               </Button>

@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/config';
-import { prisma } from '@/lib/db';
-import { readSandboxFile, getSandboxFileDetails } from '@/lib/daytona/client';
+import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
 
 /**
  * GET /api/sandbox/[sandboxId]/files/read
  * Read file content from sandbox (read-only)
  * Query params:
  *   - path: Required file path to read
+ * 
+ * BFF layer - looks up by sandbox ID and forwards to FastAPI backend
  */
 export async function GET(
   request: NextRequest,
@@ -25,7 +26,6 @@ export async function GET(
     }
 
     const { sandboxId } = params;
-    const userId = parseInt(session.user.id);
     const { searchParams } = new URL(request.url);
     const filePath = searchParams.get('path');
 
@@ -36,58 +36,11 @@ export async function GET(
       );
     }
 
-    // Get sandbox metadata and verify ownership
-    const sandboxMetadata = await prisma.project_sandboxes.findUnique({
-      where: { sandbox_id: sandboxId },
-      include: {
-        projects_project_sandboxes_project_idToprojects: {
-          select: {
-            id: true,
-            user_id: true,
-          },
-        },
-      },
-    });
+    // Lookup sandbox to get project_id
+    const sandbox = await sandboxApi.lookupBySandboxId(sandboxId);
 
-    if (!sandboxMetadata) {
-      return NextResponse.json(
-        { success: false, error: 'Sandbox not found' },
-        { status: 404 }
-      );
-    }
-
-    // Verify user owns the project
-    if (sandboxMetadata.projects_project_sandboxes_project_idToprojects.user_id !== userId) {
-      return NextResponse.json(
-        { success: false, error: 'Forbidden' },
-        { status: 403 }
-      );
-    }
-
-    // Get file details to check if it's a file
-    const fileDetails = await getSandboxFileDetails(sandboxId, filePath);
-    
-    if (fileDetails.isDir) {
-      return NextResponse.json(
-        { success: false, error: 'Cannot read directory as file' },
-        { status: 400 }
-      );
-    }
-
-    // Check file size (limit to 10MB for viewing)
-    const maxSize = 10 * 1024 * 1024; // 10MB
-    if (fileDetails.size > maxSize) {
-      return NextResponse.json(
-        { 
-          success: false, 
-          error: `File too large to view (${Math.round(fileDetails.size / 1024 / 1024)}MB). Maximum size is 10MB.` 
-        },
-        { status: 413 }
-      );
-    }
-
-    // Read file content
-    const content = await readSandboxFile(sandboxId, filePath);
+    // Read file from FastAPI
+    const fileResponse = await sandboxApi.readFile(sandbox.project_id, filePath);
 
     // Detect file type from extension
     const extension = filePath.split('.').pop()?.toLowerCase() || '';
@@ -108,26 +61,27 @@ export async function GET(
       language = getLanguageFromExtension(extension);
     }
     // Check if content is binary
-    else if (!isPrintable(content)) {
+    else if (!isPrintable(fileResponse.content)) {
       fileType = 'binary';
     }
 
-    // Update last accessed timestamp
-    await prisma.project_sandboxes.update({
-      where: { sandbox_id: sandboxId },
-      data: { last_accessed_at: new Date() },
-    });
-
     return NextResponse.json({
       success: true,
-      content: fileType === 'binary' ? null : content,
+      content: fileType === 'binary' ? null : fileResponse.content,
       fileType,
       language,
-      size: fileDetails.size,
-      path: filePath,
+      path: fileResponse.path,
     });
   } catch (error) {
     console.error('Error reading file:', error);
+    
+    if (error instanceof FastAPIError) {
+      return NextResponse.json(
+        { success: false, error: error.detail || error.message },
+        { status: error.status }
+      );
+    }
+
     return NextResponse.json(
       { 
         success: false, 

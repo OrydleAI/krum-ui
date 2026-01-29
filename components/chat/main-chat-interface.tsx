@@ -21,7 +21,6 @@ import { ScrumTab } from "./scrum-tab"
 import { PreviewTab } from "./preview-tab"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
-import { EnhancedWorkflowProgress } from "./enhanced-workflow-progress"
 import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
 import type { TodoItem, SubAgent, ToolCall, ApprovalCheckpoint } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
@@ -29,7 +28,7 @@ import { useToast } from "@/hooks/use-toast"
 import { Message } from "@langchain/langgraph-sdk"
 import { extractStringFromMessageContent } from "@/lib/utils"
 import { useChat } from "../../hooks/useChat";
-import { useAgentState, mapWorkflowStatus } from "@/hooks/use-agent-state"
+import { useAgentState } from "@/hooks/use-agent-state"
 import { useProjects } from "@/hooks/use-projects"
 import { useProjectThreads } from "@/hooks/use-project-threads"
 import { useSession, signOut } from "next-auth/react"
@@ -120,14 +119,15 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     getPendingCheckpoint,
     // Agent state
     currentAgent: chatCurrentAgent,
-    workflowStatus: chatWorkflowStatus,
     streamState,
+    // Single tool call pattern - current file being worked on
+    pendingToolCall,
   } = useChat(
       threadId,
       setThreadId,
       onTodosUpdate,
       onFilesUpdate,
-      currentProject?.sandbox_id,
+      currentProject?.id, // Pass project_id for sandbox tools
     );
   
   // Use agent state hook for additional state extraction
@@ -346,7 +346,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         }
       });
       const processedArray = Array.from(messageMap.values());
-      return processedArray.map((data, index) => {
+      const result = processedArray.map((data, index) => {
         const prevMessage =
           index > 0 ? processedArray[index - 1].message : null;
         return {
@@ -354,6 +354,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           showAvatar: data.message.type !== prevMessage?.type,
         };
       });
+      console.log('[ChatInterface] processedMessages result:', { 
+        inputCount: messages?.length, 
+        outputCount: result.length,
+        outputIds: result.map(d => d.message?.id?.slice(0, 8)).join(',')
+      });
+      return result;
     }, [messages]);
 
   const handleCloseSubAgentPanel = () => {
@@ -393,18 +399,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }
   }, [isDragging])
 
-  // Agent display mapping for labels
+  // Agent display mapping for labels (krum-langgraph: 4 agents)
   const agentLabels: Record<string, string> = {
-    manager: "Manager",
-    analyst: "Business Analyst",
+    supervisor: "Supervisor",
     pm: "Product Manager",
-    ux_expert: "UX Expert",
     architect: "Architect",
-    planner: "Planner",
-    scrum_master: "Scrum Master",
-    po: "Product Owner",
-    programmer: "Programmer",
-    qa: "QA Engineer",
+    engineer: "Engineer",
   }
 
   // Get current agent label for display
@@ -565,23 +565,15 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       <div ref={containerRef} className="flex-1 flex overflow-hidden relative min-h-0">
         {/* Left Panel - Chat Area */}
         <div className="flex flex-col border-r border-border overflow-hidden" style={{ width: `${leftPanelWidth}%` }}>
-          {/* Current Agent Indicator + Workflow Progress */}
-          {(chatCurrentAgent || isLoading || isWaitingApproval) && (
-            <div className="border-b border-border p-3 space-y-2">
+          {/* Current Agent Indicator */}
+          {(chatCurrentAgent || isLoading) && (
+            <div className="border-b border-border p-3">
               <CurrentAgentIndicator
                 currentAgent={chatCurrentAgent || agentState.currentAgent}
                 status={isWaitingApproval ? "waiting_approval" : (isLoading ? "working" : agentState.agentStatus)}
-                workflowStatus={chatWorkflowStatus || agentState.workflowStatus}
                 statusMessage={agentState.statusMessage || undefined}
+                workingOnFile={pendingToolCall?.file_path}
               />
-              {chatWorkflowStatus && (
-                <EnhancedWorkflowProgress
-                  currentStep={mapWorkflowStatus(chatWorkflowStatus)}
-                  isProcessing={isLoading}
-                  showLabels={true}
-                  size="sm"
-                />
-              )}
             </div>
           )}
           
@@ -673,16 +665,19 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                   )}
                 </div>
               ) : (
-                processedMessages.map((data) => (
-                  <ChatMessage
-                    key={data.message.id}
-                    message={data.message}
-                    toolCalls={data.toolCalls}
-                    showAvatar={data.showAvatar}
-                    onSelectSubAgent={handleSelectSubAgent}
-                    selectedSubAgent={selectedSubAgent}
-                  />
-                ))
+                <>
+                  {console.log('[ChatInterface] Rendering messages:', processedMessages.length)}
+                  {processedMessages.map((data) => (
+                    <ChatMessage
+                      key={data.message.id}
+                      message={data.message}
+                      toolCalls={data.toolCalls}
+                      showAvatar={data.showAvatar}
+                      onSelectSubAgent={handleSelectSubAgent}
+                      selectedSubAgent={selectedSubAgent}
+                    />
+                  ))}
+                </>
               )}
             </div>
           </div>

@@ -10,10 +10,37 @@ import type {
   InterruptData,
   ApprovalCheckpoint, 
   AgentType, 
-  WorkflowStatus 
+  WorkflowStatus,
+  PendingToolCall 
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
+
+function getErrorMessage(error: any): string {
+  const msg = error?.message || "";
+  
+  if (msg.includes('401') || msg.includes('authentication')) {
+    return "Authentication failed. Please check your API keys.";
+  }
+  if (msg.includes('404') || msg.includes('not found')) {
+    return "LangGraph deployment not found. Please check your deployment URL.";
+  }
+  if (msg.includes('CORS') || (error?.name === 'TypeError' && msg.includes('Failed to fetch'))) {
+    return "Cannot connect to LangGraph server. Make sure it's running: langgraph dev";
+  }
+  if (msg.includes('network') || msg.includes('fetch')) {
+    return "Network error. Please check your connection and deployment URL.";
+  }
+  return msg || "An error occurred while chatting";
+}
+
+function isRetryableError(error: any): boolean {
+  const msg = error?.message || "";
+  return msg.includes('network') || 
+         msg.includes('fetch') || 
+         msg.includes('connection') || 
+         error?.code === 'NETWORK_ERROR';
+}
 
 export function useChat(
   threadId: string | null,
@@ -22,7 +49,7 @@ export function useChat(
   ) => void,
   onTodosUpdate: (todos: TodoItem[]) => void,
   onFilesUpdate: (files: Record<string, string>) => void,
-  sandboxId?: string | null,
+  projectId?: number | null,
 ) {
   const deployment = useMemo(() => getConfig(), []);
   const { session } = useAuthContext();
@@ -41,6 +68,7 @@ export function useChat(
   // Agent tracking state
   const [currentAgent, setCurrentAgent] = useState<AgentType | null>(null);
   const [workflowStatus, setWorkflowStatus] = useState<WorkflowStatus | null>(null);
+  const [pendingToolCall, setPendingToolCall] = useState<PendingToolCall | null>(null);
 
   const agentId = useMemo(() => {
     if (!deployment?.agentId) {
@@ -74,24 +102,31 @@ export function useChat(
 
   const handleUpdateEvent = useCallback(
     (data: { [node: string]: Partial<StreamStateType> }) => {
+      const validAgents = new Set(['supervisor', 'pm', 'architect', 'engineer']);
+      
       Object.entries(data).forEach(([nodeName, nodeData]) => {
-        // Update todos if present
-        if (nodeData?.todos) {
-          onTodosUpdate(nodeData.todos);
+        if (nodeData?.todos) onTodosUpdate(nodeData.todos);
+        if (nodeData?.files) onFilesUpdate(nodeData.files);
+        
+        // Track current agent from node name or state
+        const nodeAgent = nodeName?.toLowerCase();
+        if (validAgents.has(nodeAgent)) {
+          setCurrentAgent(nodeAgent as AgentType);
         }
-        // Update files if present
-        if (nodeData?.files) {
-          onFilesUpdate(nodeData.files);
-        }
-        // Track current agent from node execution
         if (nodeData?.current_agent) {
-          setCurrentAgent(nodeData.current_agent);
+          setCurrentAgent(nodeData.current_agent as AgentType);
         }
-        // Track workflow status
-        if (nodeData?.workflow_status) {
-          setWorkflowStatus(nodeData.workflow_status);
+        // Track next_agent from state
+        if (nodeData?.next_agent && nodeData.next_agent !== 'FINISH') {
+          setCurrentAgent(nodeData.next_agent as AgentType);
         }
-        // Check for approval requirement
+        // Track pending_tool_call
+        if (nodeData?.pending_tool_call) {
+          setPendingToolCall(nodeData.pending_tool_call as PendingToolCall);
+        } else if (nodeData?.agent_needs_continue === false) {
+          setPendingToolCall(null);
+        }
+        // Check for approval requirement (for future HITL support)
         if (nodeData?.requires_human_approval) {
           setIsWaitingApproval(nodeData.requires_human_approval);
         }
@@ -103,7 +138,7 @@ export function useChat(
   const stream = useStream<StreamStateType>({
     assistantId: agentId,
     client: clientRef.current,
-    reconnectOnMount: false,
+    reconnectOnMount: true,
     threadId: threadId ?? null,
     onUpdateEvent: handleUpdateEvent,
     onThreadId: setThreadId,
@@ -112,27 +147,9 @@ export function useChat(
     },
     onError: (error: any) => {
       console.error("Stream error:", error);
+      setChatError(getErrorMessage(error));
       
-      let errorMessage = "An error occurred while chatting";
-      
-      if (error?.message?.includes('401') || error?.message?.includes('authentication')) {
-        errorMessage = "Authentication failed. Please check your API keys.";
-      } else if (error?.message?.includes('404') || error?.message?.includes('not found')) {
-        errorMessage = "LangGraph deployment not found. Please check your deployment URL.";
-      } else if (error?.message?.includes('network') || error?.message?.includes('fetch')) {
-        errorMessage = "Network error. Please check your connection and deployment URL.";
-      } else if (error?.message) {
-        errorMessage = error.message;
-      }
-      
-      setChatError(errorMessage);
-      
-      if (retryCount < 3 && (
-        error?.message?.includes('network') ||
-        error?.message?.includes('fetch') ||
-        error?.message?.includes('connection') ||
-        error?.code === 'NETWORK_ERROR'
-      )) {
+      if (retryCount < 3 && isRetryableError(error)) {
         setShouldRetry(true);
       }
     },
@@ -146,11 +163,13 @@ export function useChat(
       try {
         const state = await clientRef.current.threads.getState(threadId);
         
-        // Update state from values
+        // Update from values (krum-langgraph uses next_agent instead of current_agent)
         if (state.values) {
           const values = state.values as unknown as StreamStateType;
-          if (values.current_agent) setCurrentAgent(values.current_agent);
-          if (values.workflow_status) setWorkflowStatus(values.workflow_status);
+          // Map next_agent to currentAgent
+          if (values.next_agent && values.next_agent !== 'FINISH') {
+            setCurrentAgent(values.next_agent as AgentType);
+          }
           if (values.requires_human_approval !== undefined) {
             setIsWaitingApproval(values.requires_human_approval);
           }
@@ -235,8 +254,8 @@ export function useChat(
         stream.submit(
           { 
             messages: [humanMessage],
-            current_request: message,
-            sandbox_id: sandboxId || undefined,
+            // Pass project_id for sandbox tool operations
+            ...(projectId ? { project_id: projectId } : {}),
           },
           {
             optimisticValues(prev) {
@@ -245,14 +264,15 @@ export function useChat(
               return { 
                 ...prev, 
                 messages: newMessages,
-                current_request: message,
-                sandbox_id: sandboxId || undefined,
+                // Include project_id in optimistic state
+                ...(projectId ? { project_id: projectId } : {}),
               };
             },
             config: {
               recursion_limit: 100,
+              // Also pass project_id in configurable for tool access
               configurable: {
-                sandbox_id: sandboxId || undefined,
+                project_id: projectId,
               },
             },
           },
@@ -262,7 +282,7 @@ export function useChat(
         setChatError(error.message || "Failed to send message");
       }
     },
-    [stream, sandboxId],
+    [stream],
   );
 
   /**
@@ -313,9 +333,6 @@ export function useChat(
             },
             config: {
               recursion_limit: 100,
-              configurable: {
-                sandbox_id: sandboxId || undefined,
-              },
             },
           }
         );
@@ -329,7 +346,7 @@ export function useChat(
         setChatError(error.message || "Failed to resume workflow");
       }
     },
-    [threadId, pendingInterrupt, stream, sandboxId],
+    [threadId, pendingInterrupt, stream],
   );
 
   /**
@@ -393,6 +410,9 @@ export function useChat(
     // Agent state
     currentAgent,
     workflowStatus,
+    
+    // Single tool call pattern - current tool being executed
+    pendingToolCall,
     
     // Stream state access
     streamState: stream.values,

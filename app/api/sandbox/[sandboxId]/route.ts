@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/config';
-import { prisma } from '@/lib/db';
-import { deleteSandbox } from '@/lib/daytona/client';
+import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
 
 /**
  * DELETE /api/sandbox/[sandboxId]
  * Delete sandbox from Daytona and remove metadata from database
+ * 
+ * BFF layer - looks up by sandbox ID and forwards to FastAPI backend
  */
 export async function DELETE(
   request: NextRequest,
@@ -23,54 +24,12 @@ export async function DELETE(
     }
 
     const { sandboxId } = params;
-    const userId = parseInt(session.user.id);
 
-    // Get sandbox metadata from database
-    const sandboxMetadata = await prisma.project_sandboxes.findUnique({
-      where: { sandbox_id: sandboxId },
-      include: {
-        projects_project_sandboxes_project_idToprojects: {
-          select: {
-            id: true,
-            user_id: true,
-          },
-        },
-      },
-    });
-
-    if (!sandboxMetadata) {
-      return NextResponse.json(
-        { success: false, error: 'Sandbox not found' },
-        { status: 404 }
-      );
-    }
-
-    // Verify user owns the project
-    if (sandboxMetadata.projects_project_sandboxes_project_idToprojects.user_id !== userId) {
-      return NextResponse.json(
-        { success: false, error: 'Forbidden' },
-        { status: 403 }
-      );
-    }
-
-    // Delete sandbox from Daytona
-    try {
-      await deleteSandbox(sandboxId);
-    } catch (daytonaError) {
-      console.error('Failed to delete sandbox from Daytona:', daytonaError);
-      // Continue with database cleanup even if Daytona deletion fails
-    }
-
-    // Clear sandbox_id from projects table
-    await prisma.projects.update({
-      where: { id: sandboxMetadata.project_id },
-      data: { sandbox_id: null },
-    });
-
-    // Delete sandbox metadata from database
-    await prisma.project_sandboxes.delete({
-      where: { sandbox_id: sandboxId },
-    });
+    // First lookup the sandbox to get project_id
+    const sandbox = await sandboxApi.lookupBySandboxId(sandboxId);
+    
+    // Delete sandbox using project_id
+    await sandboxApi.delete(sandbox.project_id);
 
     return NextResponse.json({
       success: true,
@@ -78,6 +37,14 @@ export async function DELETE(
     });
   } catch (error) {
     console.error('Error deleting sandbox:', error);
+    
+    if (error instanceof FastAPIError) {
+      return NextResponse.json(
+        { success: false, error: error.detail || error.message },
+        { status: error.status }
+      );
+    }
+
     return NextResponse.json(
       { 
         success: false, 

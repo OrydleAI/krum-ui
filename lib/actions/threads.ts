@@ -1,7 +1,7 @@
 "use server";
 
-import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { threadsApi, FastAPIError } from "@/lib/api/fastapi-client";
 
 /**
  * Create a thread in a project and store metadata
@@ -13,59 +13,24 @@ export async function createThreadInProject(
   title?: string
 ) {
   try {
-    // Verify user owns the project
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
-    // Start transaction to create thread metadata and update project
-    await prisma.$transaction(async (tx) => {
-      // Set all existing threads in project to not latest
-      await tx.project_threads.updateMany({
-        where: {
-          project_id: projectId,
-        },
-        data: {
-          is_latest: false,
-        },
-      });
-
-      // Create new thread metadata
-      await tx.project_threads.create({
-        data: {
-          project_id: projectId,
-          langgraph_thread_id: langgraphThreadId,
-          title: title || "New Conversation",
-          is_latest: true,
-          last_message_at: new Date(),
-        },
-      });
-
-      // Update project's latest thread and count
-      await tx.projects.update({
-        where: {
-          id: projectId,
-        },
-        data: {
-          latest_thread_id: langgraphThreadId,
-          langgraph_thread_count: {
-            increment: 1,
-          },
-        },
-      });
+    // Create thread via FastAPI
+    await threadsApi.create(projectId, {
+      langgraph_thread_id: langgraphThreadId,
+      title: title || "New Conversation",
     });
 
     revalidatePath("/chat");
     return { success: true };
   } catch (error) {
     console.error("Error creating thread in project:", error);
+    
+    if (error instanceof FastAPIError) {
+      if (error.status === 404) {
+        return { success: false, error: "Project not found" };
+      }
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to create thread" };
   }
 }
@@ -75,30 +40,19 @@ export async function createThreadInProject(
  */
 export async function getProjectThreads(projectId: number, userId: number) {
   try {
-    // Verify user owns the project
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
-    const threads = await prisma.project_threads.findMany({
-      where: {
-        project_id: projectId,
-      },
-      orderBy: {
-        created_at: "desc",
-      },
-    });
-
-    return { success: true, threads };
+    // Get threads via FastAPI
+    const response = await threadsApi.list(projectId);
+    return { success: true, threads: response.threads };
   } catch (error) {
     console.error("Error fetching project threads:", error);
+    
+    if (error instanceof FastAPIError) {
+      if (error.status === 404) {
+        return { success: false, error: "Project not found" };
+      }
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to fetch threads" };
   }
 }
@@ -108,34 +62,28 @@ export async function getProjectThreads(projectId: number, userId: number) {
  */
 export async function getLatestThreadForProject(projectId: number, userId: number) {
   try {
-    // Verify user owns the project
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
-    const latestThread = await prisma.project_threads.findFirst({
-      where: {
-        project_id: projectId,
-        is_latest: true,
-      },
-    });
-
-    return { success: true, thread: latestThread };
+    // Get threads via FastAPI and find the latest
+    const response = await threadsApi.list(projectId);
+    const latestThread = response.threads.find(t => t.is_latest);
+    return { success: true, thread: latestThread || null };
   } catch (error) {
     console.error("Error fetching latest thread:", error);
+    
+    if (error instanceof FastAPIError) {
+      if (error.status === 404) {
+        return { success: false, error: "Project not found" };
+      }
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to fetch latest thread" };
   }
 }
 
 /**
  * Update thread's last message time when new messages are sent
+ * Note: This is handled automatically by FastAPI when messages are sent
+ * This function is kept for backward compatibility but may be deprecated
  */
 export async function updateThreadActivity(
   langgraphThreadId: string,
@@ -143,37 +91,9 @@ export async function updateThreadActivity(
   userId: number
 ) {
   try {
-    // Verify user owns the project
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
-    await prisma.project_threads.updateMany({
-      where: {
-        langgraph_thread_id: langgraphThreadId,
-        project_id: projectId,
-      },
-      data: {
-        last_message_at: new Date(),
-      },
-    });
-
-    await prisma.projects.update({
-      where: {
-        id: projectId,
-      },
-      data: {
-        updated_at: new Date(),
-      },
-    });
-
+    // Thread activity is now tracked automatically by FastAPI
+    // When chat messages are sent via LangGraph, the backend updates the timestamp
+    // This function is kept for compatibility but is a no-op
     return { success: true };
   } catch (error) {
     console.error("Error updating thread activity:", error);

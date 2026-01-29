@@ -1,8 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSandbox } from '@/lib/daytona/client';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth/config';
+import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
 
+/**
+ * GET /api/preview/url
+ * Get preview URL for a sandbox port
+ * 
+ * BFF layer - forwards to FastAPI backend
+ */
 export async function GET(request: NextRequest) {
   try {
+    // Authenticate user
+    const session = await getServerSession(authOptions);
+    if (!session?.user?.id) {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const searchParams = request.nextUrl.searchParams;
     const sandboxId = searchParams.get('sandbox_id');
     const port = searchParams.get('port');
@@ -23,17 +40,15 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Get sandbox from Daytona
-    const sandbox = await getSandbox(sandboxId);
+    // Lookup sandbox to get project_id
+    const sandbox = await sandboxApi.lookupBySandboxId(sandboxId);
 
-    // Get preview link from Daytona
-    const previewLink = await sandbox.getPreviewLink(portNum);
+    // Get preview link from FastAPI
+    const previewLink = await sandboxApi.getPreviewLink(sandbox.project_id, portNum);
 
-    // Extract token from the preview link
-    let token = '';
-    if (previewLink.token) {
-      token = previewLink.token;
-    } else if (previewLink.url.includes('?token=')) {
+    // Extract token from the URL if not provided directly
+    let token = previewLink.token || '';
+    if (!token && previewLink.url.includes('?token=')) {
       token = previewLink.url.split('?token=')[1].split('&')[0];
     }
 
@@ -51,6 +66,16 @@ export async function GET(request: NextRequest) {
 
   } catch (error) {
     console.error('Error generating preview URL:', error);
+    
+    if (error instanceof FastAPIError) {
+      return NextResponse.json(
+        { 
+          error: error.detail || error.message,
+        },
+        { status: error.status }
+      );
+    }
+
     return NextResponse.json(
       { 
         error: 'Failed to generate preview URL',

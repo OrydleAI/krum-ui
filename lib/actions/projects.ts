@@ -1,56 +1,37 @@
 "use server";
 
-import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
-import { createSandbox } from "@/lib/daytona/client";
+import { 
+  projectsApi, 
+  threadsApi, 
+  sandboxApi,
+  FastAPIError 
+} from "@/lib/api/fastapi-client";
 
 /**
  * Create a new project for a user with automatic Daytona sandbox creation
- * Using the actual field names the Prisma client expects
+ * Forwards to FastAPI backend
  */
 export async function createProject(name: string, userId: number, description?: string) {
   try {
-    // 1. Create the project in database
-    const project = await prisma.projects.create({
-      data: {
-        name,
-        description,
-        user_id: userId,
-        status: "active",
-      },
-    });
+    // 1. Create the project via FastAPI
+    const project = await projectsApi.create({ name, description });
 
-    // 2. Attempt to create Daytona sandbox directly (non-blocking)
-    // If sandbox creation fails, the project still exists
-    try {
-      // Create sandbox using Daytona client
-      const sandbox = await createSandbox(project.id);
-      
-      // Store sandbox metadata in database
-      await prisma.project_sandboxes.create({
-        data: {
-          project_id: project.id,
-          sandbox_id: sandbox.id,
-          sandbox_state: sandbox.state || 'Running',
-        },
-      });
-      
-      // Update project with sandbox_id
-      await prisma.projects.update({
-        where: { id: project.id },
-        data: { sandbox_id: sandbox.id },
-      });
-      
-      console.log(`✅ Sandbox created for project ${project.id}: ${sandbox.id}`);
-    } catch (sandboxError) {
-      console.warn(`⚠️ Sandbox creation error for project ${project.id}:`, sandboxError);
-      // Project still created successfully, sandbox can be created manually later
-    }
+    // 2. Trigger sandbox creation asynchronously (don't wait for completion)
+    // This prevents Daytona timeouts from blocking project creation
+    sandboxApi.create(project.id)
+      .then(() => console.log(`✅ Sandbox created for project ${project.id}`))
+      .catch((err) => console.warn(`⚠️ Sandbox creation delayed for project ${project.id}:`, err));
 
     revalidatePath("/chat");
     return { success: true, project };
   } catch (error) {
     console.error("Error creating project:", error);
+    
+    if (error instanceof FastAPIError) {
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to create project" };
   }
 }
@@ -60,31 +41,15 @@ export async function createProject(name: string, userId: number, description?: 
  */
 export async function getUserProjects(userId: number) {
   try {
-    const projects = await prisma.projects.findMany({
-      where: {
-        user_id: userId,
-        status: "active",
-      },
-      include: {
-        project_threads: {
-          where: {
-            is_latest: true,
-          },
-          select: {
-            langgraph_thread_id: true,
-            title: true,
-            last_message_at: true,
-          },
-        },
-      },
-      orderBy: {
-        updated_at: "desc",
-      },
-    });
-
-    return { success: true, projects };
+    const response = await projectsApi.list();
+    return { success: true, projects: response.projects };
   } catch (error) {
     console.error("Error fetching user projects:", error);
+    
+    if (error instanceof FastAPIError) {
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to fetch projects" };
   }
 }
@@ -94,28 +59,18 @@ export async function getUserProjects(userId: number) {
  */
 export async function getProject(projectId: number, userId: number) {
   try {
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-        status: "active",
-      },
-      include: {
-        project_threads: {
-          orderBy: {
-            created_at: "desc",
-          },
-        },
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
+    const project = await projectsApi.get(projectId);
     return { success: true, project };
   } catch (error) {
     console.error("Error fetching project:", error);
+    
+    if (error instanceof FastAPIError) {
+      if (error.status === 404) {
+        return { success: false, error: "Project not found" };
+      }
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to fetch project" };
   }
 }
@@ -129,58 +84,18 @@ export async function updateProjectLatestThread(
   userId: number
 ) {
   try {
-    // Verify user owns the project
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
-    // Start transaction to update latest thread
-    await prisma.$transaction(async (tx) => {
-      // Set all threads in project to not latest
-      await tx.project_threads.updateMany({
-        where: {
-          project_id: projectId,
-        },
-        data: {
-          is_latest: false,
-        },
-      });
-
-      // Set the new thread as latest
-      await tx.project_threads.updateMany({
-        where: {
-          project_id: projectId,
-          langgraph_thread_id: threadId,
-        },
-        data: {
-          is_latest: true,
-          last_message_at: new Date(),
-        },
-      });
-
-      // Update project's latest_thread_id and updated_at
-      await tx.projects.update({
-        where: {
-          id: projectId,
-        },
-        data: {
-          latest_thread_id: threadId,
-          updated_at: new Date(),
-        },
-      });
-    });
+    // Update latest thread via FastAPI using langgraph_thread_id directly
+    await threadsApi.updateLatest(projectId, threadId);
 
     revalidatePath("/chat");
     return { success: true };
   } catch (error) {
     console.error("Error updating project latest thread:", error);
+    
+    if (error instanceof FastAPIError) {
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to update project" };
   }
 }
@@ -190,30 +105,23 @@ export async function updateProjectLatestThread(
  */
 export async function createSandboxForProject(projectId: number, projectName: string) {
   try {
-    // Create sandbox using Daytona client
-    const sandbox = await createSandbox(projectId);
-    
-    // Store sandbox metadata in database
-    await prisma.project_sandboxes.create({
-      data: {
-        project_id: projectId,
-        sandbox_id: sandbox.id,
-        sandbox_state: sandbox.state || 'Running',
-      },
-    });
-    
-    // Update project with sandbox_id
-    await prisma.projects.update({
-      where: { id: projectId },
-      data: { sandbox_id: sandbox.id },
-    });
+    // Create sandbox via FastAPI
+    const sandbox = await sandboxApi.create(projectId);
 
     revalidatePath("/");
     revalidatePath("/chat");
     
-    return { success: true, sandboxId: sandbox.id };
+    return { success: true, sandboxId: sandbox.sandbox_id };
   } catch (error) {
     console.error("Error creating sandbox for project:", error);
+    
+    if (error instanceof FastAPIError) {
+      return { 
+        success: false, 
+        error: error.detail || error.message 
+      };
+    }
+    
     return { 
       success: false, 
       error: error instanceof Error ? error.message : "Failed to create sandbox" 
@@ -222,36 +130,25 @@ export async function createSandboxForProject(projectId: number, projectName: st
 }
 
 /**
- * Delete a project (soft delete by setting status to inactive)
+ * Delete a project (via FastAPI which handles cascade deletion)
  */
 export async function deleteProject(projectId: number, userId: number) {
   try {
-    // Verify user owns the project
-    const project = await prisma.projects.findFirst({
-      where: {
-        id: projectId,
-        user_id: userId,
-      },
-    });
-
-    if (!project) {
-      return { success: false, error: "Project not found" };
-    }
-
-    await prisma.projects.update({
-      where: {
-        id: projectId,
-      },
-      data: {
-        status: "inactive",
-        updated_at: new Date(),
-      },
-    });
+    // Delete via FastAPI (handles sandbox deletion, etc.)
+    await projectsApi.delete(projectId);
 
     revalidatePath("/chat");
     return { success: true };
   } catch (error) {
     console.error("Error deleting project:", error);
+    
+    if (error instanceof FastAPIError) {
+      if (error.status === 404) {
+        return { success: false, error: "Project not found" };
+      }
+      return { success: false, error: error.detail || error.message };
+    }
+    
     return { success: false, error: "Failed to delete project" };
   }
 }

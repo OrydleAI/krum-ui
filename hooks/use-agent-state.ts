@@ -5,7 +5,6 @@ import type {
   ApprovalCheckpoint, 
   StreamStateType,
   Interrupt,
-  AgentOutput 
 } from "@/lib/types/agent-state"
 
 // Re-export types with frontend naming
@@ -24,77 +23,45 @@ interface AgentState {
   isWaitingApproval: boolean
 }
 
-// Map backend workflow_status to frontend WorkflowStep
-export function mapWorkflowStatus(backendStatus: string | undefined | null): WorkflowStatus {
-  if (!backendStatus) return "idle";
-  
-  const statusMap: Record<string, WorkflowStatus> = {
-    "initializing": "idle",
-    "initiated": "idle",
-    "coordinating": "idle",
-    "analyzing": "analyzing",
-    "analyzed": "analyzed",
-    "planning": "planning",
-    "planned": "planned",
-    "designing": "designing",
-    "designed": "designed",
-    "architecting": "architecting",
-    "architected": "architected",
-    "scrum_planning": "scrum_planning",
-    "scrum_planned": "scrum_planned",
-    "po_validation": "po_validation",
-    "po_validated": "po_validated",
-    "implementing": "programming",
-    "programming": "programming",
-    "programmed": "programmed",
-    "testing": "qa_review",
-    "qa_review": "qa_review",
-    "qa_reviewed": "qa_reviewed",
-    "qa_failed": "qa_review",
-    "awaiting_approval": "awaiting_approval",
-    "pending_approval": "awaiting_approval",
-    "approved": "approved",
-    "rejected": "rejected",
-    "completed": "completed",
-    "complete": "completed",
-    "error": "error",
-    "paused": "paused"
-  }
-  
-  return statusMap[backendStatus.toLowerCase()] || "idle"
-}
-
-// Map backend current_agent to frontend AgentName
+// Map backend next_agent to frontend AgentName (krum-langgraph uses next_agent)
 export function mapAgentName(backendAgent: string | undefined | null): AgentName | null {
   if (!backendAgent) return null;
   
   const agentMap: Record<string, AgentName> = {
-    "manager": "manager",
-    "analyst": "analyst",
+    // Krum-langgraph agents
+    "supervisor": "supervisor",
     "pm": "pm",
-    "ux_expert": "ux_expert",
-    "ux expert": "ux_expert",
-    "ux-expert": "ux_expert",
+    "product manager": "pm",
+    "product_manager": "pm",
     "architect": "architect",
-    "planner": "planner",
-    "scrum_master": "scrum_master",
-    "scrum master": "scrum_master",
-    "scrum-master": "scrum_master",
-    "po": "po",
-    "product owner": "po",
-    "product_owner": "po",
-    "programmer": "programmer",
-    "qa": "qa",
-    "qa agent": "qa",
-    "qa_agent": "qa"
+    "engineer": "engineer",
+    "programmer": "engineer",
+    // FINISH is not an agent, return null
+    "finish": null as unknown as AgentName,
   }
   
-  return agentMap[backendAgent.toLowerCase()] || null
+  const mapped = agentMap[backendAgent.toLowerCase()];
+  return mapped === null ? null : (mapped || null);
 }
 
-// Determine agent status from workflow status and interrupt state
+// Map workflow status (krum-langgraph has simplified status)
+export function mapWorkflowStatus(backendStatus: string | undefined | null): WorkflowStatus {
+  if (!backendStatus) return "idle";
+  
+  const statusMap: Record<string, WorkflowStatus> = {
+    "idle": "idle",
+    "working": "working",
+    "awaiting_approval": "awaiting_approval",
+    "completed": "completed",
+    "error": "error",
+  }
+  
+  return statusMap[backendStatus.toLowerCase()] || "working"
+}
+
+// Determine agent status from state
 function determineAgentStatus(
-  workflowStatus: WorkflowStatus | string | null, 
+  nextAgent: string | null, 
   hasInterrupt: boolean,
   isLoading: boolean
 ): AgentStatus {
@@ -106,67 +73,18 @@ function determineAgentStatus(
     return "working"
   }
   
-  if (!workflowStatus) return "idle"
+  if (!nextAgent) return "idle"
   
-  const lowerStatus = workflowStatus.toLowerCase()
-  
-  if (lowerStatus.includes("error") || lowerStatus.includes("failed")) {
-    return "error"
-  }
-  
-  if (lowerStatus === "completed" || lowerStatus === "complete" ||
-      lowerStatus.includes("reviewed") || lowerStatus.includes("analyzed") || 
-      lowerStatus.includes("planned") || lowerStatus.includes("designed") ||
-      lowerStatus.includes("architected") || lowerStatus.includes("validated") ||
-      lowerStatus.includes("programmed")) {
+  if (nextAgent.toLowerCase() === "finish") {
     return "completed"
   }
   
-  if (lowerStatus.includes("analyzing") || lowerStatus.includes("planning") ||
-      lowerStatus.includes("designing") || lowerStatus.includes("architecting") ||
-      lowerStatus.includes("programming") || lowerStatus.includes("testing") ||
-      lowerStatus.includes("validation") || lowerStatus.includes("coordinating") ||
-      lowerStatus.includes("implementing")) {
-    return "working"
-  }
-  
-  if (lowerStatus === "awaiting_approval" || lowerStatus === "pending_approval") {
-    return "waiting_approval"
-  }
-  
-  return "idle"
-}
-
-// Get agent output content based on agent type
-function getAgentOutputContent(state: StreamStateType, agentType: AgentName | null): string | null {
-  if (!agentType) return null;
-  
-  const outputKeyMap: Record<AgentName, keyof StreamStateType> = {
-    manager: "analyst_output", // Manager doesn't have direct output
-    analyst: "analyst_output",
-    pm: "pm_output",
-    ux_expert: "ux_expert_output",
-    architect: "architect_output",
-    planner: "analyst_output", // Planner maps to analyst
-    scrum_master: "scrum_master_output",
-    po: "po_output",
-    programmer: "programmer_output",
-    qa: "qa_output"
-  };
-  
-  const outputKey = outputKeyMap[agentType];
-  const output = state[outputKey] as AgentOutput | undefined;
-  
-  return output?.content || null;
+  return "working"
 }
 
 /**
  * Hook to extract and manage agent state from LangGraph stream
- * Listens to stream updates and extracts:
- * - Current agent
- * - Workflow status  
- * - Approval checkpoints
- * - Agent activity status
+ * Simplified for krum-langgraph (4 agents: supervisor, pm, architect, engineer)
  */
 export function useAgentState(
   streamState: StreamStateType | null | undefined,
@@ -185,17 +103,24 @@ export function useAgentState(
   useEffect(() => {
     if (!streamState) return
 
-    // Extract current_agent
-    if (streamState.current_agent) {
-      const mappedAgent = mapAgentName(streamState.current_agent)
-      if (mappedAgent) {
-        setCurrentAgent(mappedAgent)
+    // Extract next_agent (krum-langgraph uses next_agent instead of current_agent)
+    if (streamState.next_agent) {
+      const nextAgentStr = streamState.next_agent as string;
+      if (nextAgentStr !== 'FINISH') {
+        const mappedAgent = mapAgentName(nextAgentStr)
+        if (mappedAgent) {
+          setCurrentAgent(mappedAgent)
+        }
       }
     }
 
-    // Extract workflow_status
-    if (streamState.workflow_status) {
-      setWorkflowStatus(streamState.workflow_status)
+    // Determine workflow status based on state
+    if (streamState.next_agent === 'FINISH') {
+      setWorkflowStatus('completed')
+    } else if (streamState.error_message) {
+      setWorkflowStatus('error')
+    } else if (isLoading) {
+      setWorkflowStatus('working')
     }
 
     // Check for approval requirement from state
@@ -206,15 +131,18 @@ export function useAgentState(
     setIsWaitingApproval(hasInterrupt)
 
     // Determine agent status
-    const status = determineAgentStatus(streamState.workflow_status || null, hasInterrupt, isLoading)
+    const nextAgentStr = streamState.next_agent as string || null;
+    const status = determineAgentStatus(nextAgentStr, hasInterrupt, isLoading)
     setAgentStatus(status)
 
-    // Extract status message from last approval or messages
-    if (streamState.last_approval) {
-      const approval = streamState.last_approval
-      setStatusMessage(
-        `${approval.agent}: ${approval.approved ? "Approved" : "Rejected"}`
-      )
+    // Extract status message from artifacts or messages
+    if (streamState.artifacts) {
+      const artifacts = streamState.artifacts;
+      if (artifacts.implementation?.status) {
+        setStatusMessage(`Implementation: ${artifacts.implementation.status}`)
+      } else if (artifacts.requirements?.status) {
+        setStatusMessage(`Requirements: ${artifacts.requirements.status}`)
+      }
     } else if (streamState.messages && streamState.messages.length > 0) {
       const lastMessage = streamState.messages[streamState.messages.length - 1]
       if (lastMessage?.content && typeof lastMessage.content === "string") {
@@ -228,18 +156,16 @@ export function useAgentState(
     }
   }, [streamState, isLoading, pendingInterrupt])
 
-  // Handle pending interrupt -> approval checkpoint conversion
+  // Handle pending interrupt -> approval checkpoint conversion (for future HITL support)
   useEffect(() => {
     if (!pendingInterrupt || !streamState) return
 
     const interruptValue = pendingInterrupt.value
     if (interruptValue?.type === 'approval' && interruptValue?.agent) {
-      const agentName = mapAgentName(interruptValue.agent)
+      const agentName = mapAgentName(interruptValue.agent as unknown as string)
       
-      // Get the agent's output content
       const outputContent = interruptValue.full_content || 
                            interruptValue.content || 
-                           getAgentOutputContent(streamState, agentName) ||
                            'No content available'
       
       const checkpoint: ApprovalCheckpoint = {

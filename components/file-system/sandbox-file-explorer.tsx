@@ -48,6 +48,11 @@ export function SandboxFileExplorer({
     sandboxId,
     autoLoad: true,
   });
+  
+  // Get work directory from localStorage (set by useFileTree)
+  const workDir = typeof window !== 'undefined' 
+    ? localStorage.getItem(`sandbox_workdir_${sandboxId}`) 
+    : null;
 
   // Fetch selected file content
   const { 
@@ -151,6 +156,13 @@ export function SandboxFileExplorer({
               </Button>
             </div>
           </div>
+          
+          {/* Work Directory Indicator */}
+          {!isCollapsed && workDir && (
+            <div className="px-3 py-1 text-xs text-muted-foreground/70 bg-muted/10 border-b truncate" title={workDir}>
+              📂 {workDir}
+            </div>
+          )}
 
           {/* File Tree Content */}
           {!isCollapsed && (

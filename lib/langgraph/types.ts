@@ -2,7 +2,7 @@
  * LangGraph SDK TypeScript Definitions
  * Type definitions for LangGraph integration with Krum AI
  * 
- * These types are designed to match the SWE_AGENT backend's EnhancedAgentState
+ * These types are designed to match the krum-langgraph backend's KrumState
  */
 
 import { BaseMessage } from '@langchain/core/messages';
@@ -20,8 +20,15 @@ export type {
   AgentOutput,
   RequirementInfo,
   ProjectContext,
-  EnhancedAgentState,
+  KrumAgentState,
+  KrumArtifacts,
+  PMRequirementsArtifact,
+  ArchitectDesignArtifact,
+  EngineerImplementationArtifact,
 } from '@/lib/types/agent-state';
+
+// Legacy alias
+export type { EnhancedAgentState } from '@/lib/types/agent-state';
 
 import type { AgentType, WorkflowStatus } from '@/lib/types/agent-state';
 

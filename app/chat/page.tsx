@@ -1,9 +1,9 @@
 "use client"
 
-import React, { useState, useCallback, useEffect } from "react"
+import React, { useState, useCallback, useEffect, useRef } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
-import { Plus } from "lucide-react"
+import { Plus, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/langgraph/client";
 import { AppLayout } from "@/components/layout/app-layout"
@@ -13,6 +13,13 @@ import { getProject } from "@/lib/actions/projects"
 import { getLatestThreadForProject, createThreadInProject } from "@/lib/actions/threads"
 import type { SubAgent, TodoItem } from "@/lib/types/agent-state"
 import type { Project, ProjectThread } from "@/lib/types/database"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 export default function ChatPage() {
   const { session: authSession } = useAuthContext();
@@ -32,9 +39,16 @@ export default function ChatPage() {
   const [files, setFiles] = useState<Record<string, string>>({});
   const [isLoadingThreadState, setIsLoadingThreadState] = useState(false);
   const [isLoadingProject, setIsLoadingProject] = useState(false);
+  const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [noProjectsFound, setNoProjectsFound] = useState(false);
   const [hasAutoSentMessage, setHasAutoSentMessage] = useState(false);
+  
+  // Background error modal state
+  const [bgError, setBgError] = useState<{ title: string; message: string } | null>(null);
+  
+  // Idempotency: prevent double thread creation
+  const isCreatingThreadRef = useRef(false);
 
   // Handle default /chat routing - redirect to most recent project
   useEffect(() => {
@@ -95,19 +109,65 @@ export default function ChatPage() {
           
           setCurrentProject(project);
           
-          // If no specific thread is requested, get the latest thread
+          // If no specific thread is requested, get the latest thread or create one
           if (!threadIdParam) {
             const latestThreadResult = await getLatestThreadForProject(projectId, parseInt(nextAuthSession.user.id));
             
             if (latestThreadResult.success && latestThreadResult.thread) {
               setCurrentThread(latestThreadResult.thread);
               setThreadId(latestThreadResult.thread.langgraph_thread_id);
-              // Update URL to include the thread
-              router.replace(`/chat?projectId=${projectId}&threadId=${latestThreadResult.thread.langgraph_thread_id}`);
+              // Update URL to include the thread (preserve initialMessage if present)
+              const newUrl = initialMessage 
+                ? `/chat?projectId=${projectId}&threadId=${latestThreadResult.thread.langgraph_thread_id}&initialMessage=${encodeURIComponent(initialMessage)}`
+                : `/chat?projectId=${projectId}&threadId=${latestThreadResult.thread.langgraph_thread_id}`;
+              router.replace(newUrl);
             } else {
-              // No threads exist for this project
-              setCurrentThread(null);
-              setThreadId(null);
+              // No threads exist - create one if we have an initial message (new project flow)
+              // Otherwise set null and let user start fresh
+              if (initialMessage && authSession?.accessToken && !isCreatingThreadRef.current) {
+                isCreatingThreadRef.current = true;
+                setIsCreatingThread(true);
+                
+                try {
+                  // Create LangGraph thread
+                  const langGraphClient = createClient(authSession.accessToken);
+                  const newThread = await langGraphClient.threads.create();
+                  
+                  // Store thread metadata in database
+                  const threadResult = await createThreadInProject(
+                    projectId,
+                    newThread.thread_id,
+                    parseInt(nextAuthSession.user.id),
+                    decodeURIComponent(initialMessage).slice(0, 100) + (initialMessage.length > 100 ? "..." : "")
+                  );
+                  
+                  if (!threadResult.success) {
+                    console.warn("Failed to store thread metadata:", threadResult.error);
+                    // Show non-blocking error modal
+                    setBgError({
+                      title: "Thread Metadata Warning",
+                      message: "Thread was created but metadata storage failed. Chat will work normally."
+                    });
+                  }
+                  
+                  // Update state and URL with the new thread
+                  setThreadId(newThread.thread_id);
+                  router.replace(`/chat?projectId=${projectId}&threadId=${newThread.thread_id}&initialMessage=${encodeURIComponent(initialMessage)}`);
+                  
+                } catch (error) {
+                  console.error("Failed to create thread:", error);
+                  setBgError({
+                    title: "Thread Creation Failed",
+                    message: "Could not create a conversation thread. Please try refreshing the page."
+                  });
+                } finally {
+                  setIsCreatingThread(false);
+                  isCreatingThreadRef.current = false;
+                }
+              } else {
+                setCurrentThread(null);
+                setThreadId(null);
+              }
             }
           } else {
             // Find the specific thread in the project
@@ -138,7 +198,26 @@ export default function ChatPage() {
     };
 
     loadProject();
-  }, [projectId, threadIdParam, nextAuthSession?.user?.id]);
+  }, [projectId, nextAuthSession?.user?.id]);
+
+  // Handle thread parameter changes separately (without reloading project)
+  // Only sync from URL to state when user navigates (not during streaming)
+  useEffect(() => {
+    if (!currentProject || !threadIdParam) return;
+    
+    // Skip if threadId already matches URL param (avoid loops during streaming)
+    if (threadId === threadIdParam) return;
+    
+    // Just update the local thread state based on URL parameter
+    const thread = (currentProject as any).project_threads?.find(
+      (t: any) => t.langgraph_thread_id === threadIdParam
+    );
+    
+    if (thread) {
+      setCurrentThread(thread);
+      setThreadId(threadIdParam);
+    }
+  }, [threadIdParam, currentProject, threadId]);
 
   // When the threadId changes, fetch the thread state from the graph server
   useEffect(() => {
@@ -223,14 +302,14 @@ export default function ChatPage() {
   const handleThreadIdChange = useCallback((value: string | ((old: string | null) => string | null) | null) => {
     if (!projectId) return;
     
-    const newThreadId = typeof value === 'function' ? value(threadId) : value;
+    // Don't use threadId in closure to keep callback stable during streaming
+    const newThreadId = typeof value === 'function' ? value(null) : value;
     
     if (newThreadId) {
-      router.push(`/chat?projectId=${projectId}&threadId=${newThreadId}`);
-    } else {
-      router.push(`/chat?projectId=${projectId}`);
+      // Use replace to avoid history spam, scroll: false to prevent jumps
+      router.replace(`/chat?projectId=${projectId}&threadId=${newThreadId}`, { scroll: false });
     }
-  }, [projectId, threadId, router]);
+  }, [projectId, router]);
 
   const handleTodosUpdate = useCallback((newTodos: TodoItem[]) => {
     setTodos(newTodos)
@@ -248,6 +327,20 @@ export default function ChatPage() {
           <div className="text-center">
             <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
             <p className="text-muted-foreground">Loading project...</p>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  // Show thread creation loading state
+  if (isCreatingThread) {
+    return (
+      <AppLayout>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center">
+            <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
+            <p className="text-muted-foreground">Setting up conversation...</p>
           </div>
         </div>
       </AppLayout>
@@ -299,6 +392,26 @@ export default function ChatPage() {
 
   return (
     <AppLayout>
+      {/* Background Error Modal - non-blocking */}
+      <Dialog open={!!bgError} onOpenChange={() => setBgError(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertCircle className="h-5 w-5 text-yellow-500" />
+              {bgError?.title}
+            </DialogTitle>
+            <DialogDescription>
+              {bgError?.message}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={() => setBgError(null)}>
+              Dismiss
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <ChatInterface 
         threadId={threadId}
         selectedSubAgent={selectedSubAgent}
