@@ -37,9 +37,14 @@ export async function GET(
     const filesResponse = await sandboxApi.listFiles(sandbox.project_id, requestedPath);
 
     // Convert FastAPI FileInfo to frontend FileNode structure
+    // Construct full paths using work_dir + relative path + file name
+    const baseDir = requestedPath 
+      ? `${filesResponse.work_dir}/${requestedPath}` 
+      : filesResponse.work_dir;
+    
     const fileTree: FileNode[] = filesResponse.files.map((file) => ({
       name: file.name,
-      path: `${filesResponse.path}/${file.name}`.replace(/\/+/g, '/'),
+      path: `${baseDir}/${file.name}`.replace(/\/+/g, '/'),
       type: file.is_dir ? 'folder' : 'file',
       size: file.size || 0,
       modified: file.mod_time ? new Date(file.mod_time) : undefined,
@@ -49,7 +54,7 @@ export async function GET(
     return NextResponse.json({
       success: true,
       tree: fileTree,
-      basePath: filesResponse.path,
+      basePath: baseDir.replace(/\/+/g, '/'),
       workDir: filesResponse.work_dir,  // Pass through work_dir from backend
     });
   } catch (error) {

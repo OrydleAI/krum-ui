@@ -4,12 +4,18 @@
  * SandboxFileExplorer Component
  * File explorer with Daytona sandbox integration
  * Replaces the static file explorer with dynamic sandbox file tree
+ * 
+ * Features:
+ * - Optimistic updates when AI tools modify files
+ * - Silent background refresh (no loading spinners on refresh)
+ * - Skeleton only on initial load
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileTree, useFileContent } from '@/hooks/use-file-tree';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
+import { useFileTreeSync } from '@/hooks/use-file-tree-sync';
 import { FileTreeNode, FileTreeSkeleton, EmptyFileTree, FileTreeError } from '@/components/file-system/file-tree-node';
 import { MarkdownContent } from '@/components/chat/markdown-content';
 import { CodeViewer } from '@/components/file-system/code-viewer';
@@ -37,17 +43,59 @@ export function SandboxFileExplorer({
 }: SandboxFileExplorerProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   
+  // Track if we've done the initial load (for skeleton display)
+  const hasInitialLoadRef = useRef(false);
+  
   const { 
     selectedFilePath, 
     selectFile,
     closeFile,
+    pendingFileOperations,
   } = useFileSystemStore();
 
-  // Fetch file tree
-  const { tree, isLoading: isLoadingTree, error: treeError, refetch: refetchTree } = useFileTree({
+  // Fetch file tree (start from /home/daytona directory)
+  const { tree, isLoading: isLoadingTree, error: treeError, refetch: refetchTree, silentRefetch } = useFileTree({
     sandboxId,
+    basePath: '',
     autoLoad: true,
   });
+
+  // File tree sync for optimistic updates
+  const { queueOperation, triggerSync } = useFileTreeSync({
+    sandboxId,
+    enabled: true,
+  });
+
+  // Mark initial load as complete once we have a tree
+  useEffect(() => {
+    if (tree && !hasInitialLoadRef.current) {
+      hasInitialLoadRef.current = true;
+    }
+  }, [tree]);
+
+  // Track which operations we've processed to avoid duplicates
+  const processedOpTimestampsRef = useRef<Set<number>>(new Set());
+
+  // Watch for pending file operations and apply them
+  useEffect(() => {
+    const sandboxOperations = pendingFileOperations.filter(
+      op => op.sandboxId === sandboxId && !processedOpTimestampsRef.current.has(op.timestamp)
+    );
+    
+    if (sandboxOperations.length === 0) return;
+    
+    for (const op of sandboxOperations) {
+      queueOperation({
+        type: op.type,
+        path: op.path,
+        nodeType: op.nodeType,
+      });
+      processedOpTimestampsRef.current.add(op.timestamp);
+    }
+  }, [pendingFileOperations, sandboxId, queueOperation]);
+
+  // Show skeleton only on initial load, not on refresh
+  const showSkeleton = isLoadingTree && !hasInitialLoadRef.current;
   
   // Get work directory from localStorage (set by useFileTree)
   const workDir = typeof window !== 'undefined' 
@@ -85,7 +133,12 @@ export function SandboxFileExplorer({
   }, [content]);
 
   const handleRefresh = useCallback(() => {
-    refetchTree();
+    // Use silent refetch if we already have a tree (no loading spinner)
+    if (tree) {
+      silentRefetch();
+    } else {
+      refetchTree();
+    }
     if (selectedFilePath) {
       closeFile(selectedFilePath);
       selectFile(selectedFilePath);
@@ -171,22 +224,29 @@ export function SandboxFileExplorer({
               <div className="flex-1 overflow-hidden">
                 <div className="h-full max-h-full overflow-y-auto">
                   <div className="p-1">
-                    {isLoadingTree && <FileTreeSkeleton count={8} />}
+                    {/* Show skeleton only on initial load */}
+                    {showSkeleton && <FileTreeSkeleton count={8} />}
                     
                     {treeError && (
                       <FileTreeError error={treeError} onRetry={refetchTree} />
                     )}
                     
-                    {!isLoadingTree && !treeError && !tree && (
+                    {!showSkeleton && !treeError && !tree && (
                       <EmptyFileTree message="No files in sandbox" />
                     )}
                     
-                    {!isLoadingTree && !treeError && tree && (
-                      <FileTreeNode
-                        node={tree}
-                        depth={0}
-                        onFileSelect={handleFileSelect}
-                      />
+                    {/* Show tree even while background refresh is happening */}
+                    {!treeError && tree && tree.children && (
+                      <>
+                        {tree.children.map((childNode) => (
+                          <FileTreeNode
+                            key={childNode.path}
+                            node={childNode}
+                            depth={0}
+                            onFileSelect={handleFileSelect}
+                          />
+                        ))}
+                      </>
                     )}
                   </div>
                 </div>

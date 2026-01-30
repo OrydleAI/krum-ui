@@ -7,7 +7,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
 import { getCachedFileTree, fileTreeCache } from '@/lib/utils/file-tree-cache';
-import { buildFileTree } from '@/lib/utils/file-tree';
+import { buildFileTreeArray } from '@/lib/utils/file-tree';
 
 interface UseFileTreeOptions {
   sandboxId: string;
@@ -20,6 +20,7 @@ interface UseFileTreeReturn {
   isLoading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
+  silentRefetch: () => Promise<void>; // Refetch without loading state
   invalidate: () => void;
 }
 
@@ -33,13 +34,63 @@ export function useFileTree({
   
   const { 
     fileTrees, 
-    setFileTree, 
+    setFileTree,
+    setFileTreeSilently,
     setLoadingTree, 
     setTreeError 
   } = useFileSystemStore();
   
   const tree = fileTrees.get(sandboxId) || null;
 
+  /**
+   * Fetch file tree from API (core logic)
+   */
+  const fetchFromApi = useCallback(async (): Promise<FileNode> => {
+    // Invalidate cache first
+    fileTreeCache.invalidate(sandboxId, basePath);
+    
+    // Fetch from API
+    const response = await fetch(
+      `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(basePath)}`
+    );
+
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || 'Failed to fetch file tree');
+    }
+
+    const data = await response.json();
+    
+    if (!data.success) {
+      throw new Error(data.error || 'Failed to fetch file tree');
+    }
+
+    // Store work_dir in localStorage for reference (agents use this path)
+    if (data.workDir) {
+      localStorage.setItem(`sandbox_workdir_${sandboxId}`, data.workDir);
+    }
+
+    // Build hierarchical tree from flat list (as array of root-level nodes)
+    const fileTreeArray = buildFileTreeArray(data.tree, data.workDir || data.basePath);
+    
+    // Wrap in a virtual root for cache storage
+    const fileTree: FileNode = {
+      name: 'root',
+      path: data.workDir || data.basePath,
+      type: 'folder',
+      children: fileTreeArray,
+      isExpanded: true,
+    };
+    
+    // Update cache
+    fileTreeCache.set(sandboxId, basePath, fileTree);
+    
+    return fileTree;
+  }, [sandboxId, basePath]);
+
+  /**
+   * Standard fetch with loading states
+   */
   const fetchFileTree = useCallback(async () => {
     setIsLoading(true);
     setLoadingTree(true);
@@ -51,31 +102,7 @@ export function useFileTree({
       const fileTree = await getCachedFileTree(
         sandboxId,
         basePath,
-        async () => {
-          // Fetch from API
-          const response = await fetch(
-            `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(basePath)}`
-          );
-
-          if (!response.ok) {
-            const data = await response.json();
-            throw new Error(data.error || 'Failed to fetch file tree');
-          }
-
-          const data = await response.json();
-          
-          if (!data.success) {
-            throw new Error(data.error || 'Failed to fetch file tree');
-          }
-
-          // Store work_dir in localStorage for reference (agents use this path)
-          if (data.workDir) {
-            localStorage.setItem(`sandbox_workdir_${sandboxId}`, data.workDir);
-          }
-
-          // Build hierarchical tree from flat list
-          return buildFileTree(data.tree, data.workDir || data.basePath);
-        }
+        fetchFromApi
       );
 
       // Update store
@@ -84,12 +111,25 @@ export function useFileTree({
       const errorMessage = err instanceof Error ? err.message : 'Failed to load file tree';
       setError(errorMessage);
       setTreeError(errorMessage);
-      console.error('Error fetching file tree:', err);
     } finally {
       setIsLoading(false);
       setLoadingTree(false);
     }
-  }, [sandboxId, basePath, setFileTree, setLoadingTree, setTreeError]);
+  }, [sandboxId, basePath, setFileTree, setLoadingTree, setTreeError, fetchFromApi]);
+
+  /**
+   * Silent refetch - no loading state changes (for background refresh)
+   */
+  const silentRefetch = useCallback(async () => {
+    try {
+      const fileTree = await fetchFromApi();
+      
+      // Update store silently (no loading state)
+      setFileTreeSilently(sandboxId, fileTree);
+    } catch (err) {
+      // Silent fail for background refresh
+    }
+  }, [sandboxId, fetchFromApi, setFileTreeSilently]);
 
   const invalidate = useCallback(() => {
     fileTreeCache.invalidate(sandboxId, basePath);
@@ -107,6 +147,7 @@ export function useFileTree({
     isLoading,
     error,
     refetch: fetchFileTree,
+    silentRefetch,
     invalidate,
   };
 }

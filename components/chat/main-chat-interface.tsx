@@ -1,10 +1,9 @@
 "use client"
 
-import React, { useState, useRef, useEffect, useMemo, useCallback, FormEvent } from "react"
+import React, { useState, useRef, useEffect, useCallback, useMemo, FormEvent } from "react"
 import { Send, Plus, Zap, GripVertical, RotateCcw, ChevronDown, User, Settings, LogOut, FolderOpen, PauseCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import {
   DropdownMenu,
@@ -22,11 +21,10 @@ import { PreviewTab } from "./preview-tab"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
 import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
-import type { TodoItem, SubAgent, ToolCall, ApprovalCheckpoint } from "@/lib/types/agent-state"
+import { useFileSystemStore } from "@/lib/stores/file-system-store"
+import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
-import { Message } from "@langchain/langgraph-sdk"
-import { extractStringFromMessageContent } from "@/lib/utils"
 import { useChat } from "../../hooks/useChat";
 import { useAgentState } from "@/hooks/use-agent-state"
 import { useProjects } from "@/hooks/use-projects"
@@ -34,6 +32,7 @@ import { useProjectThreads } from "@/hooks/use-project-threads"
 import { useSession, signOut } from "next-auth/react"
 import { formatDistanceToNow } from "date-fns"
 import type { Project, ProjectThread } from "@/lib/types/database";
+import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync";
 
 interface ChatInterfaceProps {
   threadId: string | null;
@@ -100,9 +99,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [subAgentPanelOpen, setSubAgentPanelOpen] = useState(false)
   const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false);
 
-  // Enhanced useChat hook with interrupt support
+  // Enhanced useChat hook with interrupt support and processed tool calls
   const { 
     messages, 
+    processedMessages,
+    allToolCalls,
     isLoading, 
     sendMessage, 
     stopStream, 
@@ -267,100 +268,42 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
     const hasMessages = messages.length > 0;
 
-    const processedMessages = useMemo(() => {
-      /* 
-    1. Loop through all messages
-    2. For each AI message, add the AI message, and any tool calls to the messageMap
-    3. For each tool message, find the corresponding tool call in the messageMap and update the status and output
-    */
-      const messageMap = new Map<string, any>();
-      messages.forEach((message: Message) => {
-        if (message.type === "ai") {
-          const toolCallsInMessage: any[] = [];
-          if (
-            message.additional_kwargs?.tool_calls &&
-            Array.isArray(message.additional_kwargs.tool_calls)
-          ) {
-            toolCallsInMessage.push(...message.additional_kwargs.tool_calls);
-          } else if (message.tool_calls && Array.isArray(message.tool_calls)) {
-            toolCallsInMessage.push(
-              ...message.tool_calls.filter(
-                (toolCall: any) => toolCall.name !== "",
-              ),
-            );
-          } else if (Array.isArray(message.content)) {
-            const toolUseBlocks = message.content.filter(
-              (block: any) => block.type === "tool_use",
-            );
-            toolCallsInMessage.push(...toolUseBlocks);
-          }
-          const toolCallsWithStatus = toolCallsInMessage.map(
-            (toolCall: any) => {
-              const name =
-                toolCall.function?.name ||
-                toolCall.name ||
-                toolCall.type ||
-                "unknown";
-              const args =
-                toolCall.function?.arguments ||
-                toolCall.args ||
-                toolCall.input ||
-                {};
-              return {
-                id: toolCall.id || `tool-${Math.random()}`,
-                name,
-                args,
-                status: "pending" as const,
-              } as ToolCall;
-            },
-          );
-          messageMap.set(message.id!, {
-            message,
-            toolCalls: toolCallsWithStatus,
-          });
-        } else if (message.type === "tool") {
-          const toolCallId = message.tool_call_id;
-          if (!toolCallId) {
-            return;
-          }
-          for (const [, data] of messageMap.entries()) {
-            const toolCallIndex = data.toolCalls.findIndex(
-              (tc: any) => tc.id === toolCallId,
-            );
-            if (toolCallIndex === -1) {
-              continue;
-            }
-            data.toolCalls[toolCallIndex] = {
-              ...data.toolCalls[toolCallIndex],
-              status: "completed" as const,
-              // TODO: Make this nicer
-              result: extractStringFromMessageContent(message),
-            };
-            break;
-          }
-        } else if (message.type === "human") {
-          messageMap.set(message.id!, {
-            message,
-            toolCalls: [],
-          });
-        }
-      });
-      const processedArray = Array.from(messageMap.values());
-      const result = processedArray.map((data, index) => {
-        const prevMessage =
-          index > 0 ? processedArray[index - 1].message : null;
-        return {
-          ...data,
-          showAvatar: data.message.type !== prevMessage?.type,
-        };
-      });
-      console.log('[ChatInterface] processedMessages result:', { 
-        inputCount: messages?.length, 
-        outputCount: result.length,
-        outputIds: result.map(d => d.message?.id?.slice(0, 8)).join(',')
-      });
-      return result;
-    }, [messages]);
+  // File operation queue for optimistic tree updates
+  const { queueFileOperation, clearFileOperations } = useFileSystemStore();
+  const processedToolCallIdsRef = useRef<Set<string>>(new Set());
+
+  // Watch for completed file operation tool calls and queue updates
+  // Uses allToolCalls from useChat which properly tracks tool call status
+  useEffect(() => {
+    if (!currentProject?.sandbox_id) return;
+    
+    const sandboxId = currentProject.sandbox_id;
+    
+    // Process all tool calls from the hook
+    for (const toolCall of allToolCalls) {
+      // Skip if already processed
+      if (processedToolCallIdsRef.current.has(toolCall.id)) continue;
+      
+      // Skip if not completed (only trigger on completion)
+      if (toolCall.status !== 'completed') continue;
+      
+      // Check if it's a file operation tool
+      if (!isFileOperationTool(toolCall.name)) continue;
+      
+      // Parse the operation
+      const operation = parseFileOperation(toolCall.name, toolCall.args);
+      
+      if (operation) {
+        queueFileOperation({
+          ...operation,
+          sandboxId,
+        });
+      }
+      
+      // Mark as processed
+      processedToolCallIdsRef.current.add(toolCall.id);
+    }
+  }, [allToolCalls, currentProject?.sandbox_id, queueFileOperation]);
 
   const handleCloseSubAgentPanel = () => {
     setSubAgentPanelOpen(false)
@@ -666,13 +609,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 </div>
               ) : (
                 <>
-                  {console.log('[ChatInterface] Rendering messages:', processedMessages.length)}
                   {processedMessages.map((data) => (
                     <ChatMessage
                       key={data.message.id}
                       message={data.message}
                       toolCalls={data.toolCalls}
-                      showAvatar={data.showAvatar}
+                      showAvatar={data.showAvatar ?? true}
                       onSelectSubAgent={handleSelectSubAgent}
                       selectedSubAgent={selectedSubAgent}
                     />

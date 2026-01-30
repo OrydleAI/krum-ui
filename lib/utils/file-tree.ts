@@ -23,6 +23,14 @@ export function sortFileNodes(nodes: FileNode[]): FileNode[] {
 }
 
 /**
+ * Build hierarchical tree from flat file list, returning children directly
+ */
+export function buildFileTreeArray(files: FileNode[], basePath: string): FileNode[] {
+  const root = buildFileTree(files, basePath);
+  return root.children || [];
+}
+
+/**
  * Build hierarchical tree from flat file list with full paths
  */
 export function buildFileTree(files: FileNode[], basePath: string): FileNode {

@@ -99,7 +99,7 @@ export function FileTreeNode({
       {/* Node row */}
       <div
         className={cn(
-          'flex items-center gap-1 px-1 py-0.5 cursor-pointer hover:bg-accent/50 transition-colors relative',
+          'flex items-center gap-1 px-0 py-0.5 cursor-pointer hover:bg-accent/50 transition-colors relative',
           isCurrentlySelected && 'bg-accent',
           'group'
         )}

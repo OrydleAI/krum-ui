@@ -11,10 +11,16 @@ import type {
   ApprovalCheckpoint, 
   AgentType, 
   WorkflowStatus,
-  PendingToolCall 
+  PendingToolCall,
+  ToolCall,
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
+import { 
+  processMessagesWithToolCalls, 
+  getAllToolCalls,
+  type ProcessedMessage,
+} from "@/lib/utils/tool-calls";
 
 function getErrorMessage(error: any): string {
   const msg = error?.message || "";
@@ -387,9 +393,26 @@ export function useChat(
     return approvalCheckpoints.find(cp => cp.status === "pending") || null;
   }, [approvalCheckpoints]);
 
+  /**
+   * Process messages with tool calls - extracts tool calls from AI messages
+   * and matches tool results. Tool calls persist with their status.
+   */
+  const processedMessages = useMemo<ProcessedMessage[]>(() => {
+    return processMessagesWithToolCalls(stream.messages);
+  }, [stream.messages]);
+
+  /**
+   * Flat array of all tool calls with their current status
+   */
+  const allToolCalls = useMemo<ToolCall[]>(() => {
+    return getAllToolCalls(processedMessages);
+  }, [processedMessages]);
+
   return {
     // Message state
     messages: stream.messages,
+    processedMessages,
+    allToolCalls,
     isLoading: stream.isLoading,
     sendMessage,
     stopStream,

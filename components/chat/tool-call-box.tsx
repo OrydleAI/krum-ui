@@ -38,16 +38,36 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
     };
   }, [toolCall]);
 
-  const statusIcon = useMemo(() => {
+  const statusConfig = useMemo(() => {
     switch (status) {
       case "completed":
-        return <CheckCircle size={16} className="text-green-500" />;
+        return {
+          icon: <CheckCircle size={16} className="text-green-500" />,
+          label: "completed",
+          borderClass: "border-green-500/20",
+          bgClass: "bg-green-500/5",
+        };
       case "error":
-        return <AlertCircle size={16} className="text-red-500" />;
+        return {
+          icon: <AlertCircle size={16} className="text-red-500" />,
+          label: "failed",
+          borderClass: "border-red-500/30",
+          bgClass: "bg-red-500/10",
+        };
       case "pending":
-        return <Clock size={16} className="text-blue-500" />;
+        return {
+          icon: <Clock size={16} className="text-blue-500 animate-pulse" />,
+          label: "running...",
+          borderClass: "border-blue-500/20",
+          bgClass: "bg-blue-500/5",
+        };
       default:
-        return <CheckCircle size={16} className="text-green-500" />;
+        return {
+          icon: <CheckCircle size={16} className="text-green-500" />,
+          label: "completed",
+          borderClass: "",
+          bgClass: "",
+        };
     }
   }, [status]);
 
@@ -72,7 +92,7 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
   };
 
   return (
-    <div className="border rounded-lg bg-muted/30 my-2">
+    <div className={`border rounded-lg my-2 ${statusConfig.borderClass} ${statusConfig.bgClass}`}>
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
         <CollapsibleTrigger asChild>
           <Button
@@ -84,8 +104,10 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
               <div className="flex flex-col items-start">
                 <span className="text-sm font-medium">{name}</span>
                 <div className="flex items-center gap-2 mt-1">
-                  {statusIcon}
-                  <span className="text-xs text-muted-foreground capitalize">{status}</span>
+                  {statusConfig.icon}
+                  <span className={`text-xs capitalize ${status === 'error' ? 'text-red-500' : 'text-muted-foreground'}`}>
+                    {statusConfig.label}
+                  </span>
                 </div>
               </div>
             </div>

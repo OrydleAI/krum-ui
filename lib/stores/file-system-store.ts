@@ -11,11 +11,25 @@ import { FileNode, FileContent } from '@/lib/types/sandbox';
 // Enable Immer MapSet plugin for Map and Set support
 enableMapSet();
 
+/**
+ * File operation for optimistic updates
+ */
+export interface FileOperation {
+  type: 'add' | 'delete';
+  path: string;
+  nodeType: 'file' | 'folder';
+  sandboxId: string;
+  timestamp: number;
+}
+
 interface FileSystemState {
   // File tree state
   fileTrees: Map<string, FileNode>; // sandboxId -> root tree
   isLoadingTree: boolean;
   treeError: string | null;
+
+  // File operations queue (for optimistic updates)
+  pendingFileOperations: FileOperation[];
 
   // File content state
   openFiles: Map<string, FileContent>; // filePath -> content
@@ -30,8 +44,13 @@ interface FileSystemState {
 
   // Actions
   setFileTree: (sandboxId: string, tree: FileNode) => void;
+  setFileTreeSilently: (sandboxId: string, tree: FileNode) => void; // Update without loading state
   setLoadingTree: (loading: boolean) => void;
   setTreeError: (error: string | null) => void;
+  
+  // File operation queue actions
+  queueFileOperation: (operation: Omit<FileOperation, 'timestamp'>) => void;
+  clearFileOperations: (sandboxId?: string) => void;
 
   setFileContent: (filePath: string, content: FileContent) => void;
   selectFile: (filePath: string | null) => void;
@@ -59,6 +78,7 @@ export const useFileSystemStore = create<FileSystemState>()(
     fileTrees: new Map(),
     isLoadingTree: false,
     treeError: null,
+    pendingFileOperations: [],
 
     openFiles: new Map(),
     selectedFilePath: null,
@@ -75,6 +95,12 @@ export const useFileSystemStore = create<FileSystemState>()(
         state.fileTrees.set(sandboxId, tree);
       }),
 
+    // Silent update - no loading state change (for optimistic updates)
+    setFileTreeSilently: (sandboxId, tree) =>
+      set((state) => {
+        state.fileTrees.set(sandboxId, tree);
+      }),
+
     setLoadingTree: (loading) =>
       set((state) => {
         state.isLoadingTree = loading;
@@ -83,6 +109,26 @@ export const useFileSystemStore = create<FileSystemState>()(
     setTreeError: (error) =>
       set((state) => {
         state.treeError = error;
+      }),
+
+    // File operation queue actions
+    queueFileOperation: (operation) =>
+      set((state) => {
+        state.pendingFileOperations.push({
+          ...operation,
+          timestamp: Date.now(),
+        });
+      }),
+
+    clearFileOperations: (sandboxId) =>
+      set((state) => {
+        if (sandboxId) {
+          state.pendingFileOperations = state.pendingFileOperations.filter(
+            op => op.sandboxId !== sandboxId
+          );
+        } else {
+          state.pendingFileOperations = [];
+        }
       }),
 
     // File content actions
