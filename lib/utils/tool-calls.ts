@@ -199,9 +199,9 @@ export function processMessagesWithToolCalls(messages: Message[]): ProcessedMess
         if (processedMsg && processedMsg.toolCalls[index]) {
           // Determine status from tool message
           const toolStatus = toolMessage.status;
-          const isError = toolStatus === "error" || 
-                         (typeof toolMessage.content === "string" && 
-                          toolMessage.content.toLowerCase().includes("error"));
+          // Only check the status field - don't scan content for "error" keyword
+          // since tool responses may contain JSON with "error": null
+          const isError = toolStatus === "error";
           
           processedMsg.toolCalls[index] = {
             ...processedMsg.toolCalls[index],

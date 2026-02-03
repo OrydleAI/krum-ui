@@ -17,11 +17,15 @@ export async function createProject(name: string, userId: number, description?: 
     // 1. Create the project via FastAPI
     const project = await projectsApi.create({ name, description });
 
-    // 2. Trigger sandbox creation asynchronously (don't wait for completion)
-    // This prevents Daytona timeouts from blocking project creation
-    sandboxApi.create(project.id)
-      .then(() => console.log(`✅ Sandbox created for project ${project.id}`))
-      .catch((err) => console.warn(`⚠️ Sandbox creation delayed for project ${project.id}:`, err));
+    // 2. Create sandbox and WAIT for it to complete
+    // This ensures /home/krum directory is ready before LangGraph tools run
+    try {
+      await sandboxApi.create(project.id);
+      console.log(`✅ Sandbox created for project ${project.id}`);
+    } catch (err) {
+      console.warn(`⚠️ Sandbox creation failed for project ${project.id}:`, err);
+      // Continue anyway - sandbox might be created later or already exists
+    }
 
     revalidatePath("/chat");
     return { success: true, project };
