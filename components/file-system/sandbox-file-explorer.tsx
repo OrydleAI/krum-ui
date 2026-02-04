@@ -242,6 +242,7 @@ export function SandboxFileExplorer({
                           <FileTreeNode
                             key={childNode.path}
                             node={childNode}
+                            sandboxId={sandboxId}
                             depth={0}
                             onFileSelect={handleFileSelect}
                           />

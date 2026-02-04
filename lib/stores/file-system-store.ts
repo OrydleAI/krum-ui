@@ -28,6 +28,12 @@ interface FileSystemState {
   isLoadingTree: boolean;
   treeError: string | null;
 
+  // In-flight fetch tracking (folderPath -> boolean)
+  inFlightByPath: Map<string, boolean>;
+  
+  // In-flight file content prefetch tracking (filePath -> boolean)
+  inFlightFilesByPath: Map<string, boolean>;
+
   // File operations queue (for optimistic updates)
   pendingFileOperations: FileOperation[];
 
@@ -39,14 +45,20 @@ interface FileSystemState {
 
   // UI state
   expandedFolders: Set<string>; // Set of expanded folder paths
+  emptyFolders: Set<string>; // Set of folder paths known to be empty
   searchQuery: string;
   searchResults: FileNode[];
 
   // Actions
   setFileTree: (sandboxId: string, tree: FileNode) => void;
   setFileTreeSilently: (sandboxId: string, tree: FileNode) => void; // Update without loading state
+  updateNodeChildren: (sandboxId: string, folderPath: string, children: FileNode[]) => void;
   setLoadingTree: (loading: boolean) => void;
   setTreeError: (error: string | null) => void;
+  
+  // In-flight tracking
+  setInFlight: (path: string, inFlight: boolean) => void;
+  setFileInFlight: (path: string, inFlight: boolean) => void;
   
   // File operation queue actions
   queueFileOperation: (operation: Omit<FileOperation, 'timestamp'>) => void;
@@ -63,6 +75,8 @@ interface FileSystemState {
   expandFolder: (folderPath: string) => void;
   collapseFolder: (folderPath: string) => void;
   collapseAll: () => void;
+  markFolderAsEmpty: (folderPath: string) => void;
+  isFolderEmpty: (folderPath: string) => boolean;
 
   setSearchQuery: (query: string) => void;
   setSearchResults: (results: FileNode[]) => void;
@@ -78,6 +92,8 @@ export const useFileSystemStore = create<FileSystemState>()(
     fileTrees: new Map(),
     isLoadingTree: false,
     treeError: null,
+    inFlightByPath: new Map(),
+    inFlightFilesByPath: new Map(),
     pendingFileOperations: [],
 
     openFiles: new Map(),
@@ -86,6 +102,7 @@ export const useFileSystemStore = create<FileSystemState>()(
     fileError: null,
 
     expandedFolders: new Set(),
+    emptyFolders: new Set(),
     searchQuery: '',
     searchResults: [],
 
@@ -101,6 +118,28 @@ export const useFileSystemStore = create<FileSystemState>()(
         state.fileTrees.set(sandboxId, tree);
       }),
 
+    // Update children of a specific node by path
+    updateNodeChildren: (sandboxId, folderPath, children) =>
+      set((state) => {
+        const tree = state.fileTrees.get(sandboxId);
+        if (!tree) return;
+
+        const updateNode = (node: FileNode): FileNode => {
+          if (node.path === folderPath) {
+            return { ...node, children };
+          }
+          if (node.children) {
+            return {
+              ...node,
+              children: node.children.map(updateNode),
+            };
+          }
+          return node;
+        };
+
+        state.fileTrees.set(sandboxId, updateNode(tree));
+      }),
+
     setLoadingTree: (loading) =>
       set((state) => {
         state.isLoadingTree = loading;
@@ -109,6 +148,25 @@ export const useFileSystemStore = create<FileSystemState>()(
     setTreeError: (error) =>
       set((state) => {
         state.treeError = error;
+      }),
+
+    // In-flight tracking
+    setInFlight: (path, inFlight) =>
+      set((state) => {
+        if (inFlight) {
+          state.inFlightByPath.set(path, true);
+        } else {
+          state.inFlightByPath.delete(path);
+        }
+      }),
+
+    setFileInFlight: (path, inFlight) =>
+      set((state) => {
+        if (inFlight) {
+          state.inFlightFilesByPath.set(path, true);
+        } else {
+          state.inFlightFilesByPath.delete(path);
+        }
       }),
 
     // File operation queue actions
@@ -191,6 +249,15 @@ export const useFileSystemStore = create<FileSystemState>()(
         state.expandedFolders.clear();
       }),
 
+    markFolderAsEmpty: (folderPath) =>
+      set((state) => {
+        state.emptyFolders.add(folderPath);
+      }),
+
+    isFolderEmpty: (folderPath) => {
+      return get().emptyFolders.has(folderPath);
+    },
+
     // Search actions
     setSearchQuery: (query) =>
       set((state) => {
@@ -220,6 +287,7 @@ export const useFileSystemStore = create<FileSystemState>()(
         state.openFiles.clear();
         state.selectedFilePath = null;
         state.expandedFolders.clear();
+        state.inFlightByPath.clear();
         state.searchQuery = '';
         state.searchResults = [];
         state.treeError = null;

@@ -107,6 +107,14 @@ export function useFileTree({
 
       // Update store
       setFileTree(sandboxId, fileTree);
+      
+      // Prefetch root-level subfolders after initial load
+      if (fileTree.children && fileTree.children.length > 0) {
+        // Import prefetch function dynamically to avoid circular deps
+        import('@/lib/utils/file-tree-prefetch').then(({ prefetchSubfolders }) => {
+          prefetchSubfolders(sandboxId, fileTree.children);
+        });
+      }
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to load file tree';
       setError(errorMessage);

@@ -4,6 +4,7 @@
  * 
  * Features:
  * - Instant UI updates from tool call data
+ * - Parent-folder refresh strategy (not full tree)
  * - Silent background validation with debounce
  * - No loading spinners on refresh
  */
@@ -16,11 +17,9 @@ import {
   parseFileOperation,
   applyOptimisticAdd,
   applyOptimisticDelete,
-  treesMatch,
   FileOperation,
 } from '@/lib/utils/file-tree-sync';
-import { getCachedFileTree, fileTreeCache } from '@/lib/utils/file-tree-cache';
-import { buildFileTree } from '@/lib/utils/file-tree';
+import { getParentPath } from '@/lib/utils/file-tree-update';
 
 interface UseFileTreeSyncOptions {
   sandboxId: string;
@@ -32,8 +31,10 @@ interface UseFileTreeSyncOptions {
 interface UseFileTreeSyncReturn {
   /** Queue a file operation for optimistic update */
   queueOperation: (operation: FileOperation) => void;
-  /** Trigger silent background sync */
+  /** Trigger silent parent-folder refresh */
   triggerSync: () => void;
+  /** Refresh specific parent folder */
+  refreshParentFolder: (filePath: string) => Promise<void>;
 }
 
 /**
@@ -45,12 +46,12 @@ export function useFileTreeSync({
   enabled = true,
   debounceMs = 300,
 }: UseFileTreeSyncOptions): UseFileTreeSyncReturn {
-  const { fileTrees, setFileTree, setFileTreeSilently } = useFileSystemStore();
+  const { fileTrees, updateNodeChildren, setFileTreeSilently } = useFileSystemStore();
   
   // Refs for debouncing
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const pendingOperationsRef = useRef<FileOperation[]>([]);
-  const isSyncingRef = useRef(false);
+  const isSyncingRef = useRef<Set<string>>(new Set()); // Track in-flight refreshes by path
 
   /**
    * Apply optimistic update immediately
@@ -74,22 +75,22 @@ export function useFileTreeSync({
   }, [sandboxId, fileTrees, setFileTreeSilently]);
 
   /**
-   * Perform silent background fetch and compare
+   * Refresh a specific parent folder only (not the entire tree)
    */
-  const silentRefetch = useCallback(async () => {
-    if (isSyncingRef.current || !sandboxId) {
+  const refreshParentFolder = useCallback(async (filePath: string) => {
+    const parentPath = getParentPath(filePath);
+    
+    // Avoid duplicate refreshes for the same path
+    if (isSyncingRef.current.has(parentPath)) {
       return;
     }
 
-    isSyncingRef.current = true;
+    isSyncingRef.current.add(parentPath);
 
     try {
-      // Invalidate cache first
-      fileTreeCache.invalidate(sandboxId, basePath);
-
-      // Fetch fresh tree from API
+      // Fetch fresh children for parent folder
       const response = await fetch(
-        `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(basePath)}`
+        `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(parentPath)}`
       );
 
       if (!response.ok) {
@@ -98,32 +99,21 @@ export function useFileTreeSync({
 
       const data = await response.json();
       
-      if (!data.success) {
+      if (!data.success || !data.tree) {
         return;
       }
 
-      // Build the new tree
-      const freshTree = buildFileTree(data.tree, data.workDir || data.basePath);
-      
-      // Compare with current tree
-      const currentTree = fileTrees.get(sandboxId);
-      
-      if (!treesMatch(currentTree || null, freshTree)) {
-        // Trees don't match - update silently
-        setFileTreeSilently(sandboxId, freshTree);
-        
-        // Update cache
-        fileTreeCache.set(sandboxId, basePath, freshTree);
-      }
+      // Update only this folder's children
+      updateNodeChildren(sandboxId, parentPath, data.tree);
     } catch (error) {
       // Silent fail for background sync
+      console.error('Failed to refresh parent folder:', error);
     } finally {
-      isSyncingRef.current = false;
+      isSyncingRef.current.delete(parentPath);
     }
-  }, [sandboxId, basePath, fileTrees, setFileTreeSilently]);
-
+  }, [sandboxId, updateNodeChildren]);
   /**
-   * Schedule a debounced background sync
+   * Schedule a debounced background sync for all pending operations
    */
   const scheduleSyncDebounced = useCallback(() => {
     // Clear existing timeout
@@ -133,10 +123,20 @@ export function useFileTreeSync({
 
     // Schedule new sync
     syncTimeoutRef.current = setTimeout(() => {
-      silentRefetch();
+      // Get unique parent paths from pending operations
+      const uniqueParentPaths = new Set(
+        pendingOperationsRef.current.map(op => getParentPath(op.path))
+      );
+
+      // Refresh each unique parent folder
+      for (const parentPath of uniqueParentPaths) {
+        // Construct a file path for this parent (append dummy to get parent)
+        refreshParentFolder(parentPath + '/dummy');
+      }
+
       pendingOperationsRef.current = [];
     }, debounceMs);
-  }, [silentRefetch, debounceMs]);
+  }, [refreshParentFolder, debounceMs]);
 
   /**
    * Queue a file operation
@@ -161,8 +161,19 @@ export function useFileTreeSync({
     if (syncTimeoutRef.current) {
       clearTimeout(syncTimeoutRef.current);
     }
-    silentRefetch();
-  }, [silentRefetch]);
+
+    // Get unique parent paths from pending operations
+    const uniqueParentPaths = new Set(
+      pendingOperationsRef.current.map(op => getParentPath(op.path))
+    );
+
+    // Refresh each unique parent folder immediately
+    for (const parentPath of uniqueParentPaths) {
+      refreshParentFolder(parentPath + '/dummy');
+    }
+
+    pendingOperationsRef.current = [];
+  }, [refreshParentFolder]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -176,6 +187,7 @@ export function useFileTreeSync({
   return {
     queueOperation,
     triggerSync,
+    refreshParentFolder,
   };
 }
 

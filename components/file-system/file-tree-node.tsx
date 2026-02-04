@@ -3,11 +3,14 @@
 /**
  * FileTreeNode Component
  * Recursive component for rendering hierarchical file tree
+ * Uses hybrid on-demand loading: fetches children when folder is expanded
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
+import { isHeavyDirectory } from '@/lib/constants/file-tree';
+import { prefetchSubfolders, prefetchFileContents } from '@/lib/utils/file-tree-prefetch';
 import { 
   getFileIcon, 
   getFolderIcon, 
@@ -51,6 +54,7 @@ const iconComponents: Record<string, any> = {
 
 interface FileTreeNodeProps {
   node: FileNode;
+  sandboxId: string;
   depth: number;
   onFileSelect?: (node: FileNode) => void;
   isSelected?: boolean;
@@ -60,34 +64,121 @@ interface FileTreeNodeProps {
 
 export function FileTreeNode({
   node,
+  sandboxId,
   depth,
   onFileSelect,
   isSelected = false,
   isLast = false,
   parentPath = [],
 }: FileTreeNodeProps) {
-  const [isExpanded, setIsExpanded] = useState(node.isExpanded || false);
   const [isLoading, setIsLoading] = useState(false);
   
-  const { selectedFilePath } = useFileSystemStore();
+  const { 
+    selectedFilePath, 
+    expandedFolders, 
+    toggleFolder, 
+    updateNodeChildren,
+    setInFlight,
+    inFlightByPath,
+    emptyFolders,
+    markFolderAsEmpty,
+  } = useFileSystemStore();
 
   const isFolder = node.type === 'folder';
   const hasChildren = isFolder && node.children && node.children.length > 0;
   const isCurrentlySelected = selectedFilePath === node.path || isSelected;
+  const isExpanded = expandedFolders.has(node.path);
+
+  /**
+   * Fetch children for a folder
+   */
+  const fetchChildren = async (folderPath: string) => {
+    // Avoid duplicate fetches
+    if (inFlightByPath.has(folderPath)) {
+      return;
+    }
+
+    // Skip fetching if we know this folder is empty
+    if (emptyFolders.has(folderPath)) {
+      return;
+    }
+
+    setInFlight(folderPath, true);
+    setIsLoading(true);
+
+    try {
+      const response = await fetch(
+        `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(folderPath)}`
+      );
+
+      if (!response.ok) {
+        throw new Error('Failed to fetch folder contents');
+      }
+
+      const data = await response.json();
+      
+      if (data.success && data.tree) {
+        // Update this node's children in the tree
+        updateNodeChildren(sandboxId, folderPath, data.tree);
+        
+        // If folder is empty, mark it to avoid future fetches
+        if (!data.tree || data.tree.length === 0) {
+          markFolderAsEmpty(folderPath);
+        } else {
+          // Prefetch direct subfolders (background, non-blocking)
+          prefetchSubfolders(sandboxId, data.tree);
+          
+          // Prefetch file contents for small files (background, non-blocking)
+          prefetchFileContents(sandboxId, data.tree);
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching folder contents:', error);
+    } finally {
+      setIsLoading(false);
+      setInFlight(folderPath, false);
+    }
+  };
 
   const handleClick = async () => {
     if (isFolder) {
       // Toggle folder expansion
-      setIsExpanded(!isExpanded);
+      toggleFolder(node.path);
+      
+      const willExpand = !isExpanded;
+      
+      if (willExpand) {
+        // Fetch children if no children exist
+        if (!node.children || node.children.length === 0) {
+          await fetchChildren(node.path);
+        } else {
+          // Already has children - still prefetch subfolders
+          prefetchSubfolders(sandboxId, node.children);
+          prefetchFileContents(sandboxId, node.children);
+        }
+      }
     } else {
       // Select file
       onFileSelect?.(node);
     }
   };
 
-  const handleToggle = (e: React.MouseEvent) => {
+  const handleToggle = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    setIsExpanded(!isExpanded);
+    toggleFolder(node.path);
+    
+    const willExpand = !isExpanded;
+    
+    if (willExpand) {
+      // Fetch children if no children exist
+      if (!node.children || node.children.length === 0) {
+        await fetchChildren(node.path);
+      } else {
+        // Already has children - still prefetch subfolders
+        prefetchSubfolders(sandboxId, node.children);
+        prefetchFileContents(sandboxId, node.children);
+      }
+    }
   };
   
   // Get icon component
@@ -173,6 +264,7 @@ export function FileTreeNode({
             <FileTreeNode
               key={child.path}
               node={child}
+              sandboxId={sandboxId}
               depth={depth + 1}
               onFileSelect={onFileSelect}
               isSelected={selectedFilePath === child.path}
