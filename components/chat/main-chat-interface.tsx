@@ -15,6 +15,7 @@ import {
 import { ChatMessage } from "./chat-messages"
 import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
 import { TodoList } from "./todo-list"
+import { TodoPanel } from "./todo-panel"
 import { SubAgentPanel } from "./sub-agent-panel"
 import { ScrumTab } from "./scrum-tab"
 import { PreviewTab } from "./preview-tab"
@@ -106,7 +107,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     allToolCalls,
     isLoading, 
     sendMessage, 
-    stopStream, 
+    stopStream,
+    resumeWorkflow,
+    isStopped,
     chatError, 
     lastMessage, 
     retryConnection, 
@@ -244,6 +247,22 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       },
       [input, isLoading, sendMessage],
     );
+
+  const handleStopStream = useCallback(() => {
+    stopStream();
+    toast({
+      title: "Agent Stopped",
+      description: "Workflow has been paused. Click Resume to continue.",
+    });
+  }, [stopStream, toast]);
+
+  const handleResumeWorkflow = useCallback(() => {
+    resumeWorkflow();
+    toast({
+      title: "Resuming Workflow",
+      description: "Continuing from where we left off...",
+    });
+  }, [resumeWorkflow, toast]);
 
   const handleNewThread = useCallback(() => {
       // Cancel any ongoing thread when creating new thread
@@ -520,15 +539,40 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
             </div>
           )}
           
-          {/* Todo List - At top of chat area */}
-          <TodoList 
-            todos={todos}
-            className=""
-          />
+          {/* New DeepAgents Todo Panel - Replaces old TodoList */}
+          {todos && todos.length > 0 && (
+            <TodoPanel todos={todos} />
+          )}
           
           {/* Chat Messages */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4 flex flex-col-reverse">
             <div ref={messagesEndRef} />
+            
+            {/* Resume Workflow Button - shown when stopped */}
+            {isStopped && !isLoading && (
+              <div className="mb-4 p-4 bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-800 rounded-lg">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <PauseCircle className="h-5 w-5 text-orange-600" />
+                    <div>
+                      <div className="font-medium text-orange-900 dark:text-orange-100">
+                        Workflow Paused
+                      </div>
+                      <div className="text-sm text-orange-700 dark:text-orange-300">
+                        The agent workflow was stopped. Resume to continue from the last checkpoint.
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    onClick={handleResumeWorkflow}
+                    className="bg-orange-600 hover:bg-orange-700 text-white"
+                  >
+                    <RotateCcw className="h-4 w-4 mr-2" />
+                    Resume Workflow
+                  </Button>
+                </div>
+              </div>
+            )}
             
             {/* Pending Approval Checkpoint */}
             {pendingCheckpoint && (
@@ -634,7 +678,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                   onChange={handleInputChange}
                   placeholder={isLoading ? "Agent is responding..." : "Type your message..."}
                   className="pr-20"
-                  disabled={isLoading} //conecting also later
+                  disabled={isLoading}
                 />
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
                   <Button type="button" variant="ghost" size="sm" className="h-8 w-8 p-0">
@@ -646,10 +690,24 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 </div>
               </div>
 
-              {/* Send Button */}
-              <Button type="submit" disabled={!input.trim() || isLoading}> {/*conected also later*/}
-                <Send className="h-4 w-4" />
-              </Button>
+              {/* Stop/Send Button */}
+              {isLoading ? (
+                <Button 
+                  type="button" 
+                  size="default"
+                  variant="destructive"
+                  onClick={handleStopStream}
+                  disabled={isStopped}
+                  className="min-w-[90px]"
+                >
+                  <PauseCircle className="h-4 w-4 mr-2" />
+                  {isStopped ? "Stopping..." : "Stop"}
+                </Button>
+              ) : (
+                <Button type="submit" size="default" disabled={!input.trim()}>
+                  <Send className="h-4 w-4" />
+                </Button>
+              )}
             </form>
           </div>
         </div>

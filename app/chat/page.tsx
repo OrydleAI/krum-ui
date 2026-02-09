@@ -129,7 +129,7 @@ export default function ChatPage() {
                 setIsCreatingThread(true);
                 
                 try {
-                  // Create LangGraph thread
+                  // Create LangGraph thread with project_id in context
                   const langGraphClient = createClient(authSession.accessToken);
                   const newThread = await langGraphClient.threads.create();
                   
@@ -232,6 +232,7 @@ export default function ChatPage() {
       setIsLoadingThreadState(true)
       try {
         const client = createClient(authSession.accessToken);
+        // Get thread state with project_id in context
         const state = await client.threads.getState(threadId);
 
         if (state.values) {

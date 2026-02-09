@@ -65,6 +65,7 @@ export function useChat(
   const [lastMessage, setLastMessage] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [shouldRetry, setShouldRetry] = useState(false);
+  const [isStopped, setIsStopped] = useState(false);
   
   // Interrupt/Approval state
   const [pendingInterrupt, setPendingInterrupt] = useState<Interrupt | null>(null);
@@ -164,7 +165,7 @@ export function useChat(
   // Check for interrupts in stream state
   useEffect(() => {
     const checkForInterrupts = async () => {
-      if (!threadId) return;
+      if (!threadId || !projectId) return;
       
       try {
         const state = await clientRef.current.threads.getState(threadId);
@@ -260,8 +261,6 @@ export function useChat(
         stream.submit(
           { 
             messages: [humanMessage],
-            // Pass project_id for sandbox tool operations
-            ...(projectId ? { project_id: projectId } : {}),
           },
           {
             optimisticValues(prev) {
@@ -270,15 +269,12 @@ export function useChat(
               return { 
                 ...prev, 
                 messages: newMessages,
-                // Include project_id in optimistic state
-                ...(projectId ? { project_id: projectId } : {}),
               };
             },
             config: {
               recursion_limit: 100,
-              // Also pass project_id in configurable for tool access
               configurable: {
-                project_id: projectId,
+                project_id: projectId,  // Pass in configurable - accessible via get_config()
               },
             },
           },
@@ -332,13 +328,16 @@ export function useChat(
 
         // Resume the workflow using the stream
         stream.submit(
-          null,  // No new input
+          null,  // No new input - state restored from checkpoint
           {
             command: {
               resume: finalResumeValue
             },
             config: {
               recursion_limit: 100,
+              configurable: {
+                project_id: projectId,  // Re-pass project_id on resume
+              },
             },
           }
         );
@@ -377,7 +376,32 @@ export function useChat(
 
   const stopStream = useCallback(() => {
     stream.stop();
+    setIsStopped(true);
   }, [stream]);
+
+  /**
+   * Resume a stopped workflow by submitting null input
+   * This continues from the last checkpoint
+   */
+  const resumeWorkflow = useCallback(() => {
+    if (!threadId) {
+      console.error("Cannot resume: no thread");
+      return;
+    }
+    
+    setIsStopped(false);
+    setChatError(null);
+    
+    // Submit null to continue from last checkpoint
+    stream.submit(null, {
+      config: {
+        recursion_limit: 100,
+        configurable: {
+          project_id: projectId,  // Re-pass project_id on resume
+        },
+      },
+    });
+  }, [threadId, stream, projectId]);
 
   const retryConnection = useCallback(() => {
     console.log("Manual retry connection triggered");
@@ -416,6 +440,8 @@ export function useChat(
     isLoading: stream.isLoading,
     sendMessage,
     stopStream,
+    resumeWorkflow,
+    isStopped,
     chatError,
     lastMessage,
     retryConnection,
