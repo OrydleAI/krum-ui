@@ -49,13 +49,13 @@ export interface Interrupt {
   ns?: string[];
 }
 
-// Todo item for agent tasks
+// Todo status for DeepAgents TodoListMiddleware
+export type TodoStatus = "pending" | "in_progress" | "completed";
+
+// Todo item for agent tasks (DeepAgents format)
 export interface TodoItem {
-  id: string;
   content: string;
-  status: "pending" | "in_progress" | "completed";
-  createdAt?: Date;
-  updatedAt?: Date;
+  status: TodoStatus;
 }
 
 // File item

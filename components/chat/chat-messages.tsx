@@ -12,6 +12,8 @@ import { extractStringFromMessageContent } from "@/lib/utils"
 import { MarkdownContent } from "./markdown-content"
 import { SubAgentIndicator } from "./sub-agent-indicator";
 import { ToolCallBox } from "./tool-call-box";
+import { AgentLabel } from "./agent-label";
+import { ThinkingIndicator } from "./thinking-indicator";
 import { toast } from "sonner";
 
 interface ChatMessageProps {
@@ -28,6 +30,13 @@ export const ChatMessage = React.memo<ChatMessageProps>(
     const messageContent = extractStringFromMessageContent(message);
     const hasContent = messageContent && messageContent.trim() !== "";
     const hasToolCalls = toolCalls.length > 0;
+    
+    // Detect agent type from message metadata or default to supervisor
+    const agentType = (message as any).agent || "supervisor";
+    
+    // Detect think_tool calls for thinking indicator
+    const thinkToolCalls = toolCalls.filter((tc) => tc.name === "think_tool");
+    
     const subAgents = useMemo(() => {
       return toolCalls
         .filter((toolCall: ToolCall) => {
@@ -106,6 +115,16 @@ export const ChatMessage = React.memo<ChatMessageProps>(
             </div>
         {/* Message Content */}
             <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} max-w-[70%]`}>
+              {/* Agent Label - show for AI messages */}
+              {!isUser && (
+                <div className="flex items-center gap-2 mb-1">
+                  <AgentLabel agent={agentType as any} />
+                  <span className="text-xs text-muted-foreground">
+                    {message.created_at ? formatDistanceToNow(new Date(message.created_at), { addSuffix: true }) : ""}
+                  </span>
+                </div>
+              )}
+              
               {/* Message Bubble - Only show if there's actual content (Deep Agents pattern) */}
               {hasContent && (
                 <div
@@ -134,6 +153,19 @@ export const ChatMessage = React.memo<ChatMessageProps>(
                   </Button>
                 </div>
               )}
+              
+              {/* Thinking Indicators - show for think_tool calls */}
+              {!isUser && thinkToolCalls.length > 0 && (
+                <div className="mt-2 w-full">
+                  {thinkToolCalls.map((toolCall) => (
+                    <ThinkingIndicator 
+                      key={toolCall.id} 
+                      content={toolCall.args?.reflection || "Processing..."} 
+                    />
+                  ))}
+                </div>
+              )}
+              
           {hasToolCalls && (
             <div className="mt-2 space-y-2 w-full">
               {toolCalls.map((toolCall: ToolCall) => {
