@@ -1,0 +1,404 @@
+/**
+ * Context menu actions hook
+ * Handles context menu action → effect mapping
+ * 
+ * NOTE: This hook uses getState() inside callbacks because these are event handlers
+ * that need the current state at invocation time, not the state at render time.
+ * This is a valid pattern for event handlers.
+ */
+import { useCallback, type RefObject } from 'react';
+import type { Edge, ReactFlowInstance } from '@xyflow/react';
+import { useWorkflowStore } from '../stores/workflowStore';
+import type { AppNode, AppEdge } from '../types/workflow';
+import {
+  getSnappedCanvasPosition,
+  createStickyNote,
+} from '../components/WorkflowCanvas/helpers';
+import { DEFAULT_STICKY_NOTE_COLOR } from '../constants/colors';
+
+/** Grouped refs for context menu actions */
+export interface ContextMenuRefs {
+  reactFlowInstance: RefObject<ReactFlowInstance<AppNode, AppEdge> | null>;
+  isDeletingRef: RefObject<boolean>;
+}
+
+/** Grouped UI state setters */
+export interface ContextMenuUI {
+  setIsPaletteOpen: (open: boolean) => void;
+  setContextMenuAddPosition: (pos: { x: number; y: number } | null) => void;
+  setAutoConnectSourceNodeId: (id: string | null) => void;
+}
+
+/** Grouped actions */
+export interface ContextMenuActions {
+  addNode: (node: AppNode) => void;
+  updateNode: (id: string, updates: Partial<AppNode>) => void;
+  saveToHistory: () => void;
+  autoLayout: () => void;
+  closeMenu: () => void;
+}
+
+/** Dialog callbacks */
+export interface ContextMenuDialogs {
+  openGroupDeleteDialog: (groupId: string, childCount: number) => void;
+  openRenameDialog: (nodeId: string, currentValue: string) => void;
+  openColorPicker: (nodeIds: string[], currentColor: string, position: { x: number; y: number }) => void;
+}
+
+export interface UseContextMenuActionsOptions {
+  refs: ContextMenuRefs;
+  ui: ContextMenuUI;
+  actions: ContextMenuActions;
+  dialogs: ContextMenuDialogs;
+  state: {
+    nodes: AppNode[];
+    edges: Edge[];
+  };
+  config: {
+    selectionClearDelayMs: number;
+  };
+}
+
+export interface UseContextMenuActionsReturn {
+  handleContextMenuAction: (action: string) => void;
+  handlePaneContextMenu: (event: MouseEvent | React.MouseEvent) => void;
+  handleNodeContextMenu: (event: React.MouseEvent, node: AppNode) => void;
+  handleEdgeContextMenu: (event: React.MouseEvent, edge: Edge) => void;
+}
+
+/**
+ * Hook for handling context menu actions
+ * Centralizes all context menu action → effect logic
+ */
+export function useContextMenuActions(
+  options: UseContextMenuActionsOptions
+): UseContextMenuActionsReturn {
+  const { refs, ui, actions, dialogs, config } = options;
+  const { reactFlowInstance, isDeletingRef } = refs;
+  const { setIsPaletteOpen, setContextMenuAddPosition, setAutoConnectSourceNodeId } = ui;
+  const { addNode, saveToHistory, autoLayout, closeMenu } = actions;
+  const { openGroupDeleteDialog, openRenameDialog, openColorPicker } = dialogs;
+  const { selectionClearDelayMs } = config;
+
+  // Get store actions - these are stable references
+  const { 
+    openMenu, 
+    setNodes,
+    setEdges,
+    copy, 
+    paste, 
+    duplicate, 
+    delete: deleteSelected,
+    expandAll,
+    reduceAll,
+    ungroupNode, 
+    groupSelectedNodes, 
+    collapseGroup, 
+    collapseC4Node, 
+    expandC4Node, 
+    expandCollapsedNode,
+    detachNodeFromGroup,
+  } = useWorkflowStore();
+
+  const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
+    event.preventDefault();
+    // Read current state at event time
+    const { nodes, edges } = useWorkflowStore.getState();
+    const hasNodeSelection = nodes.some(node => node.selected);
+    const hasEdgeSelection = edges.some(edge => edge.selected);
+    const hasSelection = hasNodeSelection || hasEdgeSelection;
+    const menuType = hasSelection ? 'selection' : 'global';
+    openMenu(menuType, { x: event.clientX, y: event.clientY });
+  }, [openMenu]);
+
+  const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: AppNode) => {
+    event.preventDefault();
+    // Read current state at event time
+    const { nodes } = useWorkflowStore.getState();
+    
+    const currentlySelectedNodes = nodes.filter(n => n.selected);
+    const hasMultipleSelection = currentlySelectedNodes.length > 1;
+    const isThisNodeSelected = currentlySelectedNodes.some(n => n.id === node.id);
+    
+    if (hasMultipleSelection) {
+      openMenu('selection', { x: event.clientX, y: event.clientY });
+      return;
+    }
+    
+    if (!isThisNodeSelected) {
+      setNodes(nodes.map(n => ({ ...n, selected: n.id === node.id })));
+    }
+    
+    openMenu('node', { x: event.clientX, y: event.clientY }, node.id);
+  }, [openMenu, setNodes]);
+
+  const handleEdgeContextMenu = useCallback((event: React.MouseEvent, edge: Edge) => {
+    event.preventDefault();
+    // Read current state at event time
+    const { edges } = useWorkflowStore.getState();
+    const isEdgeSelected = edges.find(e => e.id === edge.id)?.selected;
+    if (!isEdgeSelected) {
+      setEdges(edges.map(e => ({ ...e, selected: e.id === edge.id })));
+    }
+    openMenu('selection', { x: event.clientX, y: event.clientY }, edge.id);
+  }, [openMenu, setEdges]);
+
+  const handleContextMenuAction = useCallback((action: string) => {
+    // Read current state at action time
+    const { nodes, edges, contextMenu } = useWorkflowStore.getState();
+    
+    switch (action) {
+      case 'add-node':
+        setContextMenuAddPosition(contextMenu.position);
+        if (contextMenu.menuType === 'node' && contextMenu.id) {
+          setAutoConnectSourceNodeId(contextMenu.id);
+        } else if (contextMenu.menuType === 'selection') {
+          const selectedNodes = nodes.filter(node => node.selected);
+          if (selectedNodes.length === 1) {
+            setAutoConnectSourceNodeId(selectedNodes[0].id);
+          } else {
+            setAutoConnectSourceNodeId(null);
+          }
+        } else {
+          setAutoConnectSourceNodeId(null);
+        }
+        setIsPaletteOpen(true);
+        break;
+        
+      case 'add-sticky':
+        if (contextMenu.position) {
+          const snappedPosition = getSnappedCanvasPosition(
+            contextMenu.position.x,
+            contextMenu.position.y,
+            reactFlowInstance.current
+          );
+          if (snappedPosition) {
+            addNode(createStickyNote(snappedPosition));
+            saveToHistory();
+          }
+        }
+        break;
+        
+      case 'select-all':
+        setNodes(nodes.map(node => ({ ...node, selected: true })));
+        break;
+        
+      case 'clear-selection':
+        setNodes(nodes.map(node => ({ ...node, selected: false })));
+        setEdges(edges.map(edge => ({ ...edge, selected: false })));
+        break;
+        
+      case 'tidy-up':
+        autoLayout();
+        break;
+        
+      case 'expand-all':
+        expandAll();
+        saveToHistory();
+        break;
+        
+      case 'reduce-all':
+        reduceAll();
+        saveToHistory();
+        break;
+        
+      case 'copy':
+        copy();
+        break;
+        
+      case 'paste':
+        paste();
+        break;
+        
+      case 'duplicate':
+        duplicate();
+        break;
+        
+      case 'rename': {
+        const selectedNodesList = nodes.filter(n => n.selected);
+        if (selectedNodesList.length > 0) {
+          const nodeToRename = selectedNodesList[0];
+          if (nodeToRename && nodeToRename.data?.label) {
+            openRenameDialog(nodeToRename.id, String(nodeToRename.data.label));
+          }
+        }
+        closeMenu();
+        break;
+      }
+      
+      case 'change-color': {
+        const selectedStickyNoteNodes = nodes.filter(
+          node => node.selected && node.type === 'sticky-note'
+        );
+        if (selectedStickyNoteNodes.length > 0) {
+          const currentColor = (selectedStickyNoteNodes[0].data as Record<string, unknown>)?.color as string || DEFAULT_STICKY_NOTE_COLOR;
+          const nodeIds = selectedStickyNoteNodes.map(n => n.id);
+          const position = contextMenu.position || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+          openColorPicker(nodeIds, currentColor, position);
+        }
+        closeMenu();
+        break;
+      }
+      
+      case 'group': {
+        groupSelectedNodes();
+        saveToHistory();
+        break;
+      }
+      
+      case 'ungroup': {
+        const selectedNodes = nodes.filter(n => n.selected);
+        
+        const groupNodes = selectedNodes.filter(node => 
+          node.type === 'group' || (node.type === 'custom' && node.data?.originalType === 'group')
+        );
+        
+        const groupedNodes = selectedNodes.filter(node => 
+          node.parentId && node.type !== 'group'
+        );
+        
+        groupNodes.forEach(groupNode => {
+          ungroupNode(groupNode.id);
+        });
+        
+        if (groupedNodes.length > 0) {
+          const updatedNodes = nodes.map(node => {
+            if (groupedNodes.some(gn => gn.id === node.id)) {
+              const getAbsolutePosition = (n: AppNode): { x: number; y: number } => {
+                if (!n.parentId) return { x: n.position.x, y: n.position.y };
+                const parent = nodes.find(p => p.id === n.parentId);
+                if (!parent) return { x: n.position.x, y: n.position.y };
+                const parentAbs = getAbsolutePosition(parent as AppNode);
+                return { x: parentAbs.x + n.position.x, y: parentAbs.y + n.position.y };
+              };
+              
+              const absolutePos = getAbsolutePosition(node as AppNode);
+              return {
+                ...node,
+                parentId: undefined,
+                position: absolutePos,
+                extent: undefined
+              };
+            }
+            return node;
+          });
+          
+          setNodes(updatedNodes);
+        }
+        
+        saveToHistory();
+        break;
+      }
+      
+      case 'detach': {
+        const nodeToDetach = nodes.find(node => 
+          node.selected && node.parentId
+        );
+        
+        if (nodeToDetach) {
+          detachNodeFromGroup(nodeToDetach.id);
+          saveToHistory();
+        }
+        break;
+      }
+      
+      case 'collapse': {
+        const selectedNode = nodes.find(node => node.selected);
+
+        if (selectedNode) {
+          if (selectedNode.data?.c4Level && selectedNode.data?.children && 
+              Array.isArray(selectedNode.data.children) && selectedNode.data.children.length > 0) {
+            collapseC4Node(selectedNode.id);
+          } else if (selectedNode.type === 'group' || 
+                     (selectedNode.type === 'custom' && selectedNode.data?.originalType === 'group')) {
+            collapseGroup(selectedNode.id);
+          }
+
+          saveToHistory();
+        }
+        break;
+      }
+      
+      case 'expand': {
+        const selectedNode = nodes.find(node => node.selected);
+
+        if (selectedNode) {
+          if (selectedNode.data?.c4Level && selectedNode.data?.collapsed) {
+            expandC4Node(selectedNode.id);
+          } else if (selectedNode.data?.isCollapsed === true) {
+            expandCollapsedNode(selectedNode.id);
+          }
+
+          saveToHistory();
+        }
+        break;
+      }
+      
+      case 'delete': {
+        const selectedNodeIds = nodes.filter(n => n.selected).map(n => n.id);
+        
+        // Check for group with children
+        const groupWithChildren = nodes.find(n => 
+          selectedNodeIds.includes(n.id) && 
+          n.type === 'group' && 
+          nodes.some(child => child.parentId === n.id)
+        );
+        
+        if (groupWithChildren) {
+          const childCount = nodes.filter(child => child.parentId === groupWithChildren.id).length;
+          openGroupDeleteDialog(groupWithChildren.id, childCount);
+          return;
+        }
+        
+        // Perform delete
+        isDeletingRef.current = true;
+        deleteSelected();
+        saveToHistory();
+        
+        // Reset deletion flag after a brief delay
+        setTimeout(() => {
+          isDeletingRef.current = false;
+        }, selectionClearDelayMs);
+        
+        closeMenu();
+        break;
+      }
+    }
+  }, [
+    reactFlowInstance,
+    isDeletingRef,
+    selectionClearDelayMs,
+    addNode,
+    saveToHistory,
+    autoLayout,
+    closeMenu,
+    setIsPaletteOpen,
+    setContextMenuAddPosition,
+    setAutoConnectSourceNodeId,
+    openGroupDeleteDialog,
+    openRenameDialog,
+    openColorPicker,
+    setNodes,
+    setEdges,
+    copy,
+    paste,
+    duplicate,
+    deleteSelected,
+    expandAll,
+    reduceAll,
+    groupSelectedNodes,
+    ungroupNode,
+    detachNodeFromGroup,
+    collapseGroup,
+    collapseC4Node,
+    expandC4Node,
+    expandCollapsedNode,
+  ]);
+
+  return {
+    handleContextMenuAction,
+    handlePaneContextMenu,
+    handleNodeContextMenu,
+    handleEdgeContextMenu,
+  };
+}

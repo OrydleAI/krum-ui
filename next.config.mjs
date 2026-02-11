@@ -6,6 +6,7 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  transpilePackages: ["@krum/archboard"],
   images: {
     unoptimized: true,
   },

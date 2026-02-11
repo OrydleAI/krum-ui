@@ -2,6 +2,8 @@
  * Shared types for FastAPI communication
  */
 
+import type { ArchWorkflowJSON } from "@krum/archboard";
+
 // =============================================================================
 // Project Types
 // =============================================================================
@@ -51,6 +53,33 @@ export interface ThreadListResponse {
 export interface CreateThreadRequest {
   langgraph_thread_id: string;
   title?: string;
+}
+
+// =============================================================================
+// Arch Canvas Types
+// =============================================================================
+
+export type ArchCanvasData = ArchWorkflowJSON;
+
+export interface ArchCanvasResponse {
+  project_id: number;
+  arch_canvas_data: ArchCanvasData;
+  arch_canvas_version: number;
+  updated_at: string;
+}
+
+export interface UpdateArchCanvasRequest {
+  arch_canvas_data: ArchCanvasData;
+  base_version: number;
+}
+
+export interface ArchVersionConflictResponse {
+  error: "version_conflict";
+  message: string;
+  project_id: number;
+  current_version: number;
+  current_data: ArchCanvasData;
+  updated_at: string;
 }
 
 // =============================================================================

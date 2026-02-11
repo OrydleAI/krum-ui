@@ -1,0 +1,155 @@
+import type { Node } from '@xyflow/react';
+import { GROUP_PADDING } from '../../../constants/canvas';
+import type { WorkflowStateForGroups } from './types';
+import { getAbsolutePosition, getNodeSize, sortNodesByHierarchy } from './utils';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const createGroupLifecycleActions = (set: any, get?: any) => ({
+  groupSelectedNodes: () => {
+    let newGroupId: string | null = null;
+    
+    set((state: WorkflowStateForGroups) => {
+      const selectedNodes = state.nodes.filter((node: Node) =>
+        state.selectedNodes.includes(node.id)
+      );
+
+      if (selectedNodes.length < 2) {
+        return state;
+      }
+
+      const positions = selectedNodes.map((node: Node) => {
+        const { width, height } = getNodeSize(node);
+        const absolutePos = getAbsolutePosition(node, state.nodes);
+
+        return {
+          x: absolutePos.x,
+          y: absolutePos.y,
+          width,
+          height,
+        };
+      });
+
+      const minX = Math.min(...positions.map((p: any) => p.x));
+      const minY = Math.min(...positions.map((p: any) => p.y));
+      const maxX = Math.max(...positions.map((p: any) => p.x + p.width));
+      const maxY = Math.max(...positions.map((p: any) => p.y + p.height));
+
+      const groupX = minX - GROUP_PADDING;
+      const groupY = minY - GROUP_PADDING;
+      const groupWidth = maxX - minX + GROUP_PADDING * 2;
+      const groupHeight = maxY - minY + GROUP_PADDING * 2;
+
+      const groupId = `group_${Date.now()}`;
+      newGroupId = groupId; // Capture for later use
+      
+      const groupNode: Node = {
+        id: groupId,
+        type: 'group',
+        position: { x: groupX, y: groupY },
+        data: {
+          label: `Group ${state.nodes.filter((n: Node) => n.type === 'group').length + 1}`,
+        },
+        style: {
+          width: groupWidth,
+          height: groupHeight,
+        },
+      };
+
+      const isDescendantOfSelectedNode = (node: Node): boolean => {
+        let currentParentId = node.parentId;
+        while (currentParentId) {
+          if (state.selectedNodes.includes(currentParentId)) {
+            return true;
+          }
+          const parentNode = state.nodes.find((n: Node) => n.id === currentParentId);
+          currentParentId = parentNode?.parentId;
+        }
+        return false;
+      };
+
+      const updatedNodes = state.nodes.map((node: Node) => {
+        if (isDescendantOfSelectedNode(node)) {
+          return node;
+        }
+
+        if (state.selectedNodes.includes(node.id)) {
+          const absolutePos = getAbsolutePosition(node, state.nodes);
+
+          return {
+            ...node,
+            parentId: groupId,
+            position: {
+              x: absolutePos.x - groupX,
+              y: absolutePos.y - groupY,
+            },
+            extent: 'parent' as const,
+            draggable: true,
+          };
+        }
+        return node;
+      });
+
+      const allNodes = [groupNode, ...updatedNodes];
+      const sortedNodes = sortNodesByHierarchy(allNodes);
+
+      return {
+        nodes: sortedNodes,
+        selectedNodes: [groupId],
+        isDirty: true,
+        _lastCreatedGroupId: groupId,
+
+      };
+    });
+
+    // CRITICAL FIX: Update boundaries after grouping
+    if (newGroupId && get) {
+      get().updateGroupBoundary(newGroupId);
+    }
+  },
+
+  ungroupNode: (groupId: string) =>
+    set((state: WorkflowStateForGroups) => {
+      const groupNode = state.nodes.find((node: Node) => node.id === groupId && node.type === 'group');
+      if (!groupNode) return state;
+
+      const childNodes = state.nodes.filter((node: Node) => node.parentId === groupId);
+      const groupAbsolutePosition = getAbsolutePosition(groupNode, state.nodes);
+      const newParentId = groupNode.parentId;
+
+      const updatedNodes = state.nodes
+        .filter((node: Node) => node.id !== groupId)
+        .map((node: Node) => {
+          if (node.parentId === groupId) {
+            const childAbsoluteX = groupAbsolutePosition.x + node.position.x;
+            const childAbsoluteY = groupAbsolutePosition.y + node.position.y;
+
+            let newPosition = { x: childAbsoluteX, y: childAbsoluteY };
+
+            if (newParentId) {
+              const newParent = state.nodes.find((n: Node) => n.id === newParentId);
+              if (newParent) {
+                const newParentAbsolute = getAbsolutePosition(newParent, state.nodes);
+                newPosition = {
+                  x: childAbsoluteX - newParentAbsolute.x,
+                  y: childAbsoluteY - newParentAbsolute.y,
+                };
+              }
+            }
+
+            return {
+              ...node,
+              parentId: newParentId,
+              position: newPosition,
+              extent: newParentId ? 'parent' as const : undefined,
+            };
+          }
+          return node;
+        });
+
+      return {
+        nodes: updatedNodes,
+        selectedNodes: childNodes.map((node: Node) => node.id),
+        isDirty: true,
+      };
+    }),
+});
