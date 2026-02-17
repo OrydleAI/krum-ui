@@ -38,6 +38,7 @@ function ChatPageContent() {
   
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [currentThread, setCurrentThread] = useState<ProjectThread | null>(null);
+  const [projectThreads, setProjectThreads] = useState<ProjectThread[]>([]);
   const [threadId, setThreadId] = useState<string | null>(threadIdParam);
   const [selectedSubAgent, setSelectedSubAgent] = useState<SubAgent | null>(null);
   const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -53,6 +54,73 @@ function ChatPageContent() {
   
   // Idempotency: prevent double thread creation
   const isCreatingThreadRef = useRef(false);
+  const initialThreadResolutionRef = useRef<number | null>(null);
+  const threadIdRef = useRef<string | null>(threadId);
+
+  useEffect(() => {
+    threadIdRef.current = threadId;
+  }, [threadId]);
+
+  const toDateOrNull = useCallback((value: string | Date | null | undefined): Date | null => {
+    if (!value) return null;
+    return value instanceof Date ? value : new Date(value);
+  }, []);
+
+  const toProjectThread = useCallback(
+    (thread: any): ProjectThread => ({
+      id: thread.id,
+      project_id: thread.project_id,
+      langgraph_thread_id: thread.langgraph_thread_id,
+      title: thread.title ?? null,
+      is_latest: thread.is_latest ?? null,
+      created_at: toDateOrNull(thread.created_at),
+      last_message_at: toDateOrNull(thread.last_message_at),
+    }),
+    [toDateOrNull],
+  );
+
+  const normalizeProjectThreads = useCallback((project: any): ProjectThread[] => {
+    const rawThreads = Array.isArray(project?.threads)
+      ? project.threads
+      : Array.isArray(project?.project_threads)
+        ? project.project_threads
+        : [];
+
+    return rawThreads.map(toProjectThread);
+  }, [toProjectThread]);
+
+  const replaceChatUrlIfNeeded = useCallback(
+    (
+      nextProjectId: number,
+      nextThreadId: string | null,
+      options?: { keepInitialMessage?: boolean; scroll?: boolean },
+    ) => {
+      const currentParams = new URLSearchParams();
+      if (projectId) currentParams.set("projectId", String(projectId));
+      if (threadIdParam) currentParams.set("threadId", threadIdParam);
+      if (initialMessage) currentParams.set("initialMessage", initialMessage);
+      const currentUrl = `/chat?${currentParams.toString()}`;
+
+      const nextParams = new URLSearchParams();
+      nextParams.set("projectId", String(nextProjectId));
+      if (nextThreadId) nextParams.set("threadId", nextThreadId);
+      if (options?.keepInitialMessage && initialMessage) {
+        nextParams.set("initialMessage", initialMessage);
+      }
+      const nextUrl = `/chat?${nextParams.toString()}`;
+
+      if (nextUrl === currentUrl) {
+        return;
+      }
+
+      if (options?.scroll === false) {
+        router.replace(nextUrl, { scroll: false });
+      } else {
+        router.replace(nextUrl);
+      }
+    },
+    [initialMessage, projectId, router, threadIdParam],
+  );
 
   // Handle default /chat routing - redirect to most recent project
   useEffect(() => {
@@ -89,6 +157,9 @@ function ChatPageContent() {
       if (!projectId || !nextAuthSession?.user?.id) {
         setCurrentProject(null);
         setCurrentThread(null);
+        setProjectThreads([]);
+        setThreadId(null);
+        initialThreadResolutionRef.current = null;
         return;
       }
 
@@ -97,6 +168,11 @@ function ChatPageContent() {
         const projectResult = await getProject(projectId, parseInt(nextAuthSession.user.id));
         
         if (projectResult.success && projectResult.project) {
+          const normalizedThreads = normalizeProjectThreads(projectResult.project);
+          const latestThreadIdFromThreads =
+            normalizedThreads.find((thread) => Boolean(thread.is_latest))
+              ?.langgraph_thread_id ?? null;
+
           // Transform to match our expected Project type
           const project: Project = {
             id: projectResult.project.id,
@@ -104,106 +180,17 @@ function ChatPageContent() {
             name: projectResult.project.name,
             description: projectResult.project.description,
             status: projectResult.project.status,
-            created_at: projectResult.project.created_at,
-            updated_at: projectResult.project.updated_at,
-            latest_thread_id: (projectResult.project as any).project_threads?.[0]?.langgraph_thread_id || null,
-            langgraph_thread_count: (projectResult.project as any).project_threads?.length || 0,
+            created_at: toDateOrNull(projectResult.project.created_at),
+            updated_at: toDateOrNull(projectResult.project.updated_at),
+            latest_thread_id: projectResult.project.latest_thread_id || latestThreadIdFromThreads,
+            langgraph_thread_count:
+              projectResult.project.langgraph_thread_count ?? normalizedThreads.length,
             sandbox_id: projectResult.project.sandbox_id,
           };
           
           setCurrentProject(project);
-
-          if (!agentRuntimeEnabled) {
-            setCurrentThread(null);
-            setThreadId(null);
-
-            if (threadIdParam) {
-              router.replace(`/chat?projectId=${projectId}`);
-            }
-            return;
-          }
-          
-          // If no specific thread is requested, get the latest thread or create one
-          if (!threadIdParam) {
-            const latestThreadResult = await getLatestThreadForProject(projectId, parseInt(nextAuthSession.user.id));
-            
-            if (latestThreadResult.success && latestThreadResult.thread) {
-              setCurrentThread(latestThreadResult.thread);
-              setThreadId(latestThreadResult.thread.langgraph_thread_id);
-              // Update URL to include the thread (preserve initialMessage if present)
-              const newUrl = initialMessage 
-                ? `/chat?projectId=${projectId}&threadId=${latestThreadResult.thread.langgraph_thread_id}&initialMessage=${encodeURIComponent(initialMessage)}`
-                : `/chat?projectId=${projectId}&threadId=${latestThreadResult.thread.langgraph_thread_id}`;
-              router.replace(newUrl);
-            } else {
-              // No threads exist - create one if we have an initial message (new project flow)
-              // Otherwise set null and let user start fresh
-              if (
-                agentRuntimeEnabled &&
-                initialMessage &&
-                authSession?.accessToken &&
-                !isCreatingThreadRef.current
-              ) {
-                isCreatingThreadRef.current = true;
-                setIsCreatingThread(true);
-                
-                try {
-                  // Create LangGraph thread with project_id in context
-                  const langGraphClient = createClient(authSession.accessToken);
-                  const newThread = await langGraphClient.threads.create();
-                  
-                  // Store thread metadata in database
-                  const threadResult = await createThreadInProject(
-                    projectId,
-                    newThread.thread_id,
-                    parseInt(nextAuthSession.user.id),
-                    decodeURIComponent(initialMessage).slice(0, 100) + (initialMessage.length > 100 ? "..." : "")
-                  );
-                  
-                  if (!threadResult.success) {
-                    console.warn("Failed to store thread metadata:", threadResult.error);
-                    // Show non-blocking error modal
-                    setBgError({
-                      title: "Thread Metadata Warning",
-                      message: "Thread was created but metadata storage failed. Chat will work normally."
-                    });
-                  }
-                  
-                  // Update state and URL with the new thread
-                  setThreadId(newThread.thread_id);
-                  router.replace(`/chat?projectId=${projectId}&threadId=${newThread.thread_id}&initialMessage=${encodeURIComponent(initialMessage)}`);
-                  
-                } catch (error) {
-                  console.error("Failed to create thread:", error);
-                  setBgError({
-                    title: "Thread Creation Failed",
-                    message: "Could not create a conversation thread. Please try refreshing the page."
-                  });
-                } finally {
-                  setIsCreatingThread(false);
-                  isCreatingThreadRef.current = false;
-                }
-              } else {
-                setCurrentThread(null);
-                setThreadId(null);
-              }
-            }
-          } else {
-            // Find the specific thread in the project
-            const thread = (projectResult.project as any).project_threads?.find(
-              (t: any) => t.langgraph_thread_id === threadIdParam
-            );
-            
-            if (thread) {
-              setCurrentThread(thread);
-              setThreadId(threadIdParam);
-            } else {
-              // Thread not found, redirect to project without thread
-              router.replace(`/chat?projectId=${projectId}`);
-              setCurrentThread(null);
-              setThreadId(null);
-            }
-          }
+          setProjectThreads(normalizedThreads);
+          initialThreadResolutionRef.current = null;
         } else {
           // Project not found or access denied
           router.push("/");
@@ -220,32 +207,175 @@ function ChatPageContent() {
   }, [
     projectId,
     nextAuthSession?.user?.id,
-    threadIdParam,
-    initialMessage,
-    authSession?.accessToken,
     router,
-    agentRuntimeEnabled,
+    normalizeProjectThreads,
   ]);
 
-  // Handle thread parameter changes separately (without reloading project)
-  // Only sync from URL to state when user navigates (not during streaming)
+  // Resolve URL thread parameter against current project thread list
   useEffect(() => {
-    if (!agentRuntimeEnabled) return;
-    if (!currentProject || !threadIdParam) return;
-    
-    // Skip if threadId already matches URL param (avoid loops during streaming)
-    if (threadId === threadIdParam) return;
-    
-    // Just update the local thread state based on URL parameter
-    const thread = (currentProject as any).project_threads?.find(
-      (t: any) => t.langgraph_thread_id === threadIdParam
-    );
-    
-    if (thread) {
-      setCurrentThread(thread);
-      setThreadId(threadIdParam);
-    }
-  }, [threadIdParam, currentProject, threadId, agentRuntimeEnabled]);
+    const resolveThreadState = async () => {
+      if (!projectId || !nextAuthSession?.user?.id || !currentProject) {
+        return;
+      }
+
+      if (!agentRuntimeEnabled) {
+        setCurrentThread(null);
+        setThreadId(null);
+        if (threadIdParam || initialMessage) {
+          replaceChatUrlIfNeeded(projectId, null);
+        }
+        return;
+      }
+
+      if (threadIdParam) {
+        const matchedThread = projectThreads.find(
+          (thread) => thread.langgraph_thread_id === threadIdParam,
+        );
+
+        if (matchedThread) {
+          setCurrentThread(matchedThread);
+          setThreadId(threadIdParam);
+          return;
+        }
+
+        if (projectThreads.length > 0) {
+          const fallbackThread =
+            projectThreads.find((thread) => Boolean(thread.is_latest)) || projectThreads[0];
+          if (fallbackThread) {
+            setCurrentThread(fallbackThread);
+            setThreadId(fallbackThread.langgraph_thread_id);
+            replaceChatUrlIfNeeded(projectId, fallbackThread.langgraph_thread_id, {
+              keepInitialMessage: Boolean(initialMessage),
+            });
+            return;
+          }
+        }
+
+        // If thread list is not loaded here, keep URL thread as source-of-truth to avoid URL churn.
+        setCurrentThread(null);
+        setThreadId(threadIdParam);
+        return;
+      }
+
+      if (projectThreads.length > 0) {
+        const latestThread =
+          projectThreads.find((thread) => Boolean(thread.is_latest)) || projectThreads[0];
+        if (latestThread) {
+          setCurrentThread(latestThread);
+          setThreadId(latestThread.langgraph_thread_id);
+          replaceChatUrlIfNeeded(projectId, latestThread.langgraph_thread_id, {
+            keepInitialMessage: Boolean(initialMessage),
+          });
+          return;
+        }
+      }
+
+      if (initialThreadResolutionRef.current === projectId) {
+        return;
+      }
+      initialThreadResolutionRef.current = projectId;
+
+      const latestThreadResult = await getLatestThreadForProject(
+        projectId,
+        parseInt(nextAuthSession.user.id),
+      );
+      if (latestThreadResult.success && latestThreadResult.thread) {
+        const latestThread = toProjectThread(latestThreadResult.thread);
+        setCurrentThread(latestThread);
+        setProjectThreads((prev) => {
+          const exists = prev.some(
+            (thread) =>
+              thread.langgraph_thread_id === latestThread.langgraph_thread_id,
+          );
+          if (exists) return prev;
+          return [...prev, latestThread];
+        });
+        setThreadId(latestThread.langgraph_thread_id);
+        replaceChatUrlIfNeeded(projectId, latestThread.langgraph_thread_id, {
+          keepInitialMessage: Boolean(initialMessage),
+        });
+        return;
+      }
+
+      if (
+        initialMessage &&
+        authSession?.accessToken &&
+        !isCreatingThreadRef.current
+      ) {
+        isCreatingThreadRef.current = true;
+        setIsCreatingThread(true);
+
+        try {
+          // Create LangGraph thread with project_id in context
+          const langGraphClient = createClient(authSession.accessToken);
+          const newThread = await langGraphClient.threads.create();
+
+          // Store thread metadata in database
+          const threadTitle = decodeURIComponent(initialMessage).slice(0, 100);
+          const threadResult = await createThreadInProject(
+            projectId,
+            newThread.thread_id,
+            parseInt(nextAuthSession.user.id),
+            threadTitle + (initialMessage.length > 100 ? "..." : ""),
+          );
+
+          if (!threadResult.success) {
+            console.warn("Failed to store thread metadata:", threadResult.error);
+            // Show non-blocking error modal
+            setBgError({
+              title: "Thread Metadata Warning",
+              message: "Thread was created but metadata storage failed. Chat will work normally."
+            });
+          }
+
+          const optimisticThread: ProjectThread = {
+            id: -Date.now(),
+            project_id: projectId,
+            langgraph_thread_id: newThread.thread_id,
+            title: threadTitle || "New Thread",
+            is_latest: true,
+            created_at: new Date(),
+            last_message_at: new Date(),
+          };
+
+          setProjectThreads((prev) => [
+            optimisticThread,
+            ...prev.map((thread) => ({ ...thread, is_latest: false })),
+          ]);
+          setCurrentThread(optimisticThread);
+          setThreadId(newThread.thread_id);
+          replaceChatUrlIfNeeded(projectId, newThread.thread_id, {
+            keepInitialMessage: true,
+          });
+        } catch (error) {
+          console.error("Failed to create thread:", error);
+          setBgError({
+            title: "Thread Creation Failed",
+            message: "Could not create a conversation thread. Please try refreshing the page."
+          });
+        } finally {
+          setIsCreatingThread(false);
+          isCreatingThreadRef.current = false;
+        }
+      } else {
+        setCurrentThread(null);
+        setThreadId(null);
+      }
+    };
+
+    resolveThreadState();
+  }, [
+    agentRuntimeEnabled,
+    authSession?.accessToken,
+    currentProject,
+    initialMessage,
+    nextAuthSession?.user?.id,
+    projectId,
+    projectThreads,
+    replaceChatUrlIfNeeded,
+    threadIdParam,
+    toProjectThread,
+  ]);
 
   // When the threadId changes, fetch the thread state from the graph server
   useEffect(() => {
@@ -350,14 +480,15 @@ function ChatPageContent() {
     if (!agentRuntimeEnabled) return;
     if (!projectId) return;
     
-    // Don't use threadId in closure to keep callback stable during streaming
-    const newThreadId = typeof value === 'function' ? value(null) : value;
+    const currentThreadId = threadIdRef.current;
+    const newThreadId = typeof value === 'function' ? value(currentThreadId) : value;
     
-    if (newThreadId) {
-      // Use replace to avoid history spam, scroll: false to prevent jumps
-      router.replace(`/chat?projectId=${projectId}&threadId=${newThreadId}`, { scroll: false });
-    }
-  }, [projectId, router, agentRuntimeEnabled]);
+    if (!newThreadId) return;
+    if (newThreadId === threadIdParam) return;
+
+    setThreadId(newThreadId);
+    replaceChatUrlIfNeeded(projectId, newThreadId, { scroll: false });
+  }, [agentRuntimeEnabled, projectId, replaceChatUrlIfNeeded, threadIdParam]);
 
   const handleTodosUpdate = useCallback((newTodos: TodoItem[]) => {
     setTodos(newTodos)
@@ -366,6 +497,13 @@ function ChatPageContent() {
   const handleFilesUpdate = useCallback((newFiles: Record<string, string>) => {
     setFiles(newFiles)
   }, [])
+
+  const isSettingUpConversationInline =
+    agentRuntimeEnabled &&
+    Boolean(initialMessage) &&
+    Boolean(currentProject) &&
+    !threadId &&
+    !bgError;
 
   // Show loading state while project is loading
   if (isLoadingProject) {
@@ -377,20 +515,6 @@ function ChatPageContent() {
             <p className="text-muted-foreground">
               Loading project...
             </p>
-          </div>
-        </div>
-      </AppLayout>
-    );
-  }
-
-  // Show thread creation loading state
-  if (isCreatingThread) {
-    return (
-      <AppLayout>
-        <div className="flex items-center justify-center h-full">
-          <div className="text-center">
-            <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
-            <p className="text-muted-foreground">Setting up conversation...</p>
           </div>
         </div>
       </AppLayout>
@@ -478,6 +602,7 @@ function ChatPageContent() {
         currentThread={currentThread}
         initialMessage={initialMessage}
         agentRuntimeEnabled={agentRuntimeEnabled}
+        isSettingUpConversation={isSettingUpConversationInline || isCreatingThread}
       />
     </AppLayout>
   )

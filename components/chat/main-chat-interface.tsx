@@ -81,6 +81,7 @@ interface ChatInterfaceProps {
   currentThread?: ProjectThread | null;
   initialMessage?: string | null;
   agentRuntimeEnabled: boolean;
+  isSettingUpConversation?: boolean;
 }
 
 export const ChatInterface = React.memo<ChatInterfaceProps>(
@@ -100,6 +101,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     currentThread,
     initialMessage,
     agentRuntimeEnabled,
+    isSettingUpConversation = false,
   }) => {
   const { toast } = useToast()
   const { activeProject } = useProjectStore()
@@ -217,6 +219,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   useEffect(() => {
     if (
       agentRuntimeEnabled &&
+      threadId &&
       initialMessage &&
       !isLoading &&
       messages.length === 0 &&
@@ -231,7 +234,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       url.searchParams.delete('initialMessage');
       window.history.replaceState({}, '', url.toString());
     }
-  }, [agentRuntimeEnabled, initialMessage, isLoading, messages.length, sendMessage]);
+  }, [agentRuntimeEnabled, threadId, initialMessage, isLoading, messages.length, sendMessage]);
 
   // Update handleRetry function to use connection retry for connection errors, message retry for message errors
   const handleRetry = useCallback(() => {
@@ -284,12 +287,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       (e: FormEvent) => {
         e.preventDefault();
         if (isRuntimeDisabled) return;
+        if (!threadId) return;
         const messageText = input.trim();
         if (!messageText || isLoading) return;
         sendMessage(messageText);
         setInput("");
       },
-      [input, isLoading, sendMessage, isRuntimeDisabled],
+      [input, isLoading, sendMessage, isRuntimeDisabled, threadId],
     );
 
   const handleStopStream = useCallback(() => {
@@ -694,7 +698,17 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
               </div>
             )}
             <div className="space-y-4 flex flex-col">
-              {processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (
+              {isSettingUpConversation ? (
+                <div className="text-center text-muted-foreground py-12">
+                  <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <div className="animate-spin h-5 w-5 border-2 border-primary border-t-transparent rounded-full" />
+                  </div>
+                  <div className="text-lg font-medium mb-2">Setting up conversation...</div>
+                  <div className="text-sm">
+                    Preparing your thread and initial message.
+                  </div>
+                </div>
+              ) : processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (
                 <div className="text-center text-muted-foreground py-12">
                   {!threadId ? (
                     // No thread selected - project has no threads
@@ -756,12 +770,14 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                   placeholder={
                     isRuntimeDisabled
                       ? "Agent runtime disabled in this environment"
+                      : !threadId
+                        ? "Select or create a thread to start chatting"
                       : isLoading
                         ? "Agent is responding..."
                         : "Type your message..."
                   }
                   className="pr-20"
-                  disabled={isLoading || isRuntimeDisabled}
+                  disabled={isLoading || isRuntimeDisabled || !threadId}
                 />
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
                   <Button
@@ -802,7 +818,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 <Button
                   type="submit"
                   size="default"
-                  disabled={!input.trim() || isRuntimeDisabled}
+                  disabled={!input.trim() || isRuntimeDisabled || !threadId}
                 >
                   <Send className="h-4 w-4" />
                 </Button>
