@@ -55,7 +55,6 @@ graph LR
 - **Read-Only File System** - View and navigate sandbox files with full folder support
 - **Sandbox Lifecycle** - Automatic creation, connection, and management
 - **Progress**: Phase 1 Complete (20%) - Backend infrastructure fully operational
-- **Documentation**: [Implementation Plan](./docs/DAYTONA_SANDBOX_INTEGRATION_PLAN.md) | [Phase 1 Summary](./docs/PHASE_1_COMPLETE.md)
 
 ### UI & Styling
 - **Tailwind CSS 4.1.9** - Utility-first CSS framework
@@ -75,6 +74,58 @@ graph LR
 - **React Resizable Panels** - Flexible layout components
 - **React Markdown** - Rich markdown rendering with syntax highlighting
 - **Nuqs** - URL state synchronization
+
+## ArchBoard Integration (2026-02-11)
+
+ArchBoard is integrated into `Krum-ui` as an internal workspace package and exposed in chat as the `Arch` tab.
+
+### Source Of Truth
+- Package: `Krum-ui/packages/archboard`
+- Host integration:
+  - `Krum-ui/components/chat/arch-tab.tsx`
+  - `Krum-ui/components/chat/main-chat-interface.tsx`
+  - `Krum-ui/lib/actions/arch.ts`
+  - `Krum-ui/lib/api/fastapi-client.ts`
+- During transfer, treat `arch-board/frontend/src` as legacy/reference. New integration work should target `@krum/archboard`.
+
+### Package/Workspace Wiring
+- Root uses npm workspaces: `Krum-ui/package.json` -> `"workspaces": ["packages/*"]`.
+- Arch package manifest: `Krum-ui/packages/archboard/package.json` (`name: "@krum/archboard"`).
+- `react` and `react-dom` stay at root app level; package uses peer dependencies.
+- Required style imports (loaded by host):
+  - `@xyflow/react/dist/style.css`
+  - `@krum/archboard/styles/reactflow-overrides.css`
+
+### Backend Contract (Project-Level Arch Canvas)
+- `GET /api/v1/projects/{project_id}/arch`
+- `PUT /api/v1/projects/{project_id}/arch`
+- DB columns on `projects`:
+  - `arch_canvas_data` (`JSONB`)
+  - `arch_canvas_version` (`INTEGER`)
+- Save uses optimistic concurrency with `base_version`.
+- Conflict behavior is `409 version_conflict` with exactly one client retry.
+
+### Styling Guardrails
+- ReactFlow overrides are scoped under `.archboard-scope`.
+- ArchBoard theme tokens are defined in scoped overrides to prevent missing-variable rendering regressions.
+
+### Transfer Guide
+- See `../docs/ARCHBOARD_TRANSFER_HELP.md` for the full old-to-new mapping and maintenance guide.
+
+## Agent Runtime Toggle (ArchBoard Dev Mode)
+
+Use `NEXT_PUBLIC_ENABLE_AGENT_RUNTIME` to switch between full runtime and ArchBoard-focused mode:
+
+- `true` (or missing): LangGraph threads/streaming and sandbox features are enabled.
+- `false`: LangGraph thread creation/state/streaming is disabled, sandbox creation is blocked from Krum-ui paths, and chat send/new-thread actions are disabled with in-app notices.
+
+Example in `.env.local`:
+
+```bash
+NEXT_PUBLIC_ENABLE_AGENT_RUNTIME=false
+```
+
+This mode is intended for frontend ArchBoard development when LangGraph and sandbox services are not available.
 
 ## 📁 Project Structure
 
@@ -642,6 +693,7 @@ All colors are defined as CSS custom properties in `/app/globals.css` for easy t
 - **[Deep Agents Implementation](./docs/DEEP_AGENTS_ACTUAL_IMPLEMENTATION.md)** - Real implementation patterns
 - **[LangGraph Integration Guide](./docs/LANGGRAPH_SDK_INTEGRATION_GUIDE.md)** - SDK usage and best practices
 - **[Phase 5 Implementation Plan](./docs/PHASE_5_IMPLEMENTATION_PLAN.md)** - Advanced features roadmap
+- **[ArchBoard Transfer Help](../docs/ARCHBOARD_TRANSFER_HELP.md)** - Standalone `arch-board` to `@krum/archboard` migration map
 
 ### API References
 - **[LangGraph SDK](https://langchain.com/langgraph)** - Official documentation

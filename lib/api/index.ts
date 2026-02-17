@@ -12,8 +12,10 @@ export {
   fastapiPut,
   fastapiDelete,
   FastAPIError,
+  ArchVersionConflictClientError,
   projectsApi,
   threadsApi,
+  archApi,
   sandboxApi,
 } from './fastapi-client';
 
@@ -24,6 +26,10 @@ export type {
   Thread,
   ThreadListResponse,
   CreateThreadRequest,
+  ArchCanvasData,
+  ArchCanvasResponse,
+  UpdateArchCanvasRequest,
+  ArchVersionConflictResponse,
   SandboxStatus,
   SandboxInfo,
   FileInfo,

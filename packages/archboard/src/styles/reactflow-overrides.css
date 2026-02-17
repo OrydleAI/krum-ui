@@ -1,0 +1,320 @@
+﻿/* ReactFlow Dark Theme Overrides */
+/* This file contains aggressive overrides for ReactFlow components to ensure dark theme */
+/* Uses dashboard theme variables for consistency */
+
+/* Scoped dashboard tokens so host apps don't need a separate theme import. */
+.archboard-scope {
+  --dashboard-bg: #050505;
+  --dashboard-surface: #101010;
+  --dashboard-surface-subtle: #151515;
+  --dashboard-surface-elevated: #181818;
+  --dashboard-border-subtle: #262626;
+  --dashboard-border-strong: #3a3a3a;
+  --dashboard-border-soft: #1f1f1f;
+  --dashboard-shadow-soft: 0 10px 25px rgba(0, 0, 0, 0.6);
+  --dashboard-shadow-strong: 0 18px 40px rgba(0, 0, 0, 0.7);
+  --dashboard-text: #f5f5f5;
+  --dashboard-text-muted: #a3a3a3;
+  --dashboard-text-subtle: #808080;
+  --dashboard-accent-soft: #e5e5e5;
+  --dashboard-accent-strong: #f9fafb;
+  --dashboard-gradient-start: #3b82f6;
+  --dashboard-gradient-end: #22c55e;
+  --node-system: #2563eb;
+  --node-person: #7c3aed;
+  --node-container: #10b981;
+  --node-component: #f59e0b;
+  --dashboard-canvas-bg: #242323;
+  --group-bg: rgba(72, 71, 71, 0.3);
+  --group-border: var(--dashboard-border-strong);
+  --group-bg-nested: rgba(72, 71, 71, 0.3);
+  --group-border-nested: var(--dashboard-border-strong);
+  --group-border-selected: var(--dashboard-gradient-start);
+  --group-shadow-selected: 0 0 0 2px rgba(59, 130, 246, 0.3);
+}
+
+/* Force all ReactFlow node types to have consistent styling */
+.archboard-scope .react-flow__node-default,
+.archboard-scope .react-flow__node-input,
+.archboard-scope .react-flow__node-output {
+  background: none !important;
+  background-color: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Ensure ReactFlow wrapper allows content to determine size */
+.archboard-scope .react-flow__node {
+  background: none !important;
+  background-color: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  z-index: 2000 !important;
+}
+
+/* Only allow auto sizing for regular nodes, not groups */
+.archboard-scope .react-flow__node:not(.react-flow__node-group) {
+  width: auto !important;
+  height: auto !important;
+}
+
+/* Special z-index for sticky notes to appear below edges - needs higher specificity */
+.archboard-scope .react-flow__node.react-flow__node-sticky-note {
+  z-index: 1 !important; /* Low z-index so sticky notes appear below edges */
+}
+
+/* Remove selection styling from nodes - let our custom components handle styling */
+.archboard-scope .react-flow__node.selected {
+  box-shadow: none !important;
+  outline: none !important;
+  border: none !important;
+  z-index: 2001 !important; /* Even higher z-index for selected nodes */
+}
+
+/* Keep selected sticky notes below edges */
+.archboard-scope .react-flow__node.selected.react-flow__node-sticky-note {
+  z-index: 2 !important; /* Slightly higher than unselected sticky notes but still below edges */
+}
+
+/* Group node styling */
+.archboard-scope .react-flow__node-group {
+  background-color: var(--group-bg) !important;
+  border: 2px dashed var(--group-border) !important;
+  border-radius: 8px !important;
+  padding: 0 !important;
+  z-index: 100 !important; /* Above edges, below regular nodes */
+  /* Allow ReactFlow to use the style prop width/height - don't override */
+  overflow: hidden !important; /* Ensure child nodes stay within bounds */
+}
+
+.archboard-scope .react-flow__node-group.selected {
+  border-color: var(--group-border-selected) !important;
+  box-shadow: var(--group-shadow-selected) !important;
+}
+
+/* Nested group styling - inner groups should have different styling */
+.archboard-scope .react-flow__node-group .react-flow__node-group {
+  border-color: var(--group-border-nested) !important;
+  background-color: var(--group-bg-nested) !important;
+}
+
+/* Keep selection styling for edges */
+.archboard-scope .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--dashboard-gradient-start) !important;
+  stroke-width: 3px !important;
+}
+
+/* Controls Container Overrides */
+.archboard-scope .react-flow__controls {
+  position: absolute !important;
+  bottom: 16px !important;
+  left: 16px !important;
+  z-index: 1000 !important;
+  display: flex !important;
+  flex-direction: row !important;
+  gap: 8px !important;
+  background-color: transparent !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.archboard-scope .react-flow__controls-button {
+  background-color: var(--dashboard-surface-elevated) !important;
+  border: 1px solid var(--dashboard-border-subtle) !important;
+  color: var(--dashboard-text) !important;
+  fill: var(--dashboard-text) !important;
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 6px !important;
+  margin: 0 !important;
+  transition: all 0.2s ease-in-out !important;
+  box-shadow: var(--dashboard-shadow-soft) !important;
+}
+
+.archboard-scope .react-flow__controls-button:hover {
+  background-color: var(--dashboard-surface) !important;
+  border-color: var(--dashboard-border-strong) !important;
+  transform: translateY(-1px) !important;
+  box-shadow: var(--dashboard-shadow-strong) !important;
+}
+
+.archboard-scope .react-flow__controls-button svg {
+  fill: var(--dashboard-text) !important;
+  color: var(--dashboard-text) !important;
+}
+
+.archboard-scope .react-flow__controls-button svg path {
+  fill: var(--dashboard-text) !important;
+}
+
+/* Background Override */
+.archboard-scope .react-flow__background {
+  background-color: var(--dashboard-canvas-bg) !important;
+}
+
+/* Viewport padding to account for taskbar */
+.archboard-scope .react-flow__viewport {
+  padding-bottom: 80px !important;
+}
+
+/* Alternative: Add margin to the main ReactFlow container */
+.archboard-scope .react-flow {
+  margin-bottom: 80px !important;
+}
+
+/* Edge Styling */
+.archboard-scope .react-flow__edge {
+  z-index: 10 !important; /* Match defaultEdgeOptions zIndex - above sticky notes but below regular nodes */
+}
+
+.archboard-scope .react-flow__edge-path {
+  stroke: var(--dashboard-text-subtle) !important;
+  stroke-width: 2 !important;
+}
+
+/* Edge interaction elements */
+.archboard-scope .react-flow__edge-text {
+  z-index: 11 !important;
+}
+
+.archboard-scope .react-flow__edge button {
+  z-index: 12 !important;
+}
+
+.archboard-scope .react-flow__connection-line {
+  stroke: var(--dashboard-border-subtle) !important;
+}
+
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+ * HANDLE STYLING - CRITICAL FOR GRAPH INTEGRITY
+ * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+ * 
+ * Handle visibility is controlled PURELY via CSS (opacity/transform).
+ * NEVER use pointer-events:none conditionally in React components.
+ * 
+ * Why: XYFlow needs handles to be consistently resolvable during
+ * hydration. Conditional pointer-events causes handle lookup failures,
+ * leading to XYFlow auto-attaching edges to fallback handles.
+ * 
+ * This causes the "edges connect to wrong nodes after reload" bug.
+ * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+.archboard-scope .react-flow__handle {
+  background-color: var(--dashboard-text-muted) !important;
+  border: 2px solid var(--dashboard-border-subtle) !important;
+  opacity: 0 !important;
+  transition: opacity 0.2s ease-in-out, transform 0.2s ease-in-out !important;
+  transform-origin: center !important;
+  /* pointer-events is ALWAYS enabled (default) - never disable in components */
+}
+
+/* Show handles on node hover or when connecting */
+.archboard-scope .react-flow__node:hover .react-flow__handle,
+.archboard-scope .react-flow__node.connecting .react-flow__handle,
+.archboard-scope .react-flow.connecting .react-flow__handle {
+  opacity: 1 !important;
+}
+
+/* Never show handles on sticky notes */
+.archboard-scope .react-flow__node-sticky-note .react-flow__handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.archboard-scope .react-flow__handle:hover {
+  background-color: var(--dashboard-gradient-start) !important;
+  transform: scale(1.33) !important;
+}
+
+/* Node resizer styling */
+.archboard-scope .react-flow__node-resizer {
+  border-radius: 0 !important;
+  border: none !important;
+}
+
+.archboard-scope .react-flow__resize-control.handle {
+  background-color: #ffffff !important;
+  border-color: #9e86ed !important;
+  border-radius: 0 !important;
+  width: 5px !important;
+  height: 5px !important;
+}
+
+/* Selection Box Styling */
+.archboard-scope .react-flow__selection {
+  background-color: rgba(59, 130, 246, 0.1) !important;
+  border: 2px solid var(--dashboard-gradient-start) !important;
+}
+
+.archboard-scope .react-flow__nodesselection-rect {
+  background-color: rgba(59, 130, 246, 0.1) !important;
+  border: 2px solid var(--dashboard-gradient-start) !important;
+}
+
+/* Ensure selection box is visible */
+.archboard-scope .react-flow__selection-box {
+  background-color: rgba(59, 130, 246, 0.15) !important;
+  border: 2px dashed var(--dashboard-gradient-start) !important;
+}
+
+/* Hide ReactFlow attribution */
+.archboard-scope .react-flow__attribution {
+  display: none !important;
+}
+
+/* Edge hover and selected states */
+.archboard-scope .react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--dashboard-gradient-start) !important;
+  stroke-width: 3 !important;
+}
+
+.archboard-scope .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--dashboard-gradient-start) !important;
+  stroke-width: 3 !important;
+}
+
+/* Edge tools and interactive elements */
+.archboard-scope .react-flow__edgebutton {
+  z-index: 12 !important;
+}
+
+.archboard-scope .react-flow__edge-textwrapper {
+  z-index: 11 !important;
+}
+
+/* Connection line (when dragging to create new edge) */
+.archboard-scope .react-flow__connectionline {
+  z-index: 100 !important; /* Higher than edges */
+}
+
+/* EdgeLabelRenderer content should be above everything */
+.archboard-scope .react-flow__edge-label-renderer {
+  z-index: 10000 !important;
+  pointer-events: none;
+}
+
+.archboard-scope .react-flow__edge-label-renderer > * {
+  pointer-events: auto;
+}
+
+.archboard-scope .react-flow__edge:hover .react-flow__edge-path + defs marker path {
+  fill: var(--dashboard-gradient-start) !important;
+}
+
+.archboard-scope .react-flow__edge.selected .react-flow__edge-path + defs marker path {
+  fill: var(--dashboard-gradient-start) !important;
+}
+
+/* Ensure arrow markers change color on hover */
+.archboard-scope .react-flow__edge:hover marker path {
+  fill: var(--dashboard-gradient-start) !important;
+}
+
+.archboard-scope .react-flow__edge.selected marker path {
+  fill: var(--dashboard-gradient-start) !important;
+}

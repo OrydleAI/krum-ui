@@ -1,7 +1,23 @@
 "use client"
 
 import React, { useState, useRef, useEffect, useCallback, useMemo, FormEvent } from "react"
-import { Send, Plus, Zap, GripVertical, RotateCcw, ChevronDown, User, Settings, LogOut, FolderOpen, PauseCircle } from "lucide-react"
+import {
+  Send,
+  Plus,
+  Zap,
+  GripVertical,
+  RotateCcw,
+  ChevronDown,
+  User,
+  Settings,
+  LogOut,
+  FolderOpen,
+  PauseCircle,
+  AlertTriangle,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react"
+import dynamic from "next/dynamic"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -35,6 +51,18 @@ import { formatDistanceToNow } from "date-fns"
 import type { Project, ProjectThread } from "@/lib/types/database";
 import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync";
 
+const LazyArchTab = dynamic(
+  () => import("./arch-tab").then((mod) => mod.ArchTab),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+        Loading Arch tab...
+      </div>
+    ),
+  }
+);
+
 interface ChatInterfaceProps {
   threadId: string | null;
   selectedSubAgent: SubAgent | null;
@@ -52,6 +80,7 @@ interface ChatInterfaceProps {
   currentProject?: Project | null;
   currentThread?: ProjectThread | null;
   initialMessage?: string | null;
+  agentRuntimeEnabled: boolean;
 }
 
 export const ChatInterface = React.memo<ChatInterfaceProps>(
@@ -70,6 +99,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     currentProject,
     currentThread,
     initialMessage,
+    agentRuntimeEnabled,
   }) => {
   const { toast } = useToast()
   const { activeProject } = useProjectStore()
@@ -91,6 +121,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [input, setInput] = useState("")
   const [leftPanelWidth, setLeftPanelWidth] = useState(35)
   const [isDragging, setIsDragging] = useState(false)
+  const [isChatPanelCollapsed, setIsChatPanelCollapsed] = useState(false)
   
   // Files and todos state from agent memory
   const [agentFiles, setAgentFiles] = useState<Record<string, string>>({})
@@ -101,7 +132,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false);
 
   // Enhanced useChat hook with interrupt support and processed tool calls
-  const { 
+  const {
     messages, 
     processedMessages,
     allToolCalls,
@@ -127,11 +158,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     // Single tool call pattern - current file being worked on
     pendingToolCall,
   } = useChat(
-      threadId,
-      setThreadId,
+      agentRuntimeEnabled ? threadId : null,
+      agentRuntimeEnabled ? setThreadId : () => {},
       onTodosUpdate,
       onFilesUpdate,
-      currentProject?.id, // Pass project_id for sandbox tools
+      agentRuntimeEnabled ? currentProject?.id : null, // Pass project_id for sandbox tools
+      agentRuntimeEnabled,
     );
   
   // Use agent state hook for additional state extraction
@@ -140,6 +172,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     isLoading,
     pendingInterrupt
   );
+  const isRuntimeDisabled = !agentRuntimeEnabled;
 
   // Get pending approval checkpoint for display
   const pendingCheckpoint = useMemo(() => {
@@ -182,7 +215,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
   // Auto-send initial message from homepage
   useEffect(() => {
-    if (initialMessage && !isLoading && messages.length === 0 && !hasAutoSentRef.current) {
+    if (
+      agentRuntimeEnabled &&
+      initialMessage &&
+      !isLoading &&
+      messages.length === 0 &&
+      !hasAutoSentRef.current
+    ) {
       const decodedMessage = decodeURIComponent(initialMessage);
       hasAutoSentRef.current = true;
       sendMessage(decodedMessage);
@@ -192,7 +231,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       url.searchParams.delete('initialMessage');
       window.history.replaceState({}, '', url.toString());
     }
-  }, [initialMessage, isLoading, messages.length]);
+  }, [agentRuntimeEnabled, initialMessage, isLoading, messages.length, sendMessage]);
 
   // Update handleRetry function to use connection retry for connection errors, message retry for message errors
   const handleRetry = useCallback(() => {
@@ -225,6 +264,10 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     router.push("/")
   }
 
+  const toggleChatPanel = useCallback(() => {
+    setIsChatPanelCollapsed((prev) => !prev);
+  }, []);
+
   const handleProjectSelect = (projectId: number) => {
     router.push(`/chat?projectId=${projectId}`)
   }
@@ -240,12 +283,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const handleSubmit = useCallback(
       (e: FormEvent) => {
         e.preventDefault();
+        if (isRuntimeDisabled) return;
         const messageText = input.trim();
         if (!messageText || isLoading) return;
         sendMessage(messageText);
         setInput("");
       },
-      [input, isLoading, sendMessage],
+      [input, isLoading, sendMessage, isRuntimeDisabled],
     );
 
   const handleStopStream = useCallback(() => {
@@ -265,13 +309,16 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   }, [resumeWorkflow, toast]);
 
   const handleNewThread = useCallback(() => {
+      if (isRuntimeDisabled) {
+        return;
+      }
       // Cancel any ongoing thread when creating new thread
       if (isLoading) {
         stopStream();
       }
       setIsThreadHistoryOpen(false);
       onNewThread();
-    }, [isLoading, stopStream, onNewThread]);
+    }, [isLoading, stopStream, onNewThread, isRuntimeDisabled]);
 
     const handleThreadSelect = useCallback(
       (id: string) => {
@@ -294,6 +341,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   // Watch for completed file operation tool calls and queue updates
   // Uses allToolCalls from useChat which properly tracks tool call status
   useEffect(() => {
+    if (isRuntimeDisabled) return;
     if (!currentProject?.sandbox_id) return;
     
     const sandboxId = currentProject.sandbox_id;
@@ -322,7 +370,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       // Mark as processed
       processedToolCallIdsRef.current.add(toolCall.id);
     }
-  }, [allToolCalls, currentProject?.sandbox_id, queueFileOperation]);
+  }, [allToolCalls, currentProject?.sandbox_id, queueFileOperation, isRuntimeDisabled]);
 
   const handleCloseSubAgentPanel = () => {
     setSubAgentPanelOpen(false)
@@ -374,7 +422,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
   // Show connection status or authentication errors only if no messages exist yet
   // If there are messages, show errors in-chat instead of full-page overlay
-  if ((authError || chatError) && messages.length === 0) {
+  if ((authError || chatError) && messages.length === 0 && !isRuntimeDisabled) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center space-y-4">
@@ -407,6 +455,19 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 K
               </div>
               Krum
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleChatPanel}
+              title={isChatPanelCollapsed ? "Open chat panel" : "Collapse chat panel"}
+              aria-label={isChatPanelCollapsed ? "Open chat panel" : "Collapse chat panel"}
+            >
+              {isChatPanelCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
             </Button>
           </div>
 
@@ -480,9 +541,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                       </DropdownMenuItem>
                     ))}
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={handleNewThread}>
+                    <DropdownMenuItem
+                      onClick={handleNewThread}
+                      disabled={isRuntimeDisabled}
+                    >
                       <Plus className="mr-2 h-4 w-4" />
-                      New Thread
+                      {isRuntimeDisabled ? "New Thread (disabled)" : "New Thread"}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -525,10 +589,21 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
       {/* Main Content */}
       <div ref={containerRef} className="flex-1 flex overflow-hidden relative min-h-0">
+        {!isChatPanelCollapsed && (
+          <>
         {/* Left Panel - Chat Area */}
         <div className="flex flex-col border-r border-border overflow-hidden" style={{ width: `${leftPanelWidth}%` }}>
+          {isRuntimeDisabled && (
+            <div className="border-b border-amber-500/40 bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="flex items-center gap-2 text-sm">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>LangGraph runtime is disabled in this environment. Chat execution is read-only.</span>
+              </div>
+            </div>
+          )}
+
           {/* Current Agent Indicator */}
-          {(chatCurrentAgent || isLoading) && (
+          {agentRuntimeEnabled && (chatCurrentAgent || isLoading) && (
             <div className="border-b border-border p-3">
               <CurrentAgentIndicator
                 currentAgent={chatCurrentAgent || agentState.currentAgent}
@@ -629,15 +704,17 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                       </div>
                       <div className="text-lg font-medium mb-2">Start Your First Conversation</div>
                       <div className="text-sm mb-4">
-                        This project doesn't have any threads yet. Click "New Thread" to start your first conversation with Krum AI.
+                        {isRuntimeDisabled
+                          ? "Agent runtime is disabled, so new threads cannot be created in this environment."
+                          : "This project doesn't have any threads yet. Click \"New Thread\" to start your first conversation with Krum AI."}
                       </div>
                       <Button 
                         onClick={handleNewThread} 
                         className="mx-auto"
-                        disabled={!currentProject}
+                        disabled={!currentProject || isRuntimeDisabled}
                       >
                         <Plus className="h-4 w-4 mr-2" />
-                        Start New Thread
+                        {isRuntimeDisabled ? "Thread Creation Disabled" : "Start New Thread"}
                       </Button>
                     </div>
                   ) : (
@@ -676,15 +753,33 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 <Input
                   value={input}
                   onChange={handleInputChange}
-                  placeholder={isLoading ? "Agent is responding..." : "Type your message..."}
+                  placeholder={
+                    isRuntimeDisabled
+                      ? "Agent runtime disabled in this environment"
+                      : isLoading
+                        ? "Agent is responding..."
+                        : "Type your message..."
+                  }
                   className="pr-20"
-                  disabled={isLoading}
+                  disabled={isLoading || isRuntimeDisabled}
                 />
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
-                  <Button type="button" variant="ghost" size="sm" className="h-8 w-8 p-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-8 p-0"
+                    disabled={isRuntimeDisabled}
+                  >
                     <Plus className="h-4 w-4" />
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" className="h-8 w-8 p-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-8 p-0"
+                    disabled={isRuntimeDisabled}
+                  >
                     <Zap className="h-4 w-4" />
                   </Button>
                 </div>
@@ -704,7 +799,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                   {isStopped ? "Stopping..." : "Stop"}
                 </Button>
               ) : (
-                <Button type="submit" size="default" disabled={!input.trim()}>
+                <Button
+                  type="submit"
+                  size="default"
+                  disabled={!input.trim() || isRuntimeDisabled}
+                >
                   <Send className="h-4 w-4" />
                 </Button>
               )}
@@ -718,6 +817,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         >
           <GripVertical className="h-4 w-4 text-muted-foreground group-hover:text-primary" />
         </div>
+          </>
+        )}
 
         {/* Right Panel - Tabbed Content */}
         <div className="flex flex-col overflow-hidden border-l border-border flex-1 min-w-0 p-2">
@@ -744,6 +845,16 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
             </button>
             <button
               className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
+                activeTab === "arch" 
+                  ? "bg-background text-foreground shadow-sm" 
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setActiveTab("arch")}
+            >
+              Arch
+            </button>
+            <button
+              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
                 activeTab === "preview" 
                   ? "bg-background text-foreground shadow-sm" 
                   : "text-muted-foreground hover:text-foreground"
@@ -755,8 +866,26 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           </div>
 
           {activeTab === "files" && (
-            <div className="flex-1 overflow-hidden min-h-0">
-              {currentProject?.sandbox_id ? (
+            <div className="flex h-full min-h-0 flex-col">
+              {isRuntimeDisabled && (
+                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Sandbox-dependent features are disabled in this environment.</span>
+                  </div>
+                </div>
+              )}
+              <div className="flex-1 overflow-hidden min-h-0">
+              {isRuntimeDisabled ? (
+                <div className="flex items-center justify-center h-full">
+                  <div className="text-center space-y-2 max-w-sm">
+                    <FolderOpen className="h-12 w-12 mx-auto text-muted-foreground/50" />
+                    <p className="text-sm text-muted-foreground">
+                      Files view is disabled because sandbox runtime is turned off.
+                    </p>
+                  </div>
+                </div>
+              ) : currentProject?.sandbox_id ? (
                 <SandboxFileExplorer 
                   sandboxId={currentProject.sandbox_id} 
                   className="h-full" 
@@ -781,17 +910,54 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 </div>
               )}
             </div>
+            </div>
           )}
 
           {activeTab === "scrum" && (
-            <div className="flex-1 overflow-hidden min-h-0">
+            <div className="flex h-full min-h-0 flex-col">
+              {isRuntimeDisabled && (
+                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Sandbox-dependent features are disabled in this environment.</span>
+                  </div>
+                </div>
+              )}
+              <div className="flex-1 overflow-hidden min-h-0">
               <ScrumTab />
+              </div>
             </div>
           )}
 
           {activeTab === "preview" && (
+            <div className="flex h-full min-h-0 flex-col">
+              {isRuntimeDisabled && (
+                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Sandbox-dependent features are disabled in this environment.</span>
+                  </div>
+                </div>
+              )}
+              <div className="flex-1 overflow-hidden min-h-0">
+              {isRuntimeDisabled ? (
+                <div className="flex items-center justify-center h-full">
+                  <div className="text-center space-y-2 max-w-sm">
+                    <p className="text-sm text-muted-foreground">
+                      Preview is unavailable while sandbox runtime is disabled.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <PreviewTab sandboxId={currentProject?.sandbox_id} />
+              )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "arch" && (
             <div className="flex-1 overflow-hidden min-h-0">
-              <PreviewTab sandboxId={currentProject?.sandbox_id} />
+              <LazyArchTab projectId={currentProject?.id ?? null} />
             </div>
           )}
         </div>

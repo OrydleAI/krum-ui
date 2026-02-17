@@ -2,6 +2,9 @@
   "name": "krum-ai",
   "version": "0.1.0",
   "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "build": "prisma generate && next build",
     "dev": "next dev",
@@ -17,6 +20,7 @@
     "db:studio": "prisma studio"
   },
   "dependencies": {
+    "@krum/archboard": "workspace:*",
     "@dnd-kit/core": "latest",
     "@emotion/is-prop-valid": "latest",
     "@hookform/resolvers": "^3.10.0",

@@ -9,9 +9,20 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/config';
 import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
+import { isAgentRuntimeEnabled } from '@/lib/config/runtime-flags';
 
 export async function POST(request: NextRequest) {
   try {
+    if (!isAgentRuntimeEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Agent runtime is disabled in this environment.',
+        },
+        { status: 503 }
+      );
+    }
+
     // Authenticate user
     const session = await getServerSession(authOptions);
     if (!session?.user?.id) {

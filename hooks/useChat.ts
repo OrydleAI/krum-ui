@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { useStream } from "@langchain/langgraph-sdk/react";
-import { type Message } from "@langchain/langgraph-sdk";
+import { Client, type Message } from "@langchain/langgraph-sdk";
 import { getConfig } from "@/lib/langgraph/config";
 import { v4 as uuidv4 } from "uuid";
 import type { 
@@ -21,6 +21,9 @@ import {
   getAllToolCalls,
   type ProcessedMessage,
 } from "@/lib/utils/tool-calls";
+
+const RUNTIME_DISABLED_MESSAGE =
+  "Agent runtime is disabled in this environment.";
 
 function getErrorMessage(error: any): string {
   const msg = error?.message || "";
@@ -56,8 +59,12 @@ export function useChat(
   onTodosUpdate: (todos: TodoItem[]) => void,
   onFilesUpdate: (files: Record<string, string>) => void,
   projectId?: number | null,
+  enabled: boolean = true,
 ) {
-  const deployment = useMemo(() => getConfig(), []);
+  const deployment = useMemo(() => {
+    if (!enabled) return null;
+    return getConfig();
+  }, [enabled]);
   const { session } = useAuthContext();
   const accessToken = process.env.NEXT_PUBLIC_LANGGRAPH_API_KEY || "demo-token";
 
@@ -78,22 +85,37 @@ export function useChat(
   const [pendingToolCall, setPendingToolCall] = useState<PendingToolCall | null>(null);
 
   const agentId = useMemo(() => {
+    if (!enabled) {
+      return "__disabled__";
+    }
+
     if (!deployment?.agentId) {
       throw new Error(`No agent ID configured in environment`);
     }
     return deployment.agentId;
-  }, [deployment]);
+  }, [deployment, enabled]);
 
   // Ref to store current client for resume operations
-  const clientRef = useRef(createClient(accessToken || ""));
+  const clientRef = useRef(
+    enabled
+      ? createClient(accessToken || "")
+      : new Client({ apiUrl: "http://127.0.0.1:1", apiKey: "" }),
+  );
 
   // Update client ref when access token changes
   useEffect(() => {
+    if (!enabled) return;
     clientRef.current = createClient(accessToken || "");
-  }, [accessToken]);
+  }, [accessToken, enabled]);
 
   // Add retry effect
   useEffect(() => {
+    if (!enabled) {
+      setShouldRetry(false);
+      setRetryCount(0);
+      return;
+    }
+
     if (shouldRetry && retryCount < 3) {
       const retryDelay = Math.min(1000 * Math.pow(2, retryCount), 5000);
       const timer = setTimeout(() => {
@@ -105,7 +127,7 @@ export function useChat(
 
       return () => clearTimeout(timer);
     }
-  }, [shouldRetry, retryCount]);
+  }, [shouldRetry, retryCount, enabled]);
 
   const handleUpdateEvent = useCallback(
     (data: { [node: string]: Partial<StreamStateType> }) => {
@@ -145,14 +167,15 @@ export function useChat(
   const stream = useStream<StreamStateType>({
     assistantId: agentId,
     client: clientRef.current,
-    reconnectOnMount: true,
-    threadId: threadId ?? null,
+    reconnectOnMount: enabled,
+    threadId: enabled ? (threadId ?? null) : null,
     onUpdateEvent: handleUpdateEvent,
     onThreadId: setThreadId,
     defaultHeaders: {
       "x-auth-scheme": "langsmith",
     },
     onError: (error: any) => {
+      if (!enabled) return;
       console.error("Stream error:", error);
       setChatError(getErrorMessage(error));
       
@@ -165,6 +188,7 @@ export function useChat(
   // Check for interrupts in stream state
   useEffect(() => {
     const checkForInterrupts = async () => {
+      if (!enabled) return;
       if (!threadId || !projectId) return;
       
       try {
@@ -232,10 +256,10 @@ export function useChat(
     };
 
     // Check for interrupts when stream stops loading
-    if (!stream.isLoading && threadId) {
+    if (enabled && !stream.isLoading && threadId) {
       checkForInterrupts();
     }
-  }, [stream.isLoading, threadId]);
+  }, [stream.isLoading, threadId, projectId, enabled]);
 
   // Reset retry count on successful connection
   useEffect(() => {
@@ -246,6 +270,11 @@ export function useChat(
 
   const sendMessage = useCallback(
     (message: string) => {
+      if (!enabled) {
+        setChatError(RUNTIME_DISABLED_MESSAGE);
+        return;
+      }
+
       setChatError(null);
       setLastMessage(message);
       setPendingInterrupt(null);
@@ -284,7 +313,7 @@ export function useChat(
         setChatError(error.message || "Failed to send message");
       }
     },
-    [stream],
+    [stream, enabled, projectId],
   );
 
   /**
@@ -292,6 +321,11 @@ export function useChat(
    */
   const resumeFromInterrupt = useCallback(
     async (resumeValue: boolean | string | Record<string, any>, feedback?: string) => {
+      if (!enabled) {
+        setChatError(RUNTIME_DISABLED_MESSAGE);
+        return;
+      }
+
       if (!threadId || !pendingInterrupt) {
         console.error("Cannot resume: no thread or pending interrupt");
         return;
@@ -351,7 +385,7 @@ export function useChat(
         setChatError(error.message || "Failed to resume workflow");
       }
     },
-    [threadId, pendingInterrupt, stream],
+    [threadId, pendingInterrupt, stream, projectId, enabled],
   );
 
   /**
@@ -375,15 +409,21 @@ export function useChat(
   );
 
   const stopStream = useCallback(() => {
+    if (!enabled) return;
     stream.stop();
     setIsStopped(true);
-  }, [stream]);
+  }, [stream, enabled]);
 
   /**
    * Resume a stopped workflow by submitting null input
    * This continues from the last checkpoint
    */
   const resumeWorkflow = useCallback(() => {
+    if (!enabled) {
+      setChatError(RUNTIME_DISABLED_MESSAGE);
+      return;
+    }
+
     if (!threadId) {
       console.error("Cannot resume: no thread");
       return;
@@ -401,14 +441,19 @@ export function useChat(
         },
       },
     });
-  }, [threadId, stream, projectId]);
+  }, [threadId, stream, projectId, enabled]);
 
   const retryConnection = useCallback(() => {
+    if (!enabled) {
+      setChatError(RUNTIME_DISABLED_MESSAGE);
+      return;
+    }
+
     console.log("Manual retry connection triggered");
     setChatError(null);
     setRetryCount(0);
     setShouldRetry(true);
-  }, []);
+  }, [enabled]);
 
   /**
    * Get current pending checkpoint for approval UI

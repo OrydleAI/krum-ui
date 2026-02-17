@@ -9,6 +9,11 @@
 
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/config';
+import type {
+  ArchCanvasResponse,
+  ArchVersionConflictResponse,
+  UpdateArchCanvasRequest,
+} from './types';
 
 // Environment configuration
 const FASTAPI_URL = process.env.FASTAPI_URL || 'http://localhost:8000';
@@ -20,10 +25,21 @@ export class FastAPIError extends Error {
   constructor(
     message: string,
     public status: number,
-    public detail?: string
+    public detail?: string,
+    public data?: unknown
   ) {
     super(message);
     this.name = 'FastAPIError';
+  }
+}
+
+/**
+ * Typed error for optimistic-concurrency conflict on arch canvas writes.
+ */
+export class ArchVersionConflictClientError extends FastAPIError {
+  constructor(public conflict: ArchVersionConflictResponse) {
+    super(conflict.message, 409, conflict.message, conflict);
+    this.name = 'ArchVersionConflictClientError';
   }
 }
 
@@ -44,6 +60,21 @@ interface RequestConfig {
 interface FastAPIResponse<T> {
   data: T;
   status: number;
+}
+
+function isArchVersionConflictResponse(
+  value: unknown
+): value is ArchVersionConflictResponse {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<ArchVersionConflictResponse>;
+  return (
+    candidate.error === 'version_conflict' &&
+    typeof candidate.message === 'string' &&
+    typeof candidate.project_id === 'number' &&
+    typeof candidate.current_version === 'number' &&
+    candidate.current_data !== undefined &&
+    typeof candidate.updated_at === 'string'
+  );
 }
 
 /**
@@ -124,9 +155,16 @@ export async function fastapi<T>(
   // Handle errors
   if (!response.ok) {
     let detail: string | undefined;
+    let errorBody: unknown;
     try {
-      const errorBody = await response.json();
-      detail = errorBody.detail || errorBody.message || errorBody.error;
+      errorBody = await response.json();
+      if (errorBody && typeof errorBody === 'object') {
+        const parsed = errorBody as Record<string, unknown>;
+        const maybeDetail = parsed.detail ?? parsed.message ?? parsed.error;
+        if (typeof maybeDetail === 'string') {
+          detail = maybeDetail;
+        }
+      }
     } catch {
       // Response body is not JSON
     }
@@ -134,7 +172,8 @@ export async function fastapi<T>(
     throw new FastAPIError(
       `FastAPI request failed: ${response.status} ${response.statusText}`,
       response.status,
-      detail
+      detail,
+      errorBody
     );
   }
 
@@ -266,6 +305,36 @@ export const threadsApi = {
     fastapiPost<Thread>(`/projects/${projectId}/threads`, data),
   updateLatest: (projectId: number, langgraphThreadId: string) =>
     fastapiPut(`/projects/${projectId}/threads/latest`, { langgraph_thread_id: langgraphThreadId }),
+};
+
+// =============================================================================
+// Arch Canvas API helpers
+// =============================================================================
+
+export const archApi = {
+  get: (projectId: number) =>
+    fastapiGet<ArchCanvasResponse>(`/projects/${projectId}/arch`),
+
+  update: async (
+    projectId: number,
+    data: UpdateArchCanvasRequest
+  ): Promise<ArchCanvasResponse> => {
+    try {
+      return await fastapiPut<ArchCanvasResponse>(
+        `/projects/${projectId}/arch`,
+        data
+      );
+    } catch (error) {
+      if (
+        error instanceof FastAPIError &&
+        error.status === 409 &&
+        isArchVersionConflictResponse(error.data)
+      ) {
+        throw new ArchVersionConflictClientError(error.data);
+      }
+      throw error;
+    }
+  },
 };
 
 // =============================================================================

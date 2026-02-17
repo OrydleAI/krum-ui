@@ -1,41 +1,54 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { 
-  projectsApi, 
-  threadsApi, 
+import {
+  projectsApi,
+  threadsApi,
   sandboxApi,
-  FastAPIError 
+  FastAPIError,
 } from "@/lib/api/fastapi-client";
+import { isAgentRuntimeEnabled } from "@/lib/config/runtime-flags";
+
+const AGENT_RUNTIME_DISABLED_ERROR =
+  "Agent runtime is disabled in this environment.";
 
 /**
- * Create a new project for a user with automatic Daytona sandbox creation
- * Forwards to FastAPI backend
+ * Create a new project for a user.
+ * When agent runtime is enabled, this also attempts sandbox creation.
  */
-export async function createProject(name: string, userId: number, description?: string) {
+export async function createProject(
+  name: string,
+  userId: number,
+  description?: string,
+) {
   try {
     // 1. Create the project via FastAPI
     const project = await projectsApi.create({ name, description });
 
-    // 2. Create sandbox and WAIT for it to complete
-    // This ensures /home/krum directory is ready before LangGraph tools run
-    try {
-      await sandboxApi.create(project.id);
-      console.log(`✅ Sandbox created for project ${project.id}`);
-    } catch (err) {
-      console.warn(`⚠️ Sandbox creation failed for project ${project.id}:`, err);
-      // Continue anyway - sandbox might be created later or already exists
+    // 2. Optionally create sandbox (default behavior is enabled)
+    if (isAgentRuntimeEnabled) {
+      try {
+        await sandboxApi.create(project.id);
+        console.log(`Sandbox created for project ${project.id}`);
+      } catch (err) {
+        console.warn(`Sandbox creation failed for project ${project.id}:`, err);
+        // Continue anyway - sandbox might be created later or already exists
+      }
+    } else {
+      console.info(
+        `Skipping sandbox creation for project ${project.id} because agent runtime is disabled.`,
+      );
     }
 
     revalidatePath("/chat");
     return { success: true, project };
   } catch (error) {
     console.error("Error creating project:", error);
-    
+
     if (error instanceof FastAPIError) {
       return { success: false, error: error.detail || error.message };
     }
-    
+
     return { success: false, error: "Failed to create project" };
   }
 }
@@ -49,11 +62,11 @@ export async function getUserProjects(userId: number) {
     return { success: true, projects: response.projects };
   } catch (error) {
     console.error("Error fetching user projects:", error);
-    
+
     if (error instanceof FastAPIError) {
       return { success: false, error: error.detail || error.message };
     }
-    
+
     return { success: false, error: "Failed to fetch projects" };
   }
 }
@@ -67,14 +80,14 @@ export async function getProject(projectId: number, userId: number) {
     return { success: true, project };
   } catch (error) {
     console.error("Error fetching project:", error);
-    
+
     if (error instanceof FastAPIError) {
       if (error.status === 404) {
         return { success: false, error: "Project not found" };
       }
       return { success: false, error: error.detail || error.message };
     }
-    
+
     return { success: false, error: "Failed to fetch project" };
   }
 }
@@ -85,7 +98,7 @@ export async function getProject(projectId: number, userId: number) {
 export async function updateProjectLatestThread(
   projectId: number,
   threadId: string,
-  userId: number
+  userId: number,
 ) {
   try {
     // Update latest thread via FastAPI using langgraph_thread_id directly
@@ -95,11 +108,11 @@ export async function updateProjectLatestThread(
     return { success: true };
   } catch (error) {
     console.error("Error updating project latest thread:", error);
-    
+
     if (error instanceof FastAPIError) {
       return { success: false, error: error.detail || error.message };
     }
-    
+
     return { success: false, error: "Failed to update project" };
   }
 }
@@ -107,28 +120,41 @@ export async function updateProjectLatestThread(
 /**
  * Manually create a Daytona sandbox for an existing project
  */
-export async function createSandboxForProject(projectId: number, projectName: string) {
+export async function createSandboxForProject(
+  projectId: number,
+  projectName: string,
+) {
   try {
+    if (!isAgentRuntimeEnabled) {
+      console.info(
+        `Sandbox creation blocked for project ${projectId} (${projectName}) because agent runtime is disabled.`,
+      );
+      return {
+        success: false,
+        error: AGENT_RUNTIME_DISABLED_ERROR,
+      };
+    }
+
     // Create sandbox via FastAPI
     const sandbox = await sandboxApi.create(projectId);
 
     revalidatePath("/");
     revalidatePath("/chat");
-    
+
     return { success: true, sandboxId: sandbox.sandbox_id };
   } catch (error) {
     console.error("Error creating sandbox for project:", error);
-    
+
     if (error instanceof FastAPIError) {
-      return { 
-        success: false, 
-        error: error.detail || error.message 
+      return {
+        success: false,
+        error: error.detail || error.message,
       };
     }
-    
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : "Failed to create sandbox" 
+
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to create sandbox",
     };
   }
 }
@@ -145,14 +171,14 @@ export async function deleteProject(projectId: number, userId: number) {
     return { success: true };
   } catch (error) {
     console.error("Error deleting project:", error);
-    
+
     if (error instanceof FastAPIError) {
       if (error.status === 404) {
         return { success: false, error: "Project not found" };
       }
       return { success: false, error: error.detail || error.message };
     }
-    
+
     return { success: false, error: "Failed to delete project" };
   }
 }

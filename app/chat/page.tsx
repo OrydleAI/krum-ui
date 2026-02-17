@@ -1,6 +1,9 @@
 "use client"
 
-import React, { useState, useCallback, useEffect, useRef } from "react"
+import "@xyflow/react/dist/style.css"
+import "@krum/archboard/styles/reactflow-overrides.css"
+
+import React, { Suspense, useState, useCallback, useEffect, useRef } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Plus, AlertCircle } from "lucide-react"
@@ -11,6 +14,7 @@ import { ChatInterface } from "@/components/chat/main-chat-interface"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { getProject } from "@/lib/actions/projects"
 import { getLatestThreadForProject, createThreadInProject } from "@/lib/actions/threads"
+import { isAgentRuntimeEnabled } from "@/lib/config/runtime-flags"
 import type { SubAgent, TodoItem } from "@/lib/types/agent-state"
 import type { Project, ProjectThread } from "@/lib/types/database"
 import {
@@ -21,7 +25,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 
-export default function ChatPage() {
+function ChatPageContent() {
   const { session: authSession } = useAuthContext();
   const { data: nextAuthSession } = useSession();
   const searchParams = useSearchParams();
@@ -30,6 +34,7 @@ export default function ChatPage() {
   const projectId = searchParams.get("projectId") ? parseInt(searchParams.get("projectId")!) : null;
   const threadIdParam = searchParams.get("threadId");
   const initialMessage = searchParams.get("initialMessage");
+  const agentRuntimeEnabled = isAgentRuntimeEnabled;
   
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [currentThread, setCurrentThread] = useState<ProjectThread | null>(null);
@@ -42,7 +47,6 @@ export default function ChatPage() {
   const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [noProjectsFound, setNoProjectsFound] = useState(false);
-  const [hasAutoSentMessage, setHasAutoSentMessage] = useState(false);
   
   // Background error modal state
   const [bgError, setBgError] = useState<{ title: string; message: string } | null>(null);
@@ -108,6 +112,16 @@ export default function ChatPage() {
           };
           
           setCurrentProject(project);
+
+          if (!agentRuntimeEnabled) {
+            setCurrentThread(null);
+            setThreadId(null);
+
+            if (threadIdParam) {
+              router.replace(`/chat?projectId=${projectId}`);
+            }
+            return;
+          }
           
           // If no specific thread is requested, get the latest thread or create one
           if (!threadIdParam) {
@@ -124,7 +138,12 @@ export default function ChatPage() {
             } else {
               // No threads exist - create one if we have an initial message (new project flow)
               // Otherwise set null and let user start fresh
-              if (initialMessage && authSession?.accessToken && !isCreatingThreadRef.current) {
+              if (
+                agentRuntimeEnabled &&
+                initialMessage &&
+                authSession?.accessToken &&
+                !isCreatingThreadRef.current
+              ) {
                 isCreatingThreadRef.current = true;
                 setIsCreatingThread(true);
                 
@@ -198,11 +217,20 @@ export default function ChatPage() {
     };
 
     loadProject();
-  }, [projectId, nextAuthSession?.user?.id]);
+  }, [
+    projectId,
+    nextAuthSession?.user?.id,
+    threadIdParam,
+    initialMessage,
+    authSession?.accessToken,
+    router,
+    agentRuntimeEnabled,
+  ]);
 
   // Handle thread parameter changes separately (without reloading project)
   // Only sync from URL to state when user navigates (not during streaming)
   useEffect(() => {
+    if (!agentRuntimeEnabled) return;
     if (!currentProject || !threadIdParam) return;
     
     // Skip if threadId already matches URL param (avoid loops during streaming)
@@ -217,11 +245,19 @@ export default function ChatPage() {
       setCurrentThread(thread);
       setThreadId(threadIdParam);
     }
-  }, [threadIdParam, currentProject, threadId]);
+  }, [threadIdParam, currentProject, threadId, agentRuntimeEnabled]);
 
   // When the threadId changes, fetch the thread state from the graph server
   useEffect(() => {
     const fetchThreadState = async () => {
+      if (!agentRuntimeEnabled) {
+        setTodos([])
+        setFiles({})
+        setAuthError(null)
+        setIsLoadingThreadState(false)
+        return
+      }
+
       if (!threadId || !authSession?.accessToken) {
         setTodos([])
         setFiles({})
@@ -263,9 +299,13 @@ export default function ChatPage() {
       }
     }
     fetchThreadState()
-  }, [threadId, authSession?.accessToken]);
+  }, [threadId, authSession?.accessToken, agentRuntimeEnabled]);
 
   const handleNewThread = useCallback(async () => {
+    if (!agentRuntimeEnabled) {
+      return;
+    }
+
     if (!projectId || !nextAuthSession?.user?.id) {
       return;
     }
@@ -298,9 +338,16 @@ export default function ChatPage() {
     } catch (error) {
       console.error("Error creating new thread:", error);
     }
-  }, [projectId, nextAuthSession?.user?.id, authSession?.accessToken, router]);
+  }, [
+    projectId,
+    nextAuthSession?.user?.id,
+    authSession?.accessToken,
+    router,
+    agentRuntimeEnabled,
+  ]);
 
   const handleThreadIdChange = useCallback((value: string | ((old: string | null) => string | null) | null) => {
+    if (!agentRuntimeEnabled) return;
     if (!projectId) return;
     
     // Don't use threadId in closure to keep callback stable during streaming
@@ -310,7 +357,7 @@ export default function ChatPage() {
       // Use replace to avoid history spam, scroll: false to prevent jumps
       router.replace(`/chat?projectId=${projectId}&threadId=${newThreadId}`, { scroll: false });
     }
-  }, [projectId, router]);
+  }, [projectId, router, agentRuntimeEnabled]);
 
   const handleTodosUpdate = useCallback((newTodos: TodoItem[]) => {
     setTodos(newTodos)
@@ -430,7 +477,22 @@ export default function ChatPage() {
         currentProject={currentProject}
         currentThread={currentThread}
         initialMessage={initialMessage}
+        agentRuntimeEnabled={agentRuntimeEnabled}
       />
     </AppLayout>
+  )
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="p-6">
+          <p className="text-sm text-muted-foreground">Loading chat...</p>
+        </main>
+      }
+    >
+      <ChatPageContent />
+    </Suspense>
   )
 }
