@@ -31,3 +31,4 @@ deep-agents-ui
 .env.local
 TODO.md
 PROMPT.md
+.worktrees/
