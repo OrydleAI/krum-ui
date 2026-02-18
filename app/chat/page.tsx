@@ -19,8 +19,6 @@ import type { SubAgent, TodoItem } from "@/lib/types/agent-state"
 import type { Project, ProjectThread } from "@/lib/types/database"
 import { useProjectStore } from "@/lib/stores/app-store"
 import {
-  buildInitialSentStorageKey,
-  buildPendingInitialStorageKey,
   hashInitialMessage,
   normalizeInitialMessage,
   type PendingInitialMessagePayload,
@@ -36,7 +34,6 @@ function ChatPageContent() {
   const threadIdParam = searchParams.get("threadId");
   const agentRuntimeEnabled = isAgentRuntimeEnabled;
   const pendingInitialMessages = useProjectStore((state) => state.pendingInitialMessages);
-  const setPendingInitialMessage = useProjectStore((state) => state.setPendingInitialMessage);
   const clearPendingInitialMessage = useProjectStore((state) => state.clearPendingInitialMessage);
   
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
@@ -347,23 +344,8 @@ function ChatPageContent() {
   const pendingInitialPayload =
     threadId ? pendingInitialMessages[threadId] ?? null : null;
 
-  const loadPendingPayloadFromSession = useCallback((targetThreadId: string) => {
-    try {
-      const raw = window.sessionStorage.getItem(buildPendingInitialStorageKey(targetThreadId));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as PendingInitialMessagePayload;
-      if (!parsed?.threadId || !parsed?.message || !parsed?.messageHash) return null;
-      if (parsed.threadId !== targetThreadId) return null;
-      return parsed;
-    } catch (error) {
-      console.warn("Failed to parse pending initial payload from sessionStorage", error);
-      return null;
-    }
-  }, []);
-
   const clearPendingPayload = useCallback((targetThreadId: string) => {
     clearPendingInitialMessage(targetThreadId);
-    window.sessionStorage.removeItem(buildPendingInitialStorageKey(targetThreadId));
   }, [clearPendingInitialMessage]);
 
   const checkInitialMessagePersisted = useCallback(async (payload: PendingInitialMessagePayload) => {
@@ -396,44 +378,12 @@ function ChatPageContent() {
   }, [authSession?.accessToken]);
 
   useEffect(() => {
-    if (!threadId) return;
-    if (pendingInitialPayload) return;
-
-    const sessionPayload = loadPendingPayloadFromSession(threadId);
-    if (!sessionPayload) return;
-
-    if (projectId && sessionPayload.projectId !== projectId) {
-      window.sessionStorage.removeItem(buildPendingInitialStorageKey(threadId));
-      return;
-    }
-
-    setPendingInitialMessage(sessionPayload);
-  }, [
-    loadPendingPayloadFromSession,
-    pendingInitialPayload,
-    projectId,
-    setPendingInitialMessage,
-    threadId,
-  ]);
-
-  useEffect(() => {
     const reconcilePendingInitial = async () => {
       if (!threadId || !pendingInitialPayload) return;
-
-      const sentKey = buildInitialSentStorageKey(
-        pendingInitialPayload.threadId,
-        pendingInitialPayload.messageHash,
-      );
-      const alreadySentInSession = window.sessionStorage.getItem(sentKey) === "1";
-      if (alreadySentInSession) {
-        clearPendingPayload(threadId);
-        return;
-      }
 
       const persisted = await checkInitialMessagePersisted(pendingInitialPayload);
       if (!persisted) return;
 
-      window.sessionStorage.setItem(sentKey, "1");
       clearPendingPayload(threadId);
     };
 
@@ -441,8 +391,6 @@ function ChatPageContent() {
   }, [checkInitialMessagePersisted, clearPendingPayload, pendingInitialPayload, threadId]);
 
   const handleInitialDispatchSuccess = useCallback((payload: PendingInitialMessagePayload) => {
-    const sentKey = buildInitialSentStorageKey(payload.threadId, payload.messageHash);
-    window.sessionStorage.setItem(sentKey, "1");
     clearPendingPayload(payload.threadId);
   }, [clearPendingPayload]);
 

@@ -42,6 +42,8 @@ interface Message {
   agentType?: AgentType
 }
 
+type InitialDispatchStatus = "dispatching" | "sent" | "failed"
+
 interface ProjectState {
   // Project Management
   projects: ProjectWithLatestThread[]
@@ -56,6 +58,7 @@ interface ProjectState {
   chatHistory: Message[]
   fileContents: Record<string, string>
   pendingInitialMessages: Record<string, PendingInitialMessagePayload>
+  initialDispatchStateByKey: Record<string, InitialDispatchStatus>
   
   // Project Actions
   setProjects: (projects: ProjectWithLatestThread[]) => void
@@ -73,6 +76,9 @@ interface ProjectState {
   setFileContent: (filename: string, content: string) => void
   setPendingInitialMessage: (payload: PendingInitialMessagePayload) => void
   clearPendingInitialMessage: (threadId: string) => void
+  claimInitialDispatch: (dispatchKey: string) => boolean
+  setInitialDispatchState: (dispatchKey: string, status: InitialDispatchStatus) => void
+  clearInitialDispatchState: (dispatchKey: string) => void
   
   // Project Context
   setProjectContext: (projectId: number | null) => void
@@ -92,6 +98,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
   chatHistory: [],
   fileContents: {},
   pendingInitialMessages: {},
+  initialDispatchStateByKey: {},
   
   // Project Actions
   setProjects: (projects) => set({ projects }),
@@ -140,7 +147,43 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     set((state) => {
       const nextPending = { ...state.pendingInitialMessages }
       delete nextPending[threadId]
-      return { pendingInitialMessages: nextPending }
+      const nextDispatchStateByKey = { ...state.initialDispatchStateByKey }
+      for (const key of Object.keys(nextDispatchStateByKey)) {
+        if (key.startsWith(`${threadId}:`)) {
+          delete nextDispatchStateByKey[key]
+        }
+      }
+      return {
+        pendingInitialMessages: nextPending,
+        initialDispatchStateByKey: nextDispatchStateByKey,
+      }
+    }),
+  claimInitialDispatch: (dispatchKey) => {
+    const current = get().initialDispatchStateByKey[dispatchKey]
+    if (current === "dispatching" || current === "sent") {
+      return false
+    }
+
+    set((state) => ({
+      initialDispatchStateByKey: {
+        ...state.initialDispatchStateByKey,
+        [dispatchKey]: "dispatching",
+      },
+    }))
+    return true
+  },
+  setInitialDispatchState: (dispatchKey, status) =>
+    set((state) => ({
+      initialDispatchStateByKey: {
+        ...state.initialDispatchStateByKey,
+        [dispatchKey]: status,
+      },
+    })),
+  clearInitialDispatchState: (dispatchKey) =>
+    set((state) => {
+      const nextDispatchStateByKey = { ...state.initialDispatchStateByKey }
+      delete nextDispatchStateByKey[dispatchKey]
+      return { initialDispatchStateByKey: nextDispatchStateByKey }
     }),
   
   // Project Context
