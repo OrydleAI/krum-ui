@@ -159,6 +159,7 @@ class FileTreeCache {
 
 // Export singleton instance
 export const fileTreeCache = new FileTreeCache();
+const fileTreeInFlight = new Map<string, Promise<FileNode>>();
 
 /**
  * Hook-friendly cache getter with React-Query style interface
@@ -168,19 +169,35 @@ export async function getCachedFileTree(
   basePath: string,
   fetcher: () => Promise<FileNode>
 ): Promise<FileNode> {
+  const cacheKey = `${sandboxId}:${basePath}`;
+
   // Try cache first
   const cached = fileTreeCache.get(sandboxId, basePath);
   if (cached) {
     return cached;
   }
 
+  // Deduplicate concurrent fetches for the same key
+  const existingInFlight = fileTreeInFlight.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
   // Fetch from API
-  const tree = await fetcher();
+  const inFlight = (async () => {
+    const tree = await fetcher();
+    // Store in cache
+    fileTreeCache.set(sandboxId, basePath, tree);
+    return tree;
+  })();
 
-  // Store in cache
-  fileTreeCache.set(sandboxId, basePath, tree);
+  fileTreeInFlight.set(cacheKey, inFlight);
 
-  return tree;
+  try {
+    return await inFlight;
+  } finally {
+    fileTreeInFlight.delete(cacheKey);
+  }
 }
 
 /**

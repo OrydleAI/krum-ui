@@ -22,9 +22,17 @@ import { useToast } from "@/hooks/use-toast"
 import { useSession, signOut } from "next-auth/react"
 import Link from "next/link"
 import { createProject } from "@/lib/actions/projects"
+import { createThreadInProject } from "@/lib/actions/threads"
+import { createClient } from "@/lib/langgraph/client"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { useProjects } from "@/hooks/use-projects"
 import { formatDistanceToNow } from "date-fns"
+import {
+  buildPendingInitialStorageKey,
+  hashInitialMessage,
+  normalizeInitialMessage,
+  type PendingInitialMessagePayload,
+} from "@/lib/utils/initial-message"
 
 export function Homepage() {
   const router = useRouter()
@@ -38,6 +46,7 @@ export function Homepage() {
   const [deleteProjectId, setDeleteProjectId] = useState<number | null>(null)
   const [deleteProjectName, setDeleteProjectName] = useState<string>('')
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const setPendingInitialMessage = useProjectStore((state) => state.setPendingInitialMessage)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   
   // Request locking to prevent double submissions
@@ -160,6 +169,11 @@ export function Homepage() {
     setIsCreatingProject(true)
     
     try {
+      const normalizedMessage = normalizeInitialMessage(input)
+      if (!normalizedMessage) {
+        throw new Error("Initial message cannot be empty")
+      }
+
       // Step 1: Create project in database (this is the critical path)
       const projectResult = await createProject(
         input.slice(0, 50) + (input.length > 50 ? "..." : ""), // Project name (truncated)
@@ -173,13 +187,44 @@ export function Homepage() {
 
       const project = projectResult.project
 
-      // Step 2: Navigate immediately after project creation - chat page will handle thread
-      // This shifts responsibility to chat page for thread creation (resilient to partial creation)
+      // Step 2: Create thread before navigation so chat can send immediately.
+      const langGraphClient = createClient(authSession.accessToken)
+      const newThread = await langGraphClient.threads.create()
+      const threadTitle = normalizedMessage.slice(0, 100)
+      const threadResult = await createThreadInProject(
+        project.id,
+        newThread.thread_id,
+        parseInt(session.user.id),
+        threadTitle + (normalizedMessage.length > 100 ? "..." : ""),
+      )
+
+      if (!threadResult.success) {
+        toast({
+          title: "Thread Metadata Warning",
+          description:
+            "Thread was created but metadata storage failed. Chat will still open for retry.",
+          variant: "destructive",
+        })
+      }
+
+      const pendingPayload: PendingInitialMessagePayload = {
+        projectId: project.id,
+        threadId: newThread.thread_id,
+        message: normalizedMessage,
+        messageHash: hashInitialMessage(normalizedMessage),
+        createdAt: Date.now(),
+      }
+
+      setPendingInitialMessage(pendingPayload)
+      window.sessionStorage.setItem(
+        buildPendingInitialStorageKey(newThread.thread_id),
+        JSON.stringify(pendingPayload),
+      )
+
+      // Step 3: Navigate immediately after project + thread creation.
       if (!hasNavigatedRef.current) {
         hasNavigatedRef.current = true
-        
-        // Navigate to chat with initialMessage - chat page will create thread if needed
-        router.push(`/chat?projectId=${project.id}&initialMessage=${encodeURIComponent(input)}`)
+        router.push(`/chat?projectId=${project.id}&threadId=${newThread.thread_id}`)
       }
 
     } catch (error) {

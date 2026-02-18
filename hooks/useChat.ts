@@ -16,6 +16,10 @@ import type {
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
+import {
+  buildResumeRunStorageKey,
+  buildStoppedStorageKey,
+} from "@/lib/utils/initial-message";
 import { 
   processMessagesWithToolCalls, 
   getAllToolCalls,
@@ -24,6 +28,15 @@ import {
 
 const RUNTIME_DISABLED_MESSAGE =
   "Agent runtime is disabled in this environment.";
+
+type CreatedRun = {
+  runId: string;
+  threadId: string;
+};
+
+type SendMessageOptions = {
+  streamResumable?: boolean;
+};
 
 function getErrorMessage(error: any): string {
   const msg = error?.message || "";
@@ -51,6 +64,33 @@ function isRetryableError(error: any): boolean {
          error?.code === 'NETWORK_ERROR';
 }
 
+function canUseSessionStorage(): boolean {
+  return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
+}
+
+function clearStoppedMarker(threadId: string | null): void {
+  if (!threadId || !canUseSessionStorage()) return;
+  window.sessionStorage.removeItem(buildStoppedStorageKey(threadId));
+}
+
+function setStoppedMarker(threadId: string | null): void {
+  if (!threadId || !canUseSessionStorage()) return;
+  window.sessionStorage.setItem(buildStoppedStorageKey(threadId), "1");
+}
+
+function hasStoppedMarker(threadId: string | null): boolean {
+  if (!threadId || !canUseSessionStorage()) return false;
+  return window.sessionStorage.getItem(buildStoppedStorageKey(threadId)) === "1";
+}
+
+function isActiveTaskStatus(status: unknown): boolean {
+  const normalized = String(status ?? "").toLowerCase();
+  return normalized === "pending" ||
+    normalized === "running" ||
+    normalized === "in_progress" ||
+    normalized === "queued";
+}
+
 export function useChat(
   threadId: string | null,
   setThreadId: (
@@ -73,6 +113,8 @@ export function useChat(
   const [retryCount, setRetryCount] = useState(0);
   const [shouldRetry, setShouldRetry] = useState(false);
   const [isStopped, setIsStopped] = useState(false);
+  const [lastCreatedRun, setLastCreatedRun] = useState<CreatedRun | null>(null);
+  const [reconnectBlockedByStop, setReconnectBlockedByStop] = useState(false);
   
   // Interrupt/Approval state
   const [pendingInterrupt, setPendingInterrupt] = useState<Interrupt | null>(null);
@@ -101,12 +143,22 @@ export function useChat(
       ? createClient(accessToken || "")
       : new Client({ apiUrl: "http://127.0.0.1:1", apiKey: "" }),
   );
+  const joinedRunRef = useRef<string | null>(null);
 
   // Update client ref when access token changes
   useEffect(() => {
     if (!enabled) return;
     clientRef.current = createClient(accessToken || "");
   }, [accessToken, enabled]);
+
+  useEffect(() => {
+    if (!enabled) {
+      setReconnectBlockedByStop(false);
+      return;
+    }
+
+    setReconnectBlockedByStop(hasStoppedMarker(threadId));
+  }, [enabled, threadId]);
 
   // Add retry effect
   useEffect(() => {
@@ -167,10 +219,31 @@ export function useChat(
   const stream = useStream<StreamStateType>({
     assistantId: agentId,
     client: clientRef.current,
-    reconnectOnMount: enabled,
+    reconnectOnMount: enabled && !reconnectBlockedByStop,
     threadId: enabled ? (threadId ?? null) : null,
     onUpdateEvent: handleUpdateEvent,
     onThreadId: setThreadId,
+    onCreated: (run: any) => {
+      if (!run?.run_id || !run?.thread_id) return;
+
+      const createdRun = { runId: run.run_id as string, threadId: run.thread_id as string };
+      setLastCreatedRun(createdRun);
+      setIsStopped(false);
+      clearStoppedMarker(createdRun.threadId);
+      setReconnectBlockedByStop(false);
+
+      if (canUseSessionStorage()) {
+        window.sessionStorage.setItem(
+          buildResumeRunStorageKey(createdRun.threadId),
+          createdRun.runId,
+        );
+      }
+    },
+    onFinish: (_: unknown, run: any) => {
+      const finishedThreadId = (run?.thread_id as string | undefined) ?? threadId ?? null;
+      if (!finishedThreadId || !canUseSessionStorage()) return;
+      window.sessionStorage.removeItem(buildResumeRunStorageKey(finishedThreadId));
+    },
     defaultHeaders: {
       "x-auth-scheme": "langsmith",
     },
@@ -268,14 +341,54 @@ export function useChat(
     }
   }, [chatError, stream.isLoading, retryCount]);
 
+  useEffect(() => {
+    if (!enabled || !threadId || reconnectBlockedByStop) return;
+    if (!canUseSessionStorage()) return;
+
+    const storedRunId = window.sessionStorage.getItem(buildResumeRunStorageKey(threadId));
+    if (!storedRunId || joinedRunRef.current === storedRunId) return;
+
+    const maybeJoin = async () => {
+      try {
+        const state = await clientRef.current.threads.getState(threadId);
+        const tasks = Array.isArray((state as any)?.tasks) ? (state as any).tasks : [];
+
+        const hasMatchingActiveTask = tasks.some((task: any) => {
+          const taskRunId = task?.run_id ?? task?.id;
+          return taskRunId === storedRunId && isActiveTaskStatus(task?.status);
+        });
+
+        const hasAnyActiveTask = tasks.some((task: any) => isActiveTaskStatus(task?.status));
+        if (!hasMatchingActiveTask && !hasAnyActiveTask) {
+          window.sessionStorage.removeItem(buildResumeRunStorageKey(threadId));
+          return;
+        }
+
+        const joinStream = (stream as any).joinStream;
+        if (typeof joinStream !== "function") return;
+
+        joinStream(storedRunId);
+        joinedRunRef.current = storedRunId;
+      } catch (error) {
+        console.warn("Failed to validate/join stored run, clearing resume key", error);
+        window.sessionStorage.removeItem(buildResumeRunStorageKey(threadId));
+      }
+    };
+
+    void maybeJoin();
+  }, [enabled, reconnectBlockedByStop, stream, threadId]);
+
   const sendMessage = useCallback(
-    (message: string) => {
+    (message: string, options?: SendMessageOptions) => {
       if (!enabled) {
         setChatError(RUNTIME_DISABLED_MESSAGE);
         return;
       }
 
       setChatError(null);
+      clearStoppedMarker(threadId);
+      setReconnectBlockedByStop(false);
+      setIsStopped(false);
       setLastMessage(message);
       setPendingInterrupt(null);
       setIsWaitingApproval(false);
@@ -306,6 +419,7 @@ export function useChat(
                 project_id: projectId,  // Pass in configurable - accessible via get_config()
               },
             },
+            streamResumable: options?.streamResumable ?? true,
           },
         );
       } catch (error: any) {
@@ -313,7 +427,7 @@ export function useChat(
         setChatError(error.message || "Failed to send message");
       }
     },
-    [stream, enabled, projectId],
+    [stream, enabled, projectId, threadId],
   );
 
   /**
@@ -332,6 +446,9 @@ export function useChat(
       }
 
       setChatError(null);
+      clearStoppedMarker(threadId);
+      setReconnectBlockedByStop(false);
+      setIsStopped(false);
       
       try {
         // Update the checkpoint status optimistically
@@ -412,7 +529,9 @@ export function useChat(
     if (!enabled) return;
     stream.stop();
     setIsStopped(true);
-  }, [stream, enabled]);
+    setStoppedMarker(threadId);
+    setReconnectBlockedByStop(true);
+  }, [stream, enabled, threadId]);
 
   /**
    * Resume a stopped workflow by submitting null input
@@ -431,6 +550,8 @@ export function useChat(
     
     setIsStopped(false);
     setChatError(null);
+    clearStoppedMarker(threadId);
+    setReconnectBlockedByStop(false);
     
     // Submit null to continue from last checkpoint
     stream.submit(null, {
@@ -491,6 +612,8 @@ export function useChat(
     lastMessage,
     retryConnection,
     isRetrying: shouldRetry,
+    lastCreatedRun,
+    reconnectBlockedByStop,
     
     // Interrupt/Approval state
     pendingInterrupt,

@@ -22,46 +22,82 @@ type ProjectFromDB = {
   }[];
 };
 
+const PROJECTS_CACHE_TTL_MS = 15_000;
+const projectsInFlightByUser = new Map<number, Promise<ProjectWithLatestThread[]>>();
+const projectsCacheByUser = new Map<
+  number,
+  { timestamp: number; data: ProjectWithLatestThread[] }
+>();
+
 export function useProjects() {
   const { data: session } = useSession();
   const { projects, setProjects } = useProjectStore();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadProjects = async () => {
+  const loadProjects = async (options?: { force?: boolean }) => {
     if (!session?.user?.id) {
+      setLoading(false);
+      return;
+    }
+
+    const userId = parseInt(session.user.id);
+    const shouldForce = options?.force === true;
+    const cached = projectsCacheByUser.get(userId);
+    if (
+      !shouldForce &&
+      cached &&
+      Date.now() - cached.timestamp < PROJECTS_CACHE_TTL_MS
+    ) {
+      setProjects(cached.data);
+      setError(null);
       setLoading(false);
       return;
     }
 
     try {
       setLoading(true);
-      const result = await getUserProjects(parseInt(session.user.id));
-      
-      if (result.success && result.projects) {
-        // Transform the result to match our store's expected format
-        const transformedProjects: ProjectWithLatestThread[] = result.projects.map((project: any) => ({
-          id: project.id,
-          user_id: project.user_id,
-          name: project.name,
-          description: project.description,
-          status: project.status,
-          created_at: project.created_at,
-          updated_at: project.updated_at,
-          latest_thread_id: project.project_threads?.[0]?.langgraph_thread_id || null,
-          langgraph_thread_count: project.project_threads?.length || 0,
-          project_threads: project.project_threads || [],
-        }));
-        
-        setProjects(transformedProjects);
-        setError(null);
-      } else {
-        setError(result.error || "Failed to load projects");
+
+      const existingInFlight = projectsInFlightByUser.get(userId);
+      const request =
+        existingInFlight ??
+        (async () => {
+          const result = await getUserProjects(userId);
+          if (!result.success || !result.projects) {
+            throw new Error(result.error || "Failed to load projects");
+          }
+
+          return result.projects.map((project: any) => ({
+            id: project.id,
+            user_id: project.user_id,
+            name: project.name,
+            description: project.description,
+            status: project.status,
+            created_at: project.created_at,
+            updated_at: project.updated_at,
+            latest_thread_id: project.project_threads?.[0]?.langgraph_thread_id || null,
+            langgraph_thread_count: project.project_threads?.length || 0,
+            project_threads: project.project_threads || [],
+          })) as ProjectWithLatestThread[];
+        })();
+
+      if (!existingInFlight) {
+        projectsInFlightByUser.set(userId, request);
       }
+
+      const transformedProjects = await request;
+      projectsCacheByUser.set(userId, {
+        timestamp: Date.now(),
+        data: transformedProjects,
+      });
+
+      setProjects(transformedProjects);
+      setError(null);
     } catch (err) {
       setError("An error occurred while loading projects");
       console.error("Error loading projects:", err);
     } finally {
+      projectsInFlightByUser.delete(userId);
       setLoading(false);
     }
   };
@@ -74,6 +110,6 @@ export function useProjects() {
     projects,
     loading,
     error,
-    refetch: loadProjects,
+    refetch: () => loadProjects({ force: true }),
   };
 }

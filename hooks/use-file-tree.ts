@@ -46,9 +46,6 @@ export function useFileTree({
    * Fetch file tree from API (core logic)
    */
   const fetchFromApi = useCallback(async (): Promise<FileNode> => {
-    // Invalidate cache first
-    fileTreeCache.invalidate(sandboxId, basePath);
-    
     // Fetch from API
     const response = await fetch(
       `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(basePath)}`
@@ -91,19 +88,21 @@ export function useFileTree({
   /**
    * Standard fetch with loading states
    */
-  const fetchFileTree = useCallback(async () => {
+  const fetchFileTree = useCallback(async (forceRefresh: boolean = false) => {
     setIsLoading(true);
     setLoadingTree(true);
     setError(null);
     setTreeError(null);
 
     try {
-      // Try to get from cache or fetch
-      const fileTree = await getCachedFileTree(
-        sandboxId,
-        basePath,
-        fetchFromApi
-      );
+      const fileTree = forceRefresh
+        ? await (async () => {
+            fileTreeCache.invalidate(sandboxId, basePath);
+            const freshTree = await fetchFromApi();
+            fileTreeCache.set(sandboxId, basePath, freshTree);
+            return freshTree;
+          })()
+        : await getCachedFileTree(sandboxId, basePath, fetchFromApi);
 
       // Update store
       setFileTree(sandboxId, fileTree);
@@ -130,14 +129,16 @@ export function useFileTree({
    */
   const silentRefetch = useCallback(async () => {
     try {
+      fileTreeCache.invalidate(sandboxId, basePath);
       const fileTree = await fetchFromApi();
+      fileTreeCache.set(sandboxId, basePath, fileTree);
       
       // Update store silently (no loading state)
       setFileTreeSilently(sandboxId, fileTree);
     } catch (err) {
       // Silent fail for background refresh
     }
-  }, [sandboxId, fetchFromApi, setFileTreeSilently]);
+  }, [sandboxId, basePath, fetchFromApi, setFileTreeSilently]);
 
   const invalidate = useCallback(() => {
     fileTreeCache.invalidate(sandboxId, basePath);
@@ -146,7 +147,7 @@ export function useFileTree({
   // Auto-load on mount
   useEffect(() => {
     if (autoLoad && sandboxId) {
-      fetchFileTree();
+      fetchFileTree(false);
     }
   }, [autoLoad, sandboxId, fetchFileTree]);
 
@@ -154,7 +155,7 @@ export function useFileTree({
     tree,
     isLoading,
     error,
-    refetch: fetchFileTree,
+    refetch: () => fetchFileTree(true),
     silentRefetch,
     invalidate,
   };

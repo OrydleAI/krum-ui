@@ -50,6 +50,7 @@ import { useSession, signOut } from "next-auth/react"
 import { formatDistanceToNow } from "date-fns"
 import type { Project, ProjectThread } from "@/lib/types/database";
 import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync";
+import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message";
 
 const LazyArchTab = dynamic(
   () => import("./arch-tab").then((mod) => mod.ArchTab),
@@ -79,9 +80,11 @@ interface ChatInterfaceProps {
   authError?: string | null;
   currentProject?: Project | null;
   currentThread?: ProjectThread | null;
-  initialMessage?: string | null;
+  pendingInitialPayload?: PendingInitialMessagePayload | null;
+  checkInitialMessagePersisted?: (payload: PendingInitialMessagePayload) => Promise<boolean>;
+  onInitialDispatchSuccess?: (payload: PendingInitialMessagePayload) => void;
+  onInitialDispatchFailure?: (payload: PendingInitialMessagePayload) => void;
   agentRuntimeEnabled: boolean;
-  isSettingUpConversation?: boolean;
 }
 
 export const ChatInterface = React.memo<ChatInterfaceProps>(
@@ -99,9 +102,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     authError,
     currentProject,
     currentThread,
-    initialMessage,
+    pendingInitialPayload,
+    checkInitialMessagePersisted,
+    onInitialDispatchSuccess,
+    onInitialDispatchFailure,
     agentRuntimeEnabled,
-    isSettingUpConversation = false,
   }) => {
   const { toast } = useToast()
   const { activeProject } = useProjectStore()
@@ -109,7 +114,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const { workflowStep, setWorkflowStep } = useAgentStore()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
-  const hasAutoSentRef = useRef(false);
+  const initialDispatchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialDispatchAttemptedHashRef = useRef<string | null>(null);
   
   // Session and navigation
   const { data: session } = useSession()
@@ -124,6 +130,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [leftPanelWidth, setLeftPanelWidth] = useState(35)
   const [isDragging, setIsDragging] = useState(false)
   const [isChatPanelCollapsed, setIsChatPanelCollapsed] = useState(false)
+  const [initialDispatchStatus, setInitialDispatchStatus] = useState<"idle" | "dispatching" | "failed" | "sent">("idle")
+  const [initialDispatchError, setInitialDispatchError] = useState<string | null>(null)
   
   // Files and todos state from agent memory
   const [agentFiles, setAgentFiles] = useState<Record<string, string>>({})
@@ -159,6 +167,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     streamState,
     // Single tool call pattern - current file being worked on
     pendingToolCall,
+    lastCreatedRun,
   } = useChat(
       agentRuntimeEnabled ? threadId : null,
       agentRuntimeEnabled ? setThreadId : () => {},
@@ -215,26 +224,90 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }
   }, [rejectInterrupt, toast]);
 
-  // Auto-send initial message from homepage
-  useEffect(() => {
-    if (
-      agentRuntimeEnabled &&
-      threadId &&
-      initialMessage &&
-      !isLoading &&
-      messages.length === 0 &&
-      !hasAutoSentRef.current
-    ) {
-      const decodedMessage = decodeURIComponent(initialMessage);
-      hasAutoSentRef.current = true;
-      sendMessage(decodedMessage);
-      
-      // Remove the initialMessage from URL to prevent re-sending
-      const url = new URL(window.location.href);
-      url.searchParams.delete('initialMessage');
-      window.history.replaceState({}, '', url.toString());
+  const clearInitialDispatchTimer = useCallback(() => {
+    if (initialDispatchTimeoutRef.current) {
+      clearTimeout(initialDispatchTimeoutRef.current)
+      initialDispatchTimeoutRef.current = null
     }
-  }, [agentRuntimeEnabled, threadId, initialMessage, isLoading, messages.length, sendMessage]);
+  }, [])
+
+  const markInitialDispatchSent = useCallback((payload: PendingInitialMessagePayload) => {
+    clearInitialDispatchTimer()
+    setInitialDispatchStatus("sent")
+    setInitialDispatchError(null)
+    onInitialDispatchSuccess?.(payload)
+  }, [clearInitialDispatchTimer, onInitialDispatchSuccess])
+
+  const dispatchPendingInitialMessage = useCallback(async () => {
+    if (!agentRuntimeEnabled || !threadId || !pendingInitialPayload) return
+    if (threadId !== pendingInitialPayload.threadId) return
+    if (initialDispatchStatus === "dispatching") return
+
+    setInitialDispatchStatus("dispatching")
+    setInitialDispatchError(null)
+    initialDispatchAttemptedHashRef.current = pendingInitialPayload.messageHash
+    sendMessage(pendingInitialPayload.message, { streamResumable: true })
+
+    clearInitialDispatchTimer()
+    initialDispatchTimeoutRef.current = setTimeout(async () => {
+      const stillPending = initialDispatchAttemptedHashRef.current === pendingInitialPayload.messageHash
+      if (!stillPending) return
+
+      try {
+        const persisted = await (checkInitialMessagePersisted?.(pendingInitialPayload) ?? Promise.resolve(false))
+        if (persisted) {
+          markInitialDispatchSent(pendingInitialPayload)
+          return
+        }
+      } catch (error) {
+        console.warn("Initial dispatch timeout reconciliation failed:", error)
+      }
+
+      setInitialDispatchStatus("failed")
+      setInitialDispatchError("Initial message dispatch timed out. Retry from chat.")
+      onInitialDispatchFailure?.(pendingInitialPayload)
+    }, 12000)
+  }, [
+    agentRuntimeEnabled,
+    checkInitialMessagePersisted,
+    clearInitialDispatchTimer,
+    initialDispatchStatus,
+    markInitialDispatchSent,
+    onInitialDispatchFailure,
+    pendingInitialPayload,
+    sendMessage,
+    threadId,
+  ])
+
+  useEffect(() => {
+    if (!pendingInitialPayload || !threadId || threadId !== pendingInitialPayload.threadId) {
+      setInitialDispatchStatus("idle")
+      setInitialDispatchError(null)
+      initialDispatchAttemptedHashRef.current = null
+      clearInitialDispatchTimer()
+      return
+    }
+
+    if (initialDispatchStatus === "idle") {
+      void dispatchPendingInitialMessage()
+    }
+  }, [clearInitialDispatchTimer, dispatchPendingInitialMessage, initialDispatchStatus, pendingInitialPayload, threadId])
+
+  useEffect(() => {
+    if (!pendingInitialPayload || !threadId) return
+    if (initialDispatchStatus !== "dispatching") return
+    if (!lastCreatedRun) return
+    if (lastCreatedRun.threadId !== threadId) return
+    if (initialDispatchAttemptedHashRef.current !== pendingInitialPayload.messageHash) return
+
+    markInitialDispatchSent(pendingInitialPayload)
+  }, [initialDispatchStatus, lastCreatedRun, markInitialDispatchSent, pendingInitialPayload, threadId])
+
+  useEffect(() => {
+    return () => {
+      clearInitialDispatchTimer()
+    }
+  }, [clearInitialDispatchTimer])
 
   // Update handleRetry function to use connection retry for connection errors, message retry for message errors
   const handleRetry = useCallback(() => {
@@ -255,6 +328,23 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       retryConnection();
     }
   }, [chatError, lastMessage, sendMessage, retryConnection]);
+
+  const handleRetryInitialDispatch = useCallback(async () => {
+    if (!pendingInitialPayload) return
+
+    try {
+      const persisted = await (checkInitialMessagePersisted?.(pendingInitialPayload) ?? Promise.resolve(false))
+      if (persisted) {
+        markInitialDispatchSent(pendingInitialPayload)
+        return
+      }
+    } catch (error) {
+      console.warn("Initial dispatch retry reconciliation failed:", error)
+    }
+
+    setInitialDispatchStatus("idle")
+    setInitialDispatchError(null)
+  }, [checkInitialMessagePersisted, markInitialDispatchSent, pendingInitialPayload])
 
   // Handle sub-agent selection and panel opening
   const handleSelectSubAgent = useCallback((subAgent: SubAgent) => {
@@ -337,6 +427,14 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }, []);
 
     const hasMessages = messages.length > 0;
+    const hasPendingInitialForThread =
+      Boolean(pendingInitialPayload) &&
+      Boolean(threadId) &&
+      pendingInitialPayload?.threadId === threadId;
+    const showInitialDispatchLoader =
+      hasPendingInitialForThread &&
+      initialDispatchStatus === "dispatching" &&
+      processedMessages.length === 0;
 
   // File operation queue for optimistic tree updates
   const { queueFileOperation, clearFileOperations } = useFileSystemStore();
@@ -697,15 +795,32 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 </div>
               </div>
             )}
+            {hasPendingInitialForThread && initialDispatchStatus === "failed" && (
+              <div className="bg-card border border-border p-3 rounded-lg">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-medium text-foreground">
+                      Initial message was not confirmed
+                    </div>
+                    <div className="text-sm text-muted-foreground">
+                      {initialDispatchError ?? "Retry to send the first message for this thread."}
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={handleRetryInitialDispatch}>
+                    Retry
+                  </Button>
+                </div>
+              </div>
+            )}
             <div className="space-y-4 flex flex-col">
-              {isSettingUpConversation ? (
+              {showInitialDispatchLoader ? (
                 <div className="text-center text-muted-foreground py-12">
                   <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
                     <div className="animate-spin h-5 w-5 border-2 border-primary border-t-transparent rounded-full" />
                   </div>
-                  <div className="text-lg font-medium mb-2">Setting up conversation...</div>
+                  <div className="text-lg font-medium mb-2">Sending initial message...</div>
                   <div className="text-sm">
-                    Preparing your thread and initial message.
+                    Your thread is ready. Dispatching the first message now.
                   </div>
                 </div>
               ) : processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (

@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Project, ProjectWithLatestThread, ProjectThread } from "@/lib/types/database"
 import type { AgentType, WorkflowStatus } from "@/lib/types/agent-state"
+import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message"
 
 // User store for profile and preferences
 interface UserState {
@@ -54,6 +55,7 @@ interface ProjectState {
   // Chat State
   chatHistory: Message[]
   fileContents: Record<string, string>
+  pendingInitialMessages: Record<string, PendingInitialMessagePayload>
   
   // Project Actions
   setProjects: (projects: ProjectWithLatestThread[]) => void
@@ -69,6 +71,8 @@ interface ProjectState {
   // Chat Actions
   addMessage: (message: Omit<Message, "id" | "timestamp">) => void
   setFileContent: (filename: string, content: string) => void
+  setPendingInitialMessage: (payload: PendingInitialMessagePayload) => void
+  clearPendingInitialMessage: (threadId: string) => void
   
   // Project Context
   setProjectContext: (projectId: number | null) => void
@@ -87,6 +91,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
   // Chat State
   chatHistory: [],
   fileContents: {},
+  pendingInitialMessages: {},
   
   // Project Actions
   setProjects: (projects) => set({ projects }),
@@ -124,6 +129,19 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     set((state) => ({
       fileContents: { ...state.fileContents, [filename]: content },
     })),
+  setPendingInitialMessage: (payload) =>
+    set((state) => ({
+      pendingInitialMessages: {
+        ...state.pendingInitialMessages,
+        [payload.threadId]: payload,
+      },
+    })),
+  clearPendingInitialMessage: (threadId) =>
+    set((state) => {
+      const nextPending = { ...state.pendingInitialMessages }
+      delete nextPending[threadId]
+      return { pendingInitialMessages: nextPending }
+    }),
   
   // Project Context
   setProjectContext: (projectId) => set({ currentProjectId: projectId }),
