@@ -42,6 +42,7 @@ import { useConnectionValidation } from '../../hooks/useConnectionValidation';
 import { useDialogState } from '../../hooks/useDialogState';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { useContextMenuActions } from '../../hooks/useContextMenuActions';
+import { getAbsolutePosition } from '../../stores/modules/groupActions/utils';
 import {
   // Helper functions
   getSnappedCanvasPosition,
@@ -69,8 +70,8 @@ export interface WorkflowCanvasProps {
 // nodeTypes is imported from ./nodeTypes.ts
 
 const defaultEdgeOptions = {
-  style: { stroke: '#b1b1b7', strokeWidth: 2 },
-  markerEnd: { type: MarkerType.Arrow, color: '#b1b1b7' },
+  style: { stroke: '#d4d4d8', strokeWidth: 2 },
+  markerEnd: { type: MarkerType.ArrowClosed, color: '#d4d4d8' },
   zIndex: 10, // Set edges below regular nodes (z-index 2000) but above sticky notes (z-index 1)
 };
 
@@ -98,6 +99,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
   }, ref) => {
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance<AppNode, AppEdge> | null>(null);
+  const archboardScopeRef = useRef<HTMLDivElement>(null);
   const isDeletingRef = useRef(false); // Track deletion state
     
     // Use Zustand store as single source of truth for ReactFlow state
@@ -308,6 +310,16 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       setTimeout(() => setErrorMessage(null), ERROR_MESSAGE_DURATION_MS);
     }, []);
 
+    // Set/clear data-connecting attribute on the archboard scope div so CSS can
+    // reveal the MagneticHandle CirclePlus icon on all handles while dragging.
+    const handleConnectStart = useCallback(() => {
+      archboardScopeRef.current?.setAttribute('data-connecting', 'true');
+    }, []);
+
+    const handleConnectEnd = useCallback(() => {
+      archboardScopeRef.current?.removeAttribute('data-connecting');
+    }, []);
+
     // Handle connections between nodes - wraps store's onConnect with validation
     const handleConnect = useCallback(
       (params: Parameters<typeof onConnect>[0]) => {
@@ -467,10 +479,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         targetHandle: null,
         type: 'default',
         animated: false,
-        style: { stroke: '#b1b1b7', strokeWidth: 2 },
+        style: { stroke: '#d4d4d8', strokeWidth: 2 },
         markerEnd: {
-          type: MarkerType.Arrow,
-          color: '#b1b1b7',
+          type: MarkerType.ArrowClosed,
+          color: '#d4d4d8',
         },
       };
 
@@ -482,10 +494,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         targetHandle: edge.targetHandle,
         type: 'default',
         animated: false,
-        style: { stroke: '#b1b1b7', strokeWidth: 2 },
+        style: { stroke: '#d4d4d8', strokeWidth: 2 },
         markerEnd: {
-          type: MarkerType.Arrow,
-          color: '#b1b1b7',
+          type: MarkerType.ArrowClosed,
+          color: '#d4d4d8',
         },
       };
 
@@ -972,6 +984,49 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       };
     }, [openMenu, reactFlowWrapper]);
 
+    // Fired by ReactFlow when any node is clicked.
+    // For group nodes we enforce border-only selectability: 4px inset on all sides,
+    // plus an extra 10px zone at the very top (label strip).
+    // If the click lands in the interior we immediately deselect the group.
+    const handleNodeClick = useCallback((
+      event: React.MouseEvent,
+      node: Node,
+    ) => {
+      const isGroup = node.type === 'group' ||
+        (node.data as { originalType?: string })?.originalType === 'group';
+
+      // Only apply border-zone logic to expanded groups.
+      // Collapsed groups use the regular node component, allow full-area selection.
+      const isCollapsed = (node.data as { isCollapsed?: boolean })?.isCollapsed === true;
+      if (!isGroup || isCollapsed) return;
+
+      // Find the node's DOM wrapper and compute click offset within it.
+      const dom = document.querySelector<HTMLElement>(
+        `.archboard-scope .react-flow__node[data-id="${node.id}"]`,
+      );
+      if (!dom) return;
+
+      const rect = dom.getBoundingClientRect();
+      const x = event.clientX - rect.left;  // offset from left edge
+      const y = event.clientY - rect.top;   // offset from top edge
+      const w = rect.width;
+      const h = rect.height;
+
+      const BORDER = 4;   // px either side of each border line
+      const TOP_EXTRA = 10; // px additional hit zone at the top
+
+      const inBorderZone =
+        x <= BORDER ||           // left border
+        x >= w - BORDER ||       // right border
+        y <= TOP_EXTRA ||        // top strip (10px)
+        y >= h - BORDER;         // bottom border
+
+      if (!inBorderZone) {
+        // Interior click — strip selection immediately via the RF change pipe.
+        onNodesChange([{ type: 'select', id: node.id, selected: false }]);
+      }
+    }, [onNodesChange]);
+
     // Handle selection changes to manage interaction between nodes and sticky notes
     const handleSelectionChange = useCallback(() => {
       // Don't process selection changes during deletion
@@ -995,8 +1050,11 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       if (selectedNodes.length === 1) {
         const selectedNode = selectedNodes[0];
         
-        // Only show attach toolbar for nodes without a parent (not already in a group)
-        if (!selectedNode.parentId) {
+        // Only show attach toolbar for non-group, unparented nodes physically inside a group.
+        // Group-type nodes must NEVER be manually re-attached via this toolbar — doing so
+        // would make a group the parent of another group that is already its own ancestor,
+        // creating a parentId cycle (A.parentId=B, B.parentId=A) and infinite recursion.
+        if (!selectedNode.parentId && selectedNode.type !== 'group') {
           // Check if this node is positioned inside any group (excluding itself)
           const groupNodes = currentNodes.filter(n => n.type === 'group' && n.id !== selectedNode.id);
           let attachableGroup: string | null = null;
@@ -1010,11 +1068,15 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             const nodeHeight = selectedNode.height || 50;
             const nodeCenterX = selectedNode.position.x + nodeWidth / 2;
             const nodeCenterY = selectedNode.position.y + nodeHeight / 2;
+
+            // CRITICAL: group.position may be RELATIVE if the group is nested.
+            // Always compare in absolute canvas coordinates.
+            const groupAbsPos = getAbsolutePosition(group, currentNodes);
             
-            if (nodeCenterX >= group.position.x &&
-                nodeCenterX <= group.position.x + groupWidth &&
-                nodeCenterY >= group.position.y &&
-                nodeCenterY <= group.position.y + groupHeight) {
+            if (nodeCenterX >= groupAbsPos.x &&
+                nodeCenterX <= groupAbsPos.x + groupWidth &&
+                nodeCenterY >= groupAbsPos.y &&
+                nodeCenterY <= groupAbsPos.y + groupHeight) {
               attachableGroup = group.id;
               break;
             }
@@ -1050,6 +1112,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         onOpenPalette={handleEdgePaletteOpen}
       >
       <div 
+        ref={archboardScopeRef}
         className={`archboard-scope flex w-full h-full min-h-0 font-sans relative ${className || ''}`}
       >
         <div 
@@ -1108,6 +1171,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             onEdgesChange={onEdgesChange}
             onSelectionChange={handleSelectionChange}
             onConnect={handleConnect}
+            onConnectStart={handleConnectStart}
+            onConnectEnd={handleConnectEnd}
+            connectionRadius={20}
             onInit={onInit}
             onDrop={onDrop}
             onDragOver={onDragOver}
