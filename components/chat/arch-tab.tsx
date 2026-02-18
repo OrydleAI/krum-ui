@@ -27,12 +27,10 @@ export function ArchTab({ projectId }: ArchTabProps) {
   const loadSequenceRef = useRef<number>(0);
 
   const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflictWarning, setConflictWarning] = useState<string | null>(null);
   const [workflowToImport, setWorkflowToImport] = useState<ArchWorkflowJSON | null>(null);
-  const [archCanvasVersion, setArchCanvasVersion] = useState(0);
   const [reloadToken, setReloadToken] = useState(0);
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
 
@@ -52,7 +50,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
       setAutoSaveEnabled(false);
       setWorkflowToImport(null);
       currentVersionRef.current = 0;
-      setArchCanvasVersion(0);
       resetWorkflowStore();
 
       if (!projectId) {
@@ -75,7 +72,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
         result.data.arch_canvas_data ?? EMPTY_ARCH_WORKFLOW_JSON
       );
       currentVersionRef.current = result.data.arch_canvas_version;
-      setArchCanvasVersion(result.data.arch_canvas_version);
       setWorkflowToImport(workflow);
     };
 
@@ -121,7 +117,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
     async (workflow: ArchWorkflowJSON) => {
       if (!projectId || !autoSaveEnabled) return;
 
-      setIsSaving(true);
       setSaveError(null);
       setConflictWarning(null);
 
@@ -145,7 +140,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
 
           if (result.success) {
             currentVersionRef.current = result.data.arch_canvas_version;
-            setArchCanvasVersion(result.data.arch_canvas_version);
             return;
           }
 
@@ -153,7 +147,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
             // Consume server current_version/current_data from 409 payload.
             attemptBaseVersion = result.conflict.current_version;
             currentVersionRef.current = result.conflict.current_version;
-            setArchCanvasVersion(result.conflict.current_version);
 
             if (isRetry) {
               setConflictWarning(
@@ -169,7 +162,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
           throw new Error(result.error);
         }
       } finally {
-        setIsSaving(false);
+        // no-op
       }
     },
     [autoSaveEnabled, projectId]
@@ -204,18 +197,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex items-center justify-between rounded-md border bg-card px-3 py-2 text-xs">
-        <span className="text-muted-foreground">
-          Arch canvas version: <span className="font-medium text-foreground">{archCanvasVersion}</span>
-        </span>
-        {isSaving ? (
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Saving...
-          </span>
-        ) : null}
-      </div>
-
       {conflictWarning ? (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           {conflictWarning}

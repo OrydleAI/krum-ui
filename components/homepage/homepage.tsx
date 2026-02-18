@@ -27,6 +27,7 @@ import { createClient } from "@/lib/langgraph/client"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { useProjects } from "@/hooks/use-projects"
 import { formatDistanceToNow } from "date-fns"
+import { isAgentRuntimeEnabled } from "@/lib/config/runtime-flags"
 import {
   hashInitialMessage,
   normalizeInitialMessage,
@@ -38,6 +39,7 @@ export function Homepage() {
   const { toast } = useToast()
   const { data: session, status } = useSession()
   const { session: authSession } = useAuthContext()
+  const agentRuntimeEnabled = isAgentRuntimeEnabled
   const [input, setInput] = useState("")
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [showToolsModal, setShowToolsModal] = useState(false)
@@ -162,7 +164,8 @@ export function Homepage() {
     
     // Prevent double submissions with ref-based locking
     if (isSubmittingRef.current || hasNavigatedRef.current) return
-    if (!input.trim() || !session?.user?.id || !authSession?.accessToken) return
+    if (!input.trim() || !session?.user?.id) return
+    if (agentRuntimeEnabled && !authSession?.accessToken) return
 
     isSubmittingRef.current = true
     setIsCreatingProject(true)
@@ -186,8 +189,17 @@ export function Homepage() {
 
       const project = projectResult.project
 
-      // Step 2: Create thread before navigation so chat can send immediately.
-      const langGraphClient = createClient(authSession.accessToken)
+      // Step 2: If runtime is disabled, navigate project-only (no LangGraph thread/bootstrap).
+      if (!hasNavigatedRef.current) {
+        hasNavigatedRef.current = true
+        if (!agentRuntimeEnabled) {
+          router.push(`/chat?projectId=${project.id}`)
+          return
+        }
+      }
+
+      // Step 3: Runtime enabled path - create thread and bootstrap payload.
+      const langGraphClient = createClient(authSession!.accessToken)
       const newThread = await langGraphClient.threads.create()
       const threadTitle = normalizedMessage.slice(0, 100)
       const threadResult = await createThreadInProject(
@@ -216,11 +228,10 @@ export function Homepage() {
 
       setPendingInitialMessage(pendingPayload)
 
-      // Step 3: Navigate immediately after project + thread creation.
       if (!hasNavigatedRef.current) {
         hasNavigatedRef.current = true
-        router.push(`/chat?projectId=${project.id}&threadId=${newThread.thread_id}`)
       }
+      router.push(`/chat?projectId=${project.id}&threadId=${newThread.thread_id}`)
 
     } catch (error) {
       console.error("Error creating project:", error)
@@ -233,7 +244,7 @@ export function Homepage() {
       isSubmittingRef.current = false
       hasNavigatedRef.current = false
     } finally {
-      setIsCreatingProject(false)
+    setIsCreatingProject(false)
     }
   }
 

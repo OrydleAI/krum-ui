@@ -349,6 +349,7 @@ function ChatPageContent() {
   }, [clearPendingInitialMessage]);
 
   const checkInitialMessagePersisted = useCallback(async (payload: PendingInitialMessagePayload) => {
+    if (!agentRuntimeEnabled) return false;
     if (!authSession?.accessToken) return false;
 
     try {
@@ -375,10 +376,11 @@ function ChatPageContent() {
       console.warn("Failed to reconcile initial message from thread state", error);
       return false;
     }
-  }, [authSession?.accessToken]);
+  }, [agentRuntimeEnabled, authSession?.accessToken]);
 
   useEffect(() => {
     const reconcilePendingInitial = async () => {
+      if (!agentRuntimeEnabled) return;
       if (!threadId || !pendingInitialPayload) return;
 
       const persisted = await checkInitialMessagePersisted(pendingInitialPayload);
@@ -388,7 +390,7 @@ function ChatPageContent() {
     };
 
     void reconcilePendingInitial();
-  }, [checkInitialMessagePersisted, clearPendingPayload, pendingInitialPayload, threadId]);
+  }, [agentRuntimeEnabled, checkInitialMessagePersisted, clearPendingPayload, pendingInitialPayload, threadId]);
 
   const handleInitialDispatchSuccess = useCallback((payload: PendingInitialMessagePayload) => {
     clearPendingPayload(payload.threadId);
