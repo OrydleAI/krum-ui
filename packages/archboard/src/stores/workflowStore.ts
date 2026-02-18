@@ -186,8 +186,93 @@ interface PositionChange {
 }
 
 /**
+ * Apply the full boundary expansion logic for a single group level:
+ * - Expands right/bottom by growing style.width/style.height.
+ * - Expands top/left by shifting the group's position AND re-offsetting all its
+ *   direct children so they remain visually stable.
+ *
+ * Takes the child's position relative to the group and the current group node
+ * (read from `modifiedNodes`).  Returns `modifiedNodes` with all updates applied.
+ */
+function applyGroupExpansionForChild(
+  modifiedNodes: AppNode[],
+  groupId: string,
+  childRelX: number,
+  childRelY: number,
+  childWidth: number,
+  childHeight: number,
+): AppNode[] {
+  const groupNode = modifiedNodes.find((n) => n.id === groupId);
+  if (!groupNode) return modifiedNodes;
+
+  const groupWidth  = typeof groupNode.style?.width  === 'number' ? groupNode.style.width  : 300;
+  const groupHeight = typeof groupNode.style?.height === 'number' ? groupNode.style.height : 200;
+
+  const childRight  = childRelX + childWidth;
+  const childBottom = childRelY + childHeight;
+
+  let newWidth  = groupWidth;
+  let newHeight = groupHeight;
+  const posAdj  = { x: 0, y: 0 };
+
+  // Right boundary
+  if (childRight > groupWidth - MIN_PADDING) {
+    newWidth = Math.ceil((childRight + MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
+  }
+
+  // Bottom boundary
+  if (childBottom > groupHeight - MIN_PADDING) {
+    newHeight = Math.ceil((childBottom + MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
+  }
+
+  // Left boundary — shift group origin left and re-offset all direct children right
+  if (childRelX < MIN_PADDING) {
+    const gridExpansion = Math.ceil((MIN_PADDING - childRelX) / GRID_SIZE) * GRID_SIZE;
+    newWidth += gridExpansion;
+    posAdj.x = -gridExpansion;
+
+    modifiedNodes = modifiedNodes.map((n) =>
+      n.parentId === groupId
+        ? { ...n, position: { x: n.position.x + gridExpansion, y: n.position.y } }
+        : n
+    );
+  }
+
+  // Top boundary — shift group origin up and re-offset all direct children down
+  if (childRelY < MIN_PADDING) {
+    const gridExpansion = Math.ceil((MIN_PADDING - childRelY) / GRID_SIZE) * GRID_SIZE;
+    newHeight += gridExpansion;
+    posAdj.y = -gridExpansion;
+
+    modifiedNodes = modifiedNodes.map((n) =>
+      n.parentId === groupId
+        ? { ...n, position: { x: n.position.x, y: n.position.y + gridExpansion } }
+        : n
+    );
+  }
+
+  // Apply size + position change to the group itself
+  if (newWidth !== groupWidth || newHeight !== groupHeight || posAdj.x !== 0 || posAdj.y !== 0) {
+    modifiedNodes = modifiedNodes.map((n) =>
+      n.id === groupId
+        ? {
+            ...n,
+            position: { x: n.position.x + posAdj.x, y: n.position.y + posAdj.y },
+            style: { ...n.style, width: newWidth, height: newHeight },
+          }
+        : n
+    );
+  }
+
+  return modifiedNodes;
+}
+
+/**
  * Expand group boundaries when child nodes are dragged near or outside edges.
- * Inline version for use in store actions.
+ * Handles the full ancestor chain:
+ * - Immediate parent: uses the dragging child's new position.
+ * - Each ancestor above: uses the updated position of the child group (which may
+ *   have shifted due to the level below), propagating the expansion all the way up.
  */
 function expandGroupBoundariesInline(nodes: AppNode[], positionChanges: PositionChange[]): AppNode[] {
   let modifiedNodes = [...nodes];
@@ -196,105 +281,48 @@ function expandGroupBoundariesInline(nodes: AppNode[], positionChanges: Position
     const movingNode = nodes.find((n) => n.id === change.id);
     if (!movingNode || !movingNode.parentId || !change.position) return;
 
-    const parentGroup = nodes.find(
-      (n) => n.id === movingNode.parentId && n.type === 'group'
-    );
-    if (!parentGroup) return;
+    // ── Level 0: immediate parent ────────────────────────────────────────────
+    const immediateParentId = movingNode.parentId;
+    const immediateParent = nodes.find((n) => n.id === immediateParentId && n.type === 'group');
+    if (!immediateParent) return;
 
-    const groupWidth = typeof parentGroup.style?.width === 'number' ? parentGroup.style.width : 300;
-    const groupHeight = typeof parentGroup.style?.height === 'number' ? parentGroup.style.height : 200;
     const { width: nodeWidth, height: nodeHeight } = getNodeDimensions(movingNode);
 
-    // Calculate node boundaries relative to group
-    const nodeRight = change.position.x + nodeWidth;
-    const nodeBottom = change.position.y + nodeHeight;
-    const nodeLeft = change.position.x;
-    const nodeTop = change.position.y;
+    modifiedNodes = applyGroupExpansionForChild(
+      modifiedNodes,
+      immediateParentId,
+      change.position.x,
+      change.position.y,
+      nodeWidth,
+      nodeHeight,
+    );
 
-    let newWidth = groupWidth;
-    let newHeight = groupHeight;
-    const positionAdjustment = { x: 0, y: 0 };
+    // ── Levels 1+: walk up ancestor chain ───────────────────────────────────
+    // After each iteration the child group may have shifted (top/left fix), so we
+    // re-read its updated position from modifiedNodes before checking the ancestor.
+    let childGroupId = immediateParentId;
 
-    // Check right boundary - ensure MIN_PADDING from edge
-    if (nodeRight > groupWidth - MIN_PADDING) {
-      newWidth = nodeRight + MIN_PADDING;
-      newWidth = Math.ceil(newWidth / GRID_SIZE) * GRID_SIZE;
-    }
+    while (true) {
+      const childGroup = modifiedNodes.find((n) => n.id === childGroupId);
+      if (!childGroup?.parentId) break;
 
-    // Check bottom boundary - ensure MIN_PADDING from edge
-    if (nodeBottom > groupHeight - MIN_PADDING) {
-      newHeight = nodeBottom + MIN_PADDING;
-      newHeight = Math.ceil(newHeight / GRID_SIZE) * GRID_SIZE;
-    }
+      const ancestorId = childGroup.parentId;
+      const ancestor   = modifiedNodes.find((n) => n.id === ancestorId && n.type === 'group');
+      if (!ancestor) break;
 
-    // Check left boundary - ensure MIN_PADDING from edge
-    if (nodeLeft < MIN_PADDING) {
-      const expansion = MIN_PADDING - nodeLeft;
-      const gridExpansion = Math.ceil(expansion / GRID_SIZE) * GRID_SIZE;
-      newWidth += gridExpansion;
-      positionAdjustment.x = -gridExpansion;
+      // Child group's current position relative to the ancestor (already updated)
+      const { width: cgWidth, height: cgHeight } = getNodeDimensions(childGroup);
 
-      // Update all child positions
-      modifiedNodes = modifiedNodes.map((node) => {
-        if (node.parentId === parentGroup.id) {
-          return {
-            ...node,
-            position: {
-              x: node.position.x + gridExpansion,
-              y: node.position.y,
-            },
-          };
-        }
-        return node;
-      });
-    }
+      modifiedNodes = applyGroupExpansionForChild(
+        modifiedNodes,
+        ancestorId,
+        childGroup.position.x,
+        childGroup.position.y,
+        cgWidth,
+        cgHeight,
+      );
 
-    // Check top boundary - ensure MIN_PADDING from edge
-    if (nodeTop < MIN_PADDING) {
-      const expansion = MIN_PADDING - nodeTop;
-      const gridExpansion = Math.ceil(expansion / GRID_SIZE) * GRID_SIZE;
-      newHeight += gridExpansion;
-      positionAdjustment.y = -gridExpansion;
-
-      // Update all child positions
-      modifiedNodes = modifiedNodes.map((node) => {
-        if (node.parentId === parentGroup.id) {
-          return {
-            ...node,
-            position: {
-              x: node.position.x,
-              y: node.position.y + gridExpansion,
-            },
-          };
-        }
-        return node;
-      });
-    }
-
-    // Update the group if boundaries changed
-    if (
-      newWidth !== groupWidth ||
-      newHeight !== groupHeight ||
-      positionAdjustment.x !== 0 ||
-      positionAdjustment.y !== 0
-    ) {
-      modifiedNodes = modifiedNodes.map((node) => {
-        if (node.id === parentGroup.id) {
-          return {
-            ...node,
-            position: {
-              x: node.position.x + positionAdjustment.x,
-              y: node.position.y + positionAdjustment.y,
-            },
-            style: {
-              ...node.style,
-              width: newWidth,
-              height: newHeight,
-            },
-          };
-        }
-        return node;
-      });
+      childGroupId = ancestorId;
     }
   });
 
@@ -302,123 +330,131 @@ function expandGroupBoundariesInline(nodes: AppNode[], positionChanges: Position
 }
 
 /**
- * Shrink group boundaries when child nodes are moved away from edges.
- * Inline version for use in store actions.
+ * Refit a single group's position and size around its current children.
+ * Works in absolute-coordinate space so it is correct regardless of nesting depth.
+ *
+ * Returns `modifiedNodes` with the group and its direct children updated.
+ * The group position is recomputed from scratch; children get new relative positions
+ * so their absolute positions are preserved.
+ *
+ * Only shrinks if the new size is more than one grid step smaller than the current
+ * size (hysteresis guard).
+ */
+function refitGroupAroundChildren(modifiedNodes: AppNode[], groupId: string): AppNode[] {
+  const groupNode = modifiedNodes.find((n) => n.id === groupId);
+  if (!groupNode) return modifiedNodes;
+
+  const children = modifiedNodes.filter((n) => n.parentId === groupId);
+  if (children.length === 0) return modifiedNodes;
+
+  // Compute absolute positions of the group's origin by walking parent chain
+  const getAbsoluteGroupOrigin = (gId: string): { x: number; y: number } => {
+    const g = modifiedNodes.find((n) => n.id === gId);
+    if (!g) return { x: 0, y: 0 };
+    if (!g.parentId) return { x: g.position.x, y: g.position.y };
+    const parentOrigin = getAbsoluteGroupOrigin(g.parentId);
+    return { x: parentOrigin.x + g.position.x, y: parentOrigin.y + g.position.y };
+  };
+
+  const groupOrigin = getAbsoluteGroupOrigin(groupId);
+
+  const childBounds = children.map((child) => {
+    const { width, height } = getNodeDimensions(child);
+    const absoluteX = groupOrigin.x + child.position.x;
+    const absoluteY = groupOrigin.y + child.position.y;
+    return { id: child.id, absoluteX, absoluteY, width, height };
+  });
+
+  const minAbsX = Math.min(...childBounds.map((b) => b.absoluteX));
+  const minAbsY = Math.min(...childBounds.map((b) => b.absoluteY));
+  const maxAbsX = Math.max(...childBounds.map((b) => b.absoluteX + b.width));
+  const maxAbsY = Math.max(...childBounds.map((b) => b.absoluteY + b.height));
+
+  const newGroupX = Math.floor((minAbsX - MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
+  const newGroupY = Math.floor((minAbsY - MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
+
+  const requiredWidth  = maxAbsX - minAbsX + MIN_PADDING * 2;
+  const requiredHeight = maxAbsY - minAbsY + MIN_PADDING * 2;
+  const gridAlignedWidth  = Math.ceil(requiredWidth  / GRID_SIZE) * GRID_SIZE;
+  const gridAlignedHeight = Math.ceil(requiredHeight / GRID_SIZE) * GRID_SIZE;
+
+  const currentWidth  = typeof groupNode.style?.width  === 'number' ? groupNode.style.width  : 300;
+  const currentHeight = typeof groupNode.style?.height === 'number' ? groupNode.style.height : 200;
+
+  const shrinkThreshold = GRID_SIZE * SHRINK_THRESHOLD_MULTIPLIER;
+  const shouldShrinkWidth  = gridAlignedWidth  < currentWidth  - shrinkThreshold && gridAlignedWidth  >= requiredWidth;
+  const shouldShrinkHeight = gridAlignedHeight < currentHeight - shrinkThreshold && gridAlignedHeight >= requiredHeight;
+
+  if (!shouldShrinkWidth && !shouldShrinkHeight) return modifiedNodes;
+
+  const finalWidth  = shouldShrinkWidth  ? Math.max(gridAlignedWidth,  requiredWidth)  : currentWidth;
+  const finalHeight = shouldShrinkHeight ? Math.max(gridAlignedHeight, requiredHeight) : currentHeight;
+
+  // If the group itself has a parent, compute new relative position from the parent's
+  // (potentially updated) absolute origin; otherwise use absolute canvas coords.
+  let finalGroupX = newGroupX;
+  let finalGroupY = newGroupY;
+  if (groupNode.parentId) {
+    const parentOrigin = getAbsoluteGroupOrigin(groupNode.parentId);
+    finalGroupX = newGroupX - parentOrigin.x;
+    finalGroupY = newGroupY - parentOrigin.y;
+  }
+
+  return modifiedNodes.map((node) => {
+    if (node.id === groupId) {
+      return {
+        ...node,
+        position: { x: finalGroupX, y: finalGroupY },
+        style: { ...node.style, width: finalWidth, height: finalHeight },
+      };
+    }
+    if (node.parentId === groupId) {
+      const cb = childBounds.find((b) => b.id === node.id);
+      if (cb) {
+        return {
+          ...node,
+          position: { x: cb.absoluteX - newGroupX, y: cb.absoluteY - newGroupY },
+        };
+      }
+    }
+    return node;
+  });
+}
+
+/**
+ * Shrink group boundaries when child nodes are dropped after dragging.
+ * Handles the full ancestor chain: after shrinking the immediate parent, re-runs
+ * the refit for every ancestor up to the root so they all settle correctly.
  */
 function shrinkGroupBoundariesInline(nodes: AppNode[], positionChanges: PositionChange[]): AppNode[] {
   let modifiedNodes = [...nodes];
 
-  // Get all unique group IDs that have children that moved
+  // Collect immediate parent group IDs of all dropped nodes
   const affectedGroupIds = new Set<string>();
   positionChanges.forEach((change) => {
     const movingNode = nodes.find((n) => n.id === change.id);
     if (movingNode?.parentId) {
-      const parentGroup = nodes.find(
-        (n) => n.id === movingNode.parentId && n.type === 'group'
-      );
-      if (parentGroup) {
-        affectedGroupIds.add(parentGroup.id);
-      }
+      const parentGroup = nodes.find((n) => n.id === movingNode.parentId && n.type === 'group');
+      if (parentGroup) affectedGroupIds.add(parentGroup.id);
     }
   });
 
-  // Check each affected group for potential shrinking
   affectedGroupIds.forEach((groupId) => {
-    const groupNode = modifiedNodes.find((n) => n.id === groupId);
-    if (!groupNode) return;
+    // Refit the immediate parent
+    modifiedNodes = refitGroupAroundChildren(modifiedNodes, groupId);
 
-    const children = modifiedNodes.filter((n) => n.parentId === groupId);
-    if (children.length === 0) return;
+    // Walk up and refit each ancestor so they all adjust to the now-updated child bounds
+    let currentId = groupId;
+    while (true) {
+      const current = modifiedNodes.find((n) => n.id === currentId);
+      if (!current?.parentId) break;
 
-    // Calculate the bounding box of all children
-    const childBounds = children.map((child) => {
-      const { width, height } = getNodeDimensions(child);
-      const absoluteX = groupNode.position.x + child.position.x;
-      const absoluteY = groupNode.position.y + child.position.y;
+      const ancestorId = current.parentId;
+      const ancestor   = modifiedNodes.find((n) => n.id === ancestorId && n.type === 'group');
+      if (!ancestor) break;
 
-      return {
-        id: child.id,
-        absoluteX,
-        absoluteY,
-        relativeX: child.position.x,
-        relativeY: child.position.y,
-        width,
-        height,
-      };
-    });
-
-    const minAbsoluteX = Math.min(...childBounds.map((b) => b.absoluteX));
-    const minAbsoluteY = Math.min(...childBounds.map((b) => b.absoluteY));
-    const maxAbsoluteX = Math.max(...childBounds.map((b) => b.absoluteX + b.width));
-    const maxAbsoluteY = Math.max(...childBounds.map((b) => b.absoluteY + b.height));
-
-    // Calculate optimal group position with MIN_PADDING on all sides
-    const newGroupX = minAbsoluteX - MIN_PADDING;
-    const newGroupY = minAbsoluteY - MIN_PADDING;
-    
-    // Snap group position to grid
-    const gridAlignedGroupX = Math.floor(newGroupX / GRID_SIZE) * GRID_SIZE;
-    const gridAlignedGroupY = Math.floor(newGroupY / GRID_SIZE) * GRID_SIZE;
-    
-    // Calculate required group size with MIN_PADDING on all sides
-    const contentWidth = maxAbsoluteX - minAbsoluteX;
-    const contentHeight = maxAbsoluteY - minAbsoluteY;
-    const requiredWidth = contentWidth + (MIN_PADDING * 2);
-    const requiredHeight = contentHeight + (MIN_PADDING * 2);
-
-    // Snap to grid
-    const gridAlignedWidth = Math.ceil(requiredWidth / GRID_SIZE) * GRID_SIZE;
-    const gridAlignedHeight = Math.ceil(requiredHeight / GRID_SIZE) * GRID_SIZE;
-
-    const currentWidth = typeof groupNode.style?.width === 'number' ? groupNode.style.width : 300;
-    const currentHeight = typeof groupNode.style?.height === 'number' ? groupNode.style.height : 200;
-
-    // Only shrink if the new size is significantly smaller
-    const shrinkThreshold = GRID_SIZE * SHRINK_THRESHOLD_MULTIPLIER;
-    const shouldShrinkWidth =
-      gridAlignedWidth < currentWidth - shrinkThreshold &&
-      gridAlignedWidth >= requiredWidth;
-    const shouldShrinkHeight =
-      gridAlignedHeight < currentHeight - shrinkThreshold &&
-      gridAlignedHeight >= requiredHeight;
-
-    if (shouldShrinkWidth || shouldShrinkHeight) {
-      const finalWidth = shouldShrinkWidth
-        ? Math.max(gridAlignedWidth, requiredWidth)
-        : currentWidth;
-      const finalHeight = shouldShrinkHeight
-        ? Math.max(gridAlignedHeight, requiredHeight)
-        : currentHeight;
-
-      modifiedNodes = modifiedNodes.map((node) => {
-        if (node.id === groupId) {
-          return {
-            ...node,
-            position: {
-              x: gridAlignedGroupX,
-              y: gridAlignedGroupY,
-            },
-            style: {
-              ...node.style,
-              width: finalWidth,
-              height: finalHeight,
-            },
-          };
-        } else if (node.parentId === groupId) {
-          // Recalculate child positions
-          const childBound = childBounds.find((b) => b.id === node.id);
-          if (childBound) {
-            return {
-              ...node,
-              position: {
-                x: childBound.absoluteX - gridAlignedGroupX,
-                y: childBound.absoluteY - gridAlignedGroupY,
-              },
-            };
-          }
-        }
-        return node;
-      });
+      modifiedNodes = refitGroupAroundChildren(modifiedNodes, ancestorId);
+      currentId = ancestorId;
     }
   });
 
@@ -562,55 +598,19 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     const draggingChanges = positionChanges.filter(change => change.dragging === true);
     const droppedChanges = positionChanges.filter(change => change.dragging === false);
     
-    // Handle group boundary expansion during dragging
+    // Handle group boundary expansion during dragging.
+    // expandGroupBoundariesInline now walks the full ancestor chain atomically,
+    // so no separate deferred dispatch is needed.
     if (draggingChanges.length > 0) {
       nextNodes = expandGroupBoundariesInline(nextNodes, draggingChanges);
-      
-      // Collect affected parent groups that might need ancestor expansion
-      const affectedParentGroupIds = new Set<string>();
-      draggingChanges.forEach(change => {
-        const movingNode = nextNodes.find(n => n.id === change.id);
-        if (movingNode?.parentId) {
-          const parentGroup = nextNodes.find(n => n.id === movingNode.parentId && n.type === 'group');
-          if (parentGroup?.parentId) {
-            // This parent has a grandparent - it needs ancestor chain expansion
-            affectedParentGroupIds.add(parentGroup.id);
-          }
-        }
-      });
-      
-      // Expand ancestor chain for any groups that have parents
-      if (affectedParentGroupIds.size > 0) {
-        // We need to update state first, then call ancestor expansion
-        set({ nodes: nextNodes, isDirty: true, wasDragging: true });
-        
-        // Trigger ancestor expansion for each affected group
-        affectedParentGroupIds.forEach(groupId => {
-          get().expandParentForChildGroup(groupId);
-        });
-        return;
-      }
-      
       set({ nodes: nextNodes, isDirty: true, wasDragging: true });
       return;
     }
     
-    // Handle drop: shrink boundaries + save history
+    // Handle drop: shrink boundaries + save history.
+    // shrinkGroupBoundariesInline now walks the full ancestor chain atomically.
     if (droppedChanges.length > 0 && state.wasDragging) {
       nextNodes = shrinkGroupBoundariesInline(nextNodes, droppedChanges);
-      
-      // Collect affected parent groups that might need ancestor shrinking
-      const affectedParentGroupIdsForShrink = new Set<string>();
-      droppedChanges.forEach(change => {
-        const movedNode = nextNodes.find(n => n.id === change.id);
-        if (movedNode?.parentId) {
-          const parentGroup = nextNodes.find(n => n.id === movedNode.parentId && n.type === 'group');
-          if (parentGroup?.parentId) {
-            // This parent has a grandparent - it needs ancestor chain shrinking
-            affectedParentGroupIdsForShrink.add(parentGroup.id);
-          }
-        }
-      });
       
       // Handle collapsed group position tracking
       for (const change of droppedChanges) {
@@ -643,21 +643,6 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
             }
           };
         }
-      }
-      
-      // Shrink ancestor chain for any groups that have parents
-      if (affectedParentGroupIdsForShrink.size > 0) {
-        // Update state first, then call ancestor shrinking
-        set({ nodes: nextNodes, isDirty: true, wasDragging: false });
-        
-        // Trigger ancestor shrinking for each affected group
-        affectedParentGroupIdsForShrink.forEach(groupId => {
-          get().updateParentGroupBoundaries(groupId);
-        });
-        
-        // EXCEPTION: Store-managed history for drag-end (see History Convention above)
-        get().saveToHistory();
-        return;
       }
       
       set({ nodes: nextNodes, isDirty: true, wasDragging: false });
