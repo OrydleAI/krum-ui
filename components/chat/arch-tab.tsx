@@ -14,6 +14,7 @@ import {
 
 import { getProjectArch, saveProjectArch } from "@/lib/actions/arch";
 import { Button } from "@/components/ui/button";
+import { useArchCacheStore } from "@/lib/stores/arch-cache-store";
 
 interface ArchTabProps {
   projectId?: number | null;
@@ -25,6 +26,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
   const canvasRef = useRef<ArchWorkflowCanvasRef>(null);
   const currentVersionRef = useRef<number>(0);
   const loadSequenceRef = useRef<number>(0);
+  const setProjectCache = useArchCacheStore((state) => state.setProjectCache);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -43,7 +45,6 @@ export function ArchTab({ projectId }: ArchTabProps) {
     const sequence = ++loadSequenceRef.current;
 
     const load = async () => {
-      setIsLoading(true);
       setLoadError(null);
       setSaveError(null);
       setConflictWarning(null);
@@ -57,22 +58,54 @@ export function ArchTab({ projectId }: ArchTabProps) {
         return;
       }
 
+      const cachedEntry =
+        useArchCacheStore.getState().cacheByProjectId[projectId] ?? null;
+
+      if (cachedEntry) {
+        currentVersionRef.current = cachedEntry.version;
+        setWorkflowToImport(
+          normalizeArchWorkflowJSON(cachedEntry.workflow ?? EMPTY_ARCH_WORKFLOW_JSON)
+        );
+        setIsLoading(false);
+      } else {
+        setIsLoading(true);
+      }
+
       const result = await getProjectArch(projectId);
       if (cancelled || sequence !== loadSequenceRef.current) {
         return;
       }
 
       if (!result.success) {
-        setLoadError(result.error);
-        setIsLoading(false);
+        if (!cachedEntry) {
+          setLoadError(result.error);
+          setIsLoading(false);
+        }
         return;
       }
 
       const workflow = normalizeArchWorkflowJSON(
         result.data.arch_canvas_data ?? EMPTY_ARCH_WORKFLOW_JSON
       );
-      currentVersionRef.current = result.data.arch_canvas_version;
-      setWorkflowToImport(workflow);
+      const fetchedVersion = result.data.arch_canvas_version;
+
+      setProjectCache(projectId, {
+        workflow,
+        version: fetchedVersion,
+        updatedAt: result.data.updated_at,
+        lastSyncedAt: Date.now(),
+      });
+
+      if (!cachedEntry) {
+        currentVersionRef.current = fetchedVersion;
+        setWorkflowToImport(workflow);
+        return;
+      }
+
+      if (fetchedVersion > currentVersionRef.current) {
+        currentVersionRef.current = fetchedVersion;
+        setWorkflowToImport(workflow);
+      }
     };
 
     void load();
@@ -81,7 +114,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
       cancelled = true;
       void canvasRef.current?.forceSaveNow?.();
     };
-  }, [projectId, reloadToken, resetWorkflowStore]);
+  }, [projectId, reloadToken, resetWorkflowStore, setProjectCache]);
 
   useEffect(() => {
     return () => {
@@ -139,6 +172,14 @@ export function ArchTab({ projectId }: ArchTabProps) {
 
         if (result.success) {
           currentVersionRef.current = result.data.arch_canvas_version;
+          setProjectCache(projectId, {
+            workflow: normalizeArchWorkflowJSON(
+              result.data.arch_canvas_data ?? EMPTY_ARCH_WORKFLOW_JSON
+            ),
+            version: result.data.arch_canvas_version,
+            updatedAt: result.data.updated_at,
+            lastSyncedAt: Date.now(),
+          });
           return;
         }
 
@@ -161,7 +202,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
         throw new Error(result.error);
       }
     },
-    [autoSaveEnabled, projectId]
+    [autoSaveEnabled, projectId, setProjectCache]
   );
 
   if (!projectId) {

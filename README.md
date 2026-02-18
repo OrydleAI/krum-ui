@@ -110,6 +110,10 @@ ArchBoard is integrated into `Krum-ui` as an internal workspace package and expo
 - ArchBoard theme tokens are defined in scoped overrides to prevent missing-variable rendering regressions.
 - Arch canvas includes a bottom-right JSON download control to export the current workflow payload.
 
+### UX Persistence
+- Chat workspace tab selection (`files/scrum/arch/preview`) and chat panel collapse/expand are persisted in frontend UI state.
+- Arch tab uses local project-scoped cache for instant reopen and performs background DB sync to reconcile newer server versions.
+
 ### Transfer Guide
 - See `../docs/ARCHBOARD_TRANSFER_HELP.md` for the full old-to-new mapping and maintenance guide.
 
