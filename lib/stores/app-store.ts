@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { createJSONStorage, persist } from "zustand/middleware"
 import type { Project, ProjectWithLatestThread, ProjectThread } from "@/lib/types/database"
 import type { AgentType, WorkflowStatus } from "@/lib/types/agent-state"
 import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message"
@@ -195,23 +196,39 @@ interface UIState {
   sidebarCollapsed: boolean
   activeModal: string | null
   activeTab: "files" | "scrum" | "preview" | "arch"
+  isChatPanelCollapsed: boolean
   darkMode: boolean
   setSidebarCollapsed: (collapsed: boolean) => void
   setActiveModal: (modal: string | null) => void
   setActiveTab: (tab: "files" | "scrum" | "preview" | "arch") => void
+  setIsChatPanelCollapsed: (collapsed: boolean) => void
   setDarkMode: (darkMode: boolean) => void
 }
 
-export const useUIStore = create<UIState>()((set) => ({
-  sidebarCollapsed: true,
-  activeModal: null,
-  activeTab: "files",
-  darkMode: true,
-  setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
-  setActiveModal: (modal) => set({ activeModal: modal }),
-  setActiveTab: (tab) => set({ activeTab: tab }),
-  setDarkMode: (darkMode) => set({ darkMode }),
-}))
+export const useUIStore = create<UIState>()(
+  persist(
+    (set) => ({
+      sidebarCollapsed: true,
+      activeModal: null,
+      activeTab: "files",
+      isChatPanelCollapsed: false,
+      darkMode: true,
+      setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
+      setActiveModal: (modal) => set({ activeModal: modal }),
+      setActiveTab: (tab) => set({ activeTab: tab }),
+      setIsChatPanelCollapsed: (collapsed) => set({ isChatPanelCollapsed: collapsed }),
+      setDarkMode: (darkMode) => set({ darkMode }),
+    }),
+    {
+      name: "krum-ui-preferences",
+      storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        activeTab: state.activeTab,
+        isChatPanelCollapsed: state.isChatPanelCollapsed,
+      }),
+    }
+  )
+)
 
 // Agent store for workflow and tools
 interface AgentState {

@@ -118,7 +118,10 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const claimInitialDispatch = useProjectStore((state) => state.claimInitialDispatch)
   const setInitialDispatchState = useProjectStore((state) => state.setInitialDispatchState)
   const clearInitialDispatchState = useProjectStore((state) => state.clearInitialDispatchState)
-  const { activeTab, setActiveTab } = useUIStore()
+  const activeTab = useUIStore((state) => state.activeTab)
+  const setActiveTab = useUIStore((state) => state.setActiveTab)
+  const isChatPanelCollapsed = useUIStore((state) => state.isChatPanelCollapsed)
+  const setIsChatPanelCollapsed = useUIStore((state) => state.setIsChatPanelCollapsed)
   const { workflowStep, setWorkflowStep } = useAgentStore()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const messagesScrollRef = useRef<HTMLDivElement>(null)
@@ -140,7 +143,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [input, setInput] = useState("")
   const [leftPanelWidth, setLeftPanelWidth] = useState(35)
   const [isDragging, setIsDragging] = useState(false)
-  const [isChatPanelCollapsed, setIsChatPanelCollapsed] = useState(false)
   const [initialDispatchError, setInitialDispatchError] = useState<string | null>(null)
   
   // Files and todos state from agent memory
@@ -419,8 +421,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   }
 
   const toggleChatPanel = useCallback(() => {
-    setIsChatPanelCollapsed((prev) => !prev);
-  }, []);
+    setIsChatPanelCollapsed(!isChatPanelCollapsed);
+  }, [isChatPanelCollapsed, setIsChatPanelCollapsed]);
 
   const handleProjectSelect = (projectId: number) => {
     router.push(`/chat?projectId=${projectId}`)
