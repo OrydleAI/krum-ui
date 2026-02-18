@@ -18,8 +18,10 @@ import {
   MarkerType,
   SelectionMode,
   NodeToolbar,
+  Panel,
   Position,
 } from '@xyflow/react';
+import { Download, Expand, Minimize2, Workflow } from 'lucide-react';
 import type { Edge, Node, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { useSmartAutosave } from '../../utils/smartAutosave';
@@ -281,6 +283,23 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         setMounted(false);
       }
     }, [isPaletteOpen]);
+
+    const handleDownloadWorkflowJson = useCallback(() => {
+      const workflow = exportWorkflow();
+      const json = JSON.stringify(workflow, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filenamePrefix = projectId ? `arch-workflow-${projectId}` : 'arch-workflow';
+
+      anchor.href = url;
+      anchor.download = `${filenamePrefix}-${timestamp}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    }, [exportWorkflow, projectId]);
     // Use connection validation hook
     const { validateConnection } = useConnectionValidation();
 
@@ -347,10 +366,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           type: 'workflow',
           position: snappedPosition,
           data: {
+            ...nodeType.data,
             label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
             icon: nodeType.icon,
             c4Type: canonicalType as 'system' | 'person' | 'container' | 'component',
-            ...nodeType.data,
           },
         };
 
@@ -429,10 +448,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         type: 'workflow',
         position: snappedPosition,
         data: {
+          ...nodeType.data,
           label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
           icon: nodeType.icon,
           c4Type: canonicalType as 'system' | 'person' | 'container' | 'component',
-          ...nodeType.data,
         },
       };
 
@@ -499,10 +518,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         type: 'workflow',
         position: snappedPosition,
         data: {
+          ...nodeType.data,
           label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
           icon: nodeType.icon,
           c4Type: canonicalType as "system" | "person" | "container" | "component",
-          ...nodeType.data,
         },
       };
 
@@ -1075,7 +1094,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
               </svg>
             </button>
           )}
-          
+
           <ReactFlow
             nodes={LAYOUT_MODE === 'c4' 
               ? renderNodes.filter(n => {
@@ -1130,7 +1149,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 title="Auto-layout selected nodes"
                 aria-label="Auto-layout selected nodes"
               >
-                AL
+                <Workflow className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => {
@@ -1141,7 +1160,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 title="Expand all (Shift+E)"
                 aria-label="Expand all"
               >
-                EX
+                <Expand className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => {
@@ -1152,9 +1171,27 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 title="Reduce all (Shift+R)"
                 aria-label="Reduce all"
               >
-                RD
+                <Minimize2 className="h-3.5 w-3.5" />
               </button>
             </Controls>
+            <Panel
+              position="bottom-right"
+              style={{ zIndex: 1005, pointerEvents: 'auto', marginRight: 30, marginBottom: 30 }}
+            >
+              <div className="flex">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDownloadWorkflowJson();
+                  }}
+                  className="react-flow__controls-button"
+                  title="Download workflow JSON"
+                  aria-label="Download workflow JSON"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </Panel>
             <Background 
               variant={BackgroundVariant.Dots} 
               gap={GRID_SIZE} 

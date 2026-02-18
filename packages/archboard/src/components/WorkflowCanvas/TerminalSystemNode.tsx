@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Handle, NodeResizer, Position, useReactFlow } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
+import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 
 export interface TerminalSystemNodeData extends Record<string, unknown> {
@@ -26,7 +27,7 @@ const MIN_HEIGHT = 120;
  * Connection handle base classes.
  * Note: Colors/borders/opacity are controlled by CSS in reactflow-overrides.css
  * to ensure consistent theming across all nodes.
- * 
+ *
  * CRITICAL: Never conditionally disable handles with pointer-events.
  * XYFlow needs handles to be consistently resolvable during hydration.
  * Visual feedback (opacity, cursor) is controlled via CSS only.
@@ -54,7 +55,7 @@ const formatTypeLabel = (raw?: string) => {
 const DefaultHeaderIcon = () => (
   <svg
     viewBox="0 0 20 20"
-    className="h-4 w-4 text-cyan-400"
+    className="h-4 w-4 text-slate-300"
     aria-hidden="true"
     fill="currentColor"
   >
@@ -71,16 +72,59 @@ const DefaultFooterIcon = () => (
   <span className="inline-flex h-2.5 w-2.5 rounded-full bg-fuchsia-500/80" aria-hidden="true" />
 );
 
+const SUPPORTED_ICON_KEYS = new Set([
+  'system',
+  'context',
+  'person',
+  'container',
+  'component',
+  'code',
+  'group',
+]);
+
+function normalizeIconKey(icon: string | undefined): string | undefined {
+  if (!icon) return undefined;
+  const normalized = icon.trim().toLowerCase();
+  return SUPPORTED_ICON_KEYS.has(normalized) ? normalized : undefined;
+}
+
+function renderHeaderIcon(icon: string | undefined): React.JSX.Element | null {
+  const iconKey = normalizeIconKey(icon);
+  if (!iconKey) return null;
+
+  const iconClass = 'h-4 w-4';
+  switch (iconKey) {
+    case 'system':
+    case 'context':
+      return <Globe className={iconClass} />;
+    case 'person':
+      return <User className={iconClass} />;
+    case 'container':
+      return <Package className={iconClass} />;
+    case 'component':
+      return <Cog className={iconClass} />;
+    case 'code':
+      return <FileCode2 className={iconClass} />;
+    case 'group':
+      return <Group className={iconClass} />;
+    default:
+      return null;
+  }
+}
+
 export function TerminalSystemNode({ data, id, selected }: NodeProps) {
   const { setNodes } = useReactFlow();
   const { updateNode, saveToHistory } = useWorkflowStore();
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  
+
   const nodeData = data as TerminalSystemNodeData;
 
-  const headerIcon = nodeData.headerIcon ?? (nodeData.icon ? <span>{nodeData.icon}</span> : <DefaultHeaderIcon />);
+  const mappedHeaderIcon = renderHeaderIcon(
+    nodeData.icon ?? nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level
+  );
+  const headerIcon = nodeData.headerIcon ?? mappedHeaderIcon ?? <DefaultHeaderIcon />;
   const footerIcon = nodeData.footerIcon ?? <DefaultFooterIcon />;
   const label = nodeData.label ?? '1';
   const title = nodeData.title ?? nodeData.label ?? 'System';
@@ -88,7 +132,7 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
     nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level
   );
   const subtitle = nodeData.subtitle ?? resolvedTypeLabel ?? 'System';
-  
+
   // All handles are always interactive for XYFlow (no conditional pointer-events).
   // Visual feedback (show/hide) is purely CSS-driven via reactflow-overrides.css
   const handleClasses = HANDLE_BASE_CLASSES;
@@ -218,8 +262,8 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
 
       {/* Header Section */}
       <div className="flex items-center gap-2 px-4 py-3">
-        <span className="inline-flex items-center text-cyan-400">{headerIcon}</span>
-        <span className="text-sm font-semibold text-cyan-300">{label}</span>
+        <span className="inline-flex items-center text-slate-300">{headerIcon}</span>
+        <span className="text-sm font-semibold text-slate-200">{label}</span>
       </div>
 
       {/* Main Content Section */}

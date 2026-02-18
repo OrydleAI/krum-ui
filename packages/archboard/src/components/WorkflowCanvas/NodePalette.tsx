@@ -1,4 +1,5 @@
 import React from 'react';
+import { Cog, Globe, Package, User } from 'lucide-react';
 import type { NodeType } from '../../types/workflow';
 
 /**
@@ -23,7 +24,7 @@ interface NodePaletteProps {
 interface PaletteItem {
   readonly c4Type: 'system' | 'person' | 'container' | 'component';
   readonly label: string;
-  readonly icon: string;
+  readonly iconKey: 'system' | 'person' | 'container' | 'component';
   readonly description: string;
 }
 
@@ -35,25 +36,25 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   {
     c4Type: 'system',
     label: 'System',
-    icon: '🧭',
+    iconKey: 'system',
     description: 'Top-level system boundary',
   },
   {
     c4Type: 'person',
     label: 'Person',
-    icon: '👤',
+    iconKey: 'person',
     description: 'External actor or user',
   },
   {
     c4Type: 'container',
     label: 'Container',
-    icon: '🧩',
+    iconKey: 'container',
     description: 'Executable unit or data store',
   },
   {
     c4Type: 'component',
     label: 'Component',
-    icon: '⚙️',
+    iconKey: 'component',
     description: 'Internal module or capability',
   },
 ] as const;
@@ -72,12 +73,29 @@ const STYLES = {
   itemDescription: 'text-xs text-slate-400',
 } as const;
 
+function renderPaletteIcon(iconKey: PaletteItem['iconKey']): React.JSX.Element {
+  const iconClass = 'h-5 w-5';
+
+  switch (iconKey) {
+    case 'system':
+      return <Globe className={iconClass} />;
+    case 'person':
+      return <User className={iconClass} />;
+    case 'container':
+      return <Package className={iconClass} />;
+    case 'component':
+      return <Cog className={iconClass} />;
+    default:
+      return <Package className={iconClass} />;
+  }
+}
+
 /**
  * NodePalette - Interactive panel for adding C4 Model nodes to the canvas
- * 
+ *
  * Displays available node types (System, Person, Container, Component) that users
  * can either drag-and-drop onto the canvas or click to place at a specific position.
- * 
+ *
  * @example
  * ```tsx
  * <NodePalette
@@ -105,7 +123,7 @@ const NodePalette: React.FC<NodePaletteProps> = ({
   const buildNodeType = (item: PaletteItem): NodeType => ({
     type: 'workflow',
     label: item.label,
-    icon: item.icon,
+    icon: item.iconKey,
     data: {
       label: item.label,
       description: item.description,
@@ -142,7 +160,7 @@ const NodePalette: React.FC<NodePaletteProps> = ({
       <div className={STYLES.content} role="group" aria-label="Available node types">
         {PALETTE_ITEMS.map((item) => {
           const nodeType = buildNodeType(item);
-          
+
           return (
             <div
               key={item.c4Type}
@@ -159,7 +177,7 @@ const NodePalette: React.FC<NodePaletteProps> = ({
               }}
             >
               <span className={STYLES.itemIcon} aria-hidden="true">
-                {item.icon}
+                {renderPaletteIcon(item.iconKey)}
               </span>
               <div className={STYLES.itemTextContainer}>
                 <span className={STYLES.itemLabel}>{item.label}</span>

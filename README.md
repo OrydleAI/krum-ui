@@ -108,6 +108,7 @@ ArchBoard is integrated into `Krum-ui` as an internal workspace package and expo
 ### Styling Guardrails
 - ReactFlow overrides are scoped under `.archboard-scope`.
 - ArchBoard theme tokens are defined in scoped overrides to prevent missing-variable rendering regressions.
+- Arch canvas includes a bottom-right JSON download control to export the current workflow payload.
 
 ### Transfer Guide
 - See `../docs/ARCHBOARD_TRANSFER_HELP.md` for the full old-to-new mapping and maintenance guide.

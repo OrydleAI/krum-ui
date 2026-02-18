@@ -12,7 +12,7 @@ export const DEFAULT_NODE_TYPES: ExtendedNodeType[] = [
   {
     type: 'system',
     label: 'System',
-    icon: '🧭',
+    icon: 'system',
     color: '#2563eb',
     preferredWidth: 360,
     preferredHeight: 220,
@@ -25,7 +25,7 @@ export const DEFAULT_NODE_TYPES: ExtendedNodeType[] = [
   {
     type: 'person',
     label: 'Person',
-    icon: '👤',
+    icon: 'person',
     color: '#7c3aed',
     preferredWidth: 220,
     preferredHeight: 120,
@@ -38,7 +38,7 @@ export const DEFAULT_NODE_TYPES: ExtendedNodeType[] = [
   {
     type: 'container',
     label: 'Container',
-    icon: '🧩',
+    icon: 'container',
     color: '#10b981',
     preferredWidth: 280,
     preferredHeight: 160,
@@ -51,7 +51,7 @@ export const DEFAULT_NODE_TYPES: ExtendedNodeType[] = [
   {
     type: 'component',
     label: 'Component',
-    icon: '⚙️',
+    icon: 'component',
     color: '#f59e0b',
     preferredWidth: 220,
     preferredHeight: 120,

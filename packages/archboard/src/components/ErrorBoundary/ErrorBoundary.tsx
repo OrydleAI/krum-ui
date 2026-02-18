@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { AlertTriangle } from 'lucide-react';
 
 interface Props {
   children: ReactNode;
@@ -45,12 +46,14 @@ class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="flex flex-col items-center justify-center min-h-[400px] p-8 bg-gray-900 text-white">
           <div className="text-center max-w-md">
-            <div className="text-6xl mb-4">⚠️</div>
+            <div className="mb-4 flex justify-center">
+              <AlertTriangle className="h-12 w-12 text-amber-400" />
+            </div>
             <h2 className="text-2xl font-bold mb-4">Something went wrong</h2>
             <p className="text-gray-400 mb-6">
               An unexpected error occurred. Please try refreshing the page or click the button below to retry.
             </p>
-            
+
             {this.state.error && (
               <details className="mb-6 text-left">
                 <summary className="cursor-pointer text-gray-400 hover:text-gray-300 mb-2">
@@ -62,7 +65,7 @@ class ErrorBoundary extends Component<Props, State> {
                 </pre>
               </details>
             )}
-            
+
             <div className="flex gap-4 justify-center">
               <button
                 onClick={this.handleRetry}

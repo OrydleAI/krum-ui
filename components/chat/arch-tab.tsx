@@ -120,49 +120,45 @@ export function ArchTab({ projectId }: ArchTabProps) {
       setSaveError(null);
       setConflictWarning(null);
 
-      try {
-        let attemptBaseVersion = currentVersionRef.current;
+      let attemptBaseVersion = currentVersionRef.current;
 
-        for (let retryCount = 0; retryCount <= MAX_CONFLICT_RETRIES; retryCount += 1) {
-          const isRetry = retryCount > 0;
-          console.info("[arch-tab] save attempt", {
-            projectId,
-            baseVersion: attemptBaseVersion,
-            retryCount,
-            maxRetries: MAX_CONFLICT_RETRIES,
-          });
+      for (let retryCount = 0; retryCount <= MAX_CONFLICT_RETRIES; retryCount += 1) {
+        const isRetry = retryCount > 0;
+        console.info("[arch-tab] save attempt", {
+          projectId,
+          baseVersion: attemptBaseVersion,
+          retryCount,
+          maxRetries: MAX_CONFLICT_RETRIES,
+        });
 
-          const result = await saveProjectArch(
-            projectId,
-            workflow,
-            attemptBaseVersion
-          );
+        const result = await saveProjectArch(
+          projectId,
+          workflow,
+          attemptBaseVersion
+        );
 
-          if (result.success) {
-            currentVersionRef.current = result.data.arch_canvas_version;
-            return;
-          }
-
-          if ("conflict" in result) {
-            // Consume server current_version/current_data from 409 payload.
-            attemptBaseVersion = result.conflict.current_version;
-            currentVersionRef.current = result.conflict.current_version;
-
-            if (isRetry) {
-              setConflictWarning(
-                "Arch canvas conflict persisted after one retry. Local draft was kept; edit again to retry."
-              );
-              throw new Error("version_conflict_terminal");
-            }
-
-            continue;
-          }
-
-          setSaveError(result.error);
-          throw new Error(result.error);
+        if (result.success) {
+          currentVersionRef.current = result.data.arch_canvas_version;
+          return;
         }
-      } finally {
-        // no-op
+
+        if ("conflict" in result) {
+          // Consume server current_version/current_data from 409 payload.
+          attemptBaseVersion = result.conflict.current_version;
+          currentVersionRef.current = result.conflict.current_version;
+
+          if (isRetry) {
+            setConflictWarning(
+              "Arch canvas conflict persisted after one retry. Local draft was kept; edit again to retry."
+            );
+            throw new Error("version_conflict_terminal");
+          }
+
+          continue;
+        }
+
+        setSaveError(result.error);
+        throw new Error(result.error);
       }
     },
     [autoSaveEnabled, projectId]

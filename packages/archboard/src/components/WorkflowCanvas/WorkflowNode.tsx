@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
@@ -31,29 +32,69 @@ interface WorkflowNodeData {
 // Node background color (slate-950 with 80% opacity)
 const nodeColor = 'rgb(2 6 23 / 0.8)';
 
-
 export interface WorkflowNodeProps extends NodeProps {
   data: WorkflowNodeData;
 }
 
-const C4_LEVEL_ICONS: Record<string, string> = {
-  context: '🌐',
-  container: '🧩',
-  component: '⚙️',
-  code: '📄',
+const C4_LEVEL_ICON_KEYS: Record<string, string> = {
+  context: 'context',
+  container: 'container',
+  component: 'component',
+  code: 'code',
 };
 
-function resolveNodeIcon(data: WorkflowNodeData, type: string | undefined, isGroup: boolean): string {
-  if (data.icon) return data.icon;
-  
+const SUPPORTED_ICON_KEYS = new Set([
+  'system',
+  'context',
+  'person',
+  'container',
+  'component',
+  'code',
+  'group',
+]);
+
+function normalizeIconKey(icon: string | undefined): string | undefined {
+  if (!icon) return undefined;
+  const normalized = icon.trim().toLowerCase();
+  return SUPPORTED_ICON_KEYS.has(normalized) ? normalized : undefined;
+}
+
+function resolveNodeIconKey(data: WorkflowNodeData, type: string | undefined, isGroup: boolean): string | undefined {
+  const explicitIcon = normalizeIconKey(data.icon);
+  if (explicitIcon) return explicitIcon;
+
   const lookupType = data.registryType || type;
   const nodeTypeInfo = lookupType ? getNodeType(lookupType) : undefined;
-  if (nodeTypeInfo?.icon) return nodeTypeInfo.icon;
-  
-  if (isGroup) return '📦';
-  if (data.c4Level) return C4_LEVEL_ICONS[data.c4Level] || '';
-  
-  return '';
+  const registryIcon = normalizeIconKey(nodeTypeInfo?.icon);
+  if (registryIcon) return registryIcon;
+
+  if (isGroup) return 'group';
+  if (data.c4Level) return C4_LEVEL_ICON_KEYS[data.c4Level] || undefined;
+
+  return undefined;
+}
+
+function renderNodeIcon(iconKey: string | undefined): React.JSX.Element | null {
+  if (!iconKey) return null;
+
+  const iconClass = 'h-4 w-4';
+  switch (iconKey) {
+    case 'system':
+    case 'context':
+      return <Globe className={iconClass} />;
+    case 'person':
+      return <User className={iconClass} />;
+    case 'container':
+      return <Package className={iconClass} />;
+    case 'component':
+      return <Cog className={iconClass} />;
+    case 'code':
+      return <FileCode2 className={iconClass} />;
+    case 'group':
+      return <Group className={iconClass} />;
+    default:
+      return null;
+  }
 }
 
 const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: WorkflowNodeProps) {
@@ -64,7 +105,8 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
 
   const isGroup = type === 'group' || data.originalType === 'group';
   const isCollapsed = data.isCollapsed === true && isGroup;
-  const nodeIcon = resolveNodeIcon(data, type, isGroup);
+  const nodeIconKey = resolveNodeIconKey(data, type, isGroup);
+  const nodeIconElement = renderNodeIcon(nodeIconKey);
   const childCount = data.children?.length ?? 0;
 
   function handleNodeClick(): void {
@@ -137,7 +179,7 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
   if (isCollapsed) {
     const collapsedWidth = data.collapsedSize?.width ?? COLLAPSED_NODE_WIDTH;
     const collapsedHeight = data.collapsedSize?.height ?? COLLAPSED_NODE_HEIGHT;
-    
+
     return (
       <div
         className={`${styles.node} ${selected ? styles.nodeSelected : ''}`}
@@ -171,7 +213,7 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           aria-label={`Left input handle for ${data.label}`}
         />
         <div className={styles.nodeContent}>
-          {nodeIcon && <span className={styles.nodeIcon} aria-hidden="true">{nodeIcon}</span>}
+          {nodeIconElement ? <span className={styles.nodeIcon} aria-hidden="true">{nodeIconElement}</span> : null}
           {isEditing ? (
             <input
               ref={inputRef}
@@ -255,7 +297,7 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         aria-label={`Left input handle for ${data.label}`}
       />
       <div className={styles.nodeContent}>
-        {nodeIcon && <span className={styles.nodeIcon} aria-hidden="true">{nodeIcon}</span>}
+        {nodeIconElement ? <span className={styles.nodeIcon} aria-hidden="true">{nodeIconElement}</span> : null}
         {isEditing ? (
           <input
             ref={inputRef}
