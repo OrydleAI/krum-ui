@@ -301,12 +301,17 @@ function expandGroupBoundariesInline(nodes: AppNode[], positionChanges: Position
     // After each iteration the child group may have shifted (top/left fix), so we
     // re-read its updated position from modifiedNodes before checking the ancestor.
     let childGroupId = immediateParentId;
+    // Guard against cycles in parentId data (prevents infinite loop)
+    const visitedAncestors = new Set<string>([immediateParentId]);
 
     while (true) {
       const childGroup = modifiedNodes.find((n) => n.id === childGroupId);
       if (!childGroup?.parentId) break;
 
       const ancestorId = childGroup.parentId;
+      if (visitedAncestors.has(ancestorId)) break; // cycle guard
+      visitedAncestors.add(ancestorId);
+
       const ancestor   = modifiedNodes.find((n) => n.id === ancestorId && n.type === 'group');
       if (!ancestor) break;
 
@@ -348,11 +353,13 @@ function refitGroupAroundChildren(modifiedNodes: AppNode[], groupId: string): Ap
   if (children.length === 0) return modifiedNodes;
 
   // Compute absolute positions of the group's origin by walking parent chain
-  const getAbsoluteGroupOrigin = (gId: string): { x: number; y: number } => {
+  const getAbsoluteGroupOrigin = (gId: string, visited = new Set<string>()): { x: number; y: number } => {
+    if (visited.has(gId)) return { x: 0, y: 0 }; // cycle guard
+    visited.add(gId);
     const g = modifiedNodes.find((n) => n.id === gId);
     if (!g) return { x: 0, y: 0 };
     if (!g.parentId) return { x: g.position.x, y: g.position.y };
-    const parentOrigin = getAbsoluteGroupOrigin(g.parentId);
+    const parentOrigin = getAbsoluteGroupOrigin(g.parentId, visited);
     return { x: parentOrigin.x + g.position.x, y: parentOrigin.y + g.position.y };
   };
 
@@ -445,11 +452,16 @@ function shrinkGroupBoundariesInline(nodes: AppNode[], positionChanges: Position
 
     // Walk up and refit each ancestor so they all adjust to the now-updated child bounds
     let currentId = groupId;
+    // Guard against cycles in parentId data (prevents infinite loop)
+    const visitedAncestors = new Set<string>([groupId]);
     while (true) {
       const current = modifiedNodes.find((n) => n.id === currentId);
       if (!current?.parentId) break;
 
       const ancestorId = current.parentId;
+      if (visitedAncestors.has(ancestorId)) break; // cycle guard
+      visitedAncestors.add(ancestorId);
+
       const ancestor   = modifiedNodes.find((n) => n.id === ancestorId && n.type === 'group');
       if (!ancestor) break;
 
@@ -693,10 +705,10 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       id: `edge-${Date.now()}`,
       type: (connection as Connection & { type?: string }).type || 'default',
       animated: false,
-      style: { stroke: '#676767', strokeWidth: 2 },
+      style: { stroke: '#d4d4d8', strokeWidth: 2 },
       markerEnd: {
-        type: MarkerType.Arrow,
-        color: '#5a5a5d',
+        type: MarkerType.ArrowClosed,
+        color: '#d4d4d8',
       },
     };
     

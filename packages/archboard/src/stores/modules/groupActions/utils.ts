@@ -46,7 +46,18 @@ export function sortNodesByHierarchy(nodes: Node[]): Node[] {
   return sorted;
 }
 
-export function getAbsolutePosition(node: Node, nodes: Node[]): { x: number; y: number } {
+export function getAbsolutePosition(
+  node: Node,
+  nodes: Node[],
+  _visited = new Set<string>(),
+): { x: number; y: number } {
+  // Cycle guard — if we've already seen this node while walking up the chain,
+  // treat it as a root to avoid infinite recursion from corrupt parentId data.
+  if (_visited.has(node.id)) {
+    return { x: node.position.x, y: node.position.y };
+  }
+  _visited.add(node.id);
+
   if (!node.parentId) {
     return { x: node.position.x, y: node.position.y };
   }
@@ -56,7 +67,7 @@ export function getAbsolutePosition(node: Node, nodes: Node[]): { x: number; y: 
     return { x: node.position.x, y: node.position.y };
   }
 
-  const parentAbsolute = getAbsolutePosition(parentNode, nodes);
+  const parentAbsolute = getAbsolutePosition(parentNode, nodes, _visited);
   return {
     x: parentAbsolute.x + node.position.x,
     y: parentAbsolute.y + node.position.y,

@@ -1,5 +1,6 @@
 import type { Node } from '@xyflow/react';
 import type { WorkflowStateForGroups } from './types';
+import { getAbsolutePosition } from './utils';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createNodeAttachmentActions = (set: any, get?: any) => ({
@@ -42,8 +43,31 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
 
       if (!node || !group || node.parentId === groupId) return state;
 
-      const relativeX = node.position.x - group.position.x;
-      const relativeY = node.position.y - group.position.y;
+      // CYCLE PREVENTION: walk groupId's ancestor chain — if we encounter nodeId,
+      // attaching nodeId→groupId would create a parentId cycle (A.parent=B, B.parent=A).
+      // This is the root cause of the "too much recursion" error.
+      const wouldCycle = (() => {
+        const visited = new Set<string>();
+        let cur: string | undefined = groupId;
+        while (cur) {
+          if (cur === nodeId) return true;  // nodeId is an ancestor of groupId
+          if (visited.has(cur)) return true; // existing cycle in data
+          visited.add(cur);
+          cur = state.nodes.find((n: Node) => n.id === cur)?.parentId;
+        }
+        return false;
+      })();
+      if (wouldCycle) {
+        console.error(`🚨 attachNodeToGroup: refused — attaching "${nodeId}" to "${groupId}" would create a parentId cycle`);
+        return state;
+      }
+
+      // Use absolute positions for both node and group — group.position can be relative
+      // when the group is nested, which would produce wrong relative coords if used directly.
+      const nodeAbsPos  = getAbsolutePosition(node,  state.nodes);
+      const groupAbsPos = getAbsolutePosition(group, state.nodes);
+      const relativeX = nodeAbsPos.x - groupAbsPos.x;
+      const relativeY = nodeAbsPos.y - groupAbsPos.y;
 
       const updatedNodes = state.nodes.map((n: Node) => {
         if (n.id === nodeId) {

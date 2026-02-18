@@ -155,8 +155,45 @@ function migrateConnectionsMap(connectionsMap: ConnectionsMap, nodes: AppNode[])
 }
 
 // ----------------------------------------------------------------------------
-// Phase 1: Export logic - ALWAYS uses node IDs (never labels)
+// Defensive: Sanitize parentId cycles before processing
+// If node A's parentId → B and B's parentId → A (or any longer chain that loops
+// back to A), this function detects the cycle and clears parentId on the node
+// that closes the loop, preventing infinite recursion downstream.
 // ----------------------------------------------------------------------------
+function sanitizeParentIdCycles(nodes: AppNode[]): AppNode[] {
+  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+
+  // Walk the parent chain for a node; return false if a cycle is found
+  const hasValidParentChain = (nodeId: string): boolean => {
+    const visited = new Set<string>();
+    let current: string | undefined = nodeId;
+    while (current) {
+      if (visited.has(current)) return false; // cycle
+      visited.add(current);
+      current = nodeMap.get(current)?.parentId;
+    }
+    return true;
+  };
+
+  let cycleCount = 0;
+  const sanitized = nodes.map(n => {
+    if (!n.parentId) return n;
+    if (!hasValidParentChain(n.id)) {
+      cycleCount++;
+      console.warn(`⚠️ parentId cycle — removing parentId from node "${n.id}"`);
+      return { ...n, parentId: undefined };
+    }
+    return n;
+  });
+
+  if (cycleCount > 0) {
+    console.error(`🚨 Removed ${cycleCount} parentId cycle(s) from workflow data. The project was saved with corrupt parent references.`);
+  }
+
+  return sanitized;
+}
+
+
 const edgesToConnectionsMap = (edges: Edge[], nodes: AppNode[]): ConnectionsMap => {
   const connectionsMap: ConnectionsMap = {};
   const seenConnections = new Set<string>();
@@ -307,7 +344,9 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
       hasMeta: !!normalizedWorkflow.meta,
     });
     
-    const nodes: AppNode[] = normalizedWorkflow.nodes.map(convertToAppNode);
+    const rawNodes: AppNode[] = normalizedWorkflow.nodes.map(convertToAppNode);
+    // 🛡️ DEFENSIVE: Break any parentId cycles that may have been persisted
+    const nodes: AppNode[] = sanitizeParentIdCycles(rawNodes);
     
     // Phase 3: Migrate legacy label-based connections to ID-based
     const migratedConnections = migrateConnectionsMap(normalizedWorkflow.connections, nodes);
@@ -365,16 +404,30 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
       const groups = nodes.filter(n => n.type === 'group');
       const groupDepth = new Map<string, number>();
 
+      // inProgress tracks calls currently on the call stack — detects cycles
+      // (groupDepth only memoizes *completed* calls, not in-progress ones)
+      const inProgress = new Set<string>();
+
       const calculateNodeDepth = (groupId: string): number => {
         if (groupDepth.has(groupId)) return groupDepth.get(groupId)!;
+        if (inProgress.has(groupId)) {
+          // Cycle detected — break it by treating this node as a root
+          console.warn(`⚠️ parentId cycle detected at group "${groupId}" — breaking cycle`);
+          groupDepth.set(groupId, 0);
+          return 0;
+        }
+
+        inProgress.add(groupId);
 
         const group = nodeMap.get(groupId);
         if (!group || !group.parentId) {
+          inProgress.delete(groupId);
           groupDepth.set(groupId, 0);
           return 0;
         }
 
         const parentDepth = calculateNodeDepth(group.parentId);
+        inProgress.delete(groupId);
         const depth = parentDepth + 1;
         groupDepth.set(groupId, depth);
         return depth;

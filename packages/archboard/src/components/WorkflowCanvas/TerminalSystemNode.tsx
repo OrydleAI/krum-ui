@@ -3,6 +3,7 @@ import { Handle, NodeResizer, Position, useReactFlow } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import { MagneticHandle } from './MagneticHandle';
 
 export interface TerminalSystemNodeData extends Record<string, unknown> {
   label?: string;
@@ -254,11 +255,11 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
         keepAspectRatio={false}
       />
 
-      {/* Connection Handles */}
-      <Handle type="target" position={Position.Top} id="top" className={handleClasses} />
-      <Handle type="target" position={Position.Left} id="left" className={handleClasses} />
-      <Handle type="source" position={Position.Bottom} id="bottom" className={handleClasses} />
-      <Handle type="source" position={Position.Right} id="right" className={handleClasses} />
+      {/* Connection Handles — MagneticHandle adds CirclePlus icon on connection drag */}
+      <MagneticHandle type="target" position={Position.Top} id="top" className={handleClasses} aria-label="Top input handle" />
+      <MagneticHandle type="target" position={Position.Left} id="left" className={handleClasses} aria-label="Left input handle" />
+      <MagneticHandle type="source" position={Position.Bottom} id="bottom" className={handleClasses} aria-label="Bottom output handle" />
+      <MagneticHandle type="source" position={Position.Right} id="right" className={handleClasses} aria-label="Right output handle" />
 
       {/* Header Section */}
       <div className="flex items-center gap-2 px-4 py-3">

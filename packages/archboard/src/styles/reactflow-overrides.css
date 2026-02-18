@@ -174,7 +174,8 @@
 }
 
 .archboard-scope .react-flow__edge-path {
-  stroke: var(--dashboard-text-subtle) !important;
+  /* Brighter near-white edges for visibility on dark canvas */
+  stroke: #d4d4d8 !important;
   stroke-width: 2 !important;
 }
 
@@ -187,8 +188,12 @@
   z-index: 12 !important;
 }
 
+/* Connection-line: the live drag-preview line. Previously nearly invisible (#262626). */
 .archboard-scope .react-flow__connection-line {
-  stroke: var(--dashboard-border-subtle) !important;
+  stroke: #d4d4d8 !important;
+  stroke-width: 1.5 !important;
+  stroke-dasharray: 6 3 !important;
+  opacity: 0.85 !important;
 }
 
 /* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -205,10 +210,11 @@
  * This causes the "edges connect to wrong nodes after reload" bug.
  * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 .archboard-scope .react-flow__handle {
-  background-color: var(--dashboard-text-muted) !important;
-  border: 2px solid var(--dashboard-border-subtle) !important;
+  background-color: #22d3ee !important;
+  /* No border — border expands visual size beyond the 6px RF uses for edge path math */
+  border: none !important;
   opacity: 0 !important;
-  transition: opacity 0.2s ease-in-out, transform 0.2s ease-in-out !important;
+  /* No transition — handles appear instantly when cursor enters the field */
   transform-origin: center !important;
   /* pointer-events is ALWAYS enabled (default) - never disable in components */
 }
@@ -227,8 +233,9 @@
 }
 
 .archboard-scope .react-flow__handle:hover {
-  background-color: var(--dashboard-gradient-start) !important;
-  transform: scale(1.33) !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+  /* No scale — scaling shifts position of the dot; color swap is enough */
 }
 
 /* Node resizer styling */
@@ -269,13 +276,118 @@
 
 /* Edge hover and selected states */
 .archboard-scope .react-flow__edge:hover .react-flow__edge-path {
-  stroke: var(--dashboard-gradient-start) !important;
+  stroke: #22d3ee !important;
   stroke-width: 3 !important;
 }
 
 .archboard-scope .react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--dashboard-gradient-start) !important;
+  stroke: #22d3ee !important;
   stroke-width: 3 !important;
+}
+
+/*
+ * Node border highlight when its connected edge is hovered.
+ * Matches the node selected state: ring-2 ring-cyan-400/30 + border-cyan-400/60.
+ * Targets the inner component div (first child of the RF wrapper) so the
+ * border and ring land on the element that already has Tailwind border classes.
+ * Does NOT trigger node:hover rules — handles stay hidden.
+ */
+.archboard-scope .react-flow__node.edge-node-highlight > :first-child {
+  border-color: rgba(34, 211, 238, 0.6) !important;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.3) !important;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * MAGNETIC HANDLE ICON — CirclePlus visibility
+ * Shown when a connection drag is active ([data-connecting]) or on hover.
+ * pointer-events always none — never interferes with XYFlow handle detection.
+ * ══════════════════════════════════════════════════════════════════ */
+
+/* Wrapper is transparent to layout — only used for DOM grouping */
+.archboard-scope .magnetic-handle-wrapper {
+  display: contents;
+}
+
+/*
+ * Expanded source hit area via ::after on each handle.
+ * Pseudo-element events bubble to the parent handle element, so XYFlow
+ * still receives them — this is purely a CSS hit-area expansion trick.
+ * 44px × 44px gives ~32px of extra grab area around the visible 12px dot.
+ * z-index: 0 keeps this behind the ::before CirclePlus icon.
+ */
+.archboard-scope .react-flow__handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  pointer-events: all;
+  z-index: 0;
+}
+
+/*
+ * CirclePlus icon via CSS ::before pseudo-element on each handle.
+ * Inverted-fill style: solid teal circle with white + (IcePanel-style).
+ * NO transition, NO transform animation — instant opacity toggle only.
+ */
+.archboard-scope .react-flow__handle::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  /* Solid teal fill + white plus — IcePanel-style inverted fill */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%2322d3ee'/%3E%3Cpath d='M8 12h8M12 8v8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  opacity: 0;
+  pointer-events: none !important;
+  z-index: 2;
+}
+
+/* Show plus + hide dot on direct handle hover */
+.archboard-scope .react-flow__node:hover .react-flow__handle:hover {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+.archboard-scope .react-flow__node:hover .react-flow__handle:hover::before {
+  opacity: 1;
+}
+
+/* Show plus on ALL handles while a connection drag is active */
+.archboard-scope[data-connecting] .react-flow__handle::before {
+  opacity: 1;
+}
+/* Hide dot while plus is shown during drag */
+.archboard-scope[data-connecting] .react-flow__handle {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+/* Dim the source handle being dragged FROM */
+.archboard-scope[data-connecting] .react-flow__handle.connecting::before {
+  opacity: 0.25;
+}
+/* Show dot on the source handle being dragged from (it is no longer a target) */
+.archboard-scope[data-connecting] .react-flow__handle.connecting {
+  background-color: #22d3ee !important;
+  border-color: rgba(34, 211, 238, 0.4) !important;
+}
+
+/* Brighter fill when hovering a valid target during drag */
+.archboard-scope[data-connecting] .react-flow__handle:hover::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%2367e8f9'/%3E%3Cpath d='M8 12h8M12 8v8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  opacity: 1;
+}
+
+/* Never show the icon on sticky note handles */
+.archboard-scope .react-flow__node-sticky-note .react-flow__handle::before {
+  display: none !important;
 }
 
 /* Edge tools and interactive elements */

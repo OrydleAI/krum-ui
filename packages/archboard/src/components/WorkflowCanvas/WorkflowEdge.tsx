@@ -15,6 +15,8 @@ interface WorkflowEdgeData {
 
 const WorkflowEdge = memo(function WorkflowEdge({
   id,
+  source,
+  target,
   sourceX,
   sourceY,
   targetX,
@@ -65,41 +67,106 @@ const WorkflowEdge = memo(function WorkflowEdge({
 
   const handleMouseEnter = useCallback(() => {
     setIsHovered(true);
-  }, []);
+    // Highlight connected nodes — direct DOM class toggle, no store pollution
+    document.querySelector(`.archboard-scope [data-id="${source}"]`)?.classList.add('edge-node-highlight');
+    document.querySelector(`.archboard-scope [data-id="${target}"]`)?.classList.add('edge-node-highlight');
+  }, [source, target]);
 
   const handleMouseLeave = useCallback(() => {
     setIsHovered(false);
-  }, []);
+    document.querySelector(`.archboard-scope [data-id="${source}"]`)?.classList.remove('edge-node-highlight');
+    document.querySelector(`.archboard-scope [data-id="${target}"]`)?.classList.remove('edge-node-highlight');
+  }, [source, target]);
 
   // Enhanced edge style for hover and selected states
   const enhancedStyle: CSSProperties = {
     ...edgeStyle,
-    stroke: isHovered || selected ? '#3b82f6' : (edgeStyle.stroke as string) || '#6b7280',
+    stroke: isHovered || selected ? '#22d3ee' : (edgeStyle.stroke as string) || '#d4d4d8',
     strokeWidth: isHovered || selected ? 3 : (edgeStyle.strokeWidth as number) || 2,
     opacity: isHovered || selected ? 1 : 0.8,
     // Apply dotted line for TB edges
     strokeDasharray: edgeType === 'TB' ? '5,5' : undefined,
   };
 
+  // Unique marker IDs scoped to this edge to avoid cross-edge marker leakage
+  const arrowMarkerId = `arrow-${id}`;
+
+  // Dynamic marker colors that follow the edge hover/selected state
+  const markerColor = enhancedStyle.stroke as string;
+
   return (
     <>
-      {/* Main visible edge with hover detection */}
-      <BaseEdge 
-        path={edgePath} 
-        markerEnd={markerEnd} 
-        style={{}}
-        className="stroke-8 opacity-0 cursor-pointer"
+      {/*
+       * Inline SVG defs block:
+       *   - Filled triangle arrowhead (markerEnd)
+       *   - 4px dot at the edge start (markerStart)
+       * Scoped IDs prevent cross-edge color leakage.
+       */}
+      <svg style={{ position: 'absolute', width: 0, height: 0, overflow: 'visible' }}>
+        <defs>
+          {/*
+           * markerUnits="userSpaceOnUse" + fixed markerWidth/Height: arrow stays the same
+           * pixel size whether strokeWidth is 2 (idle) or 3 (hover/selected).
+           * With "strokeWidth", the marker would scale 1.5x on hover — now it doesn't.
+           * refX/refY remain in viewBox coordinate space (0-10 range).
+           */}
+          <marker
+            id={arrowMarkerId}
+            viewBox="0 0 10 10"
+            refX="7"
+            refY="5"
+            markerUnits="userSpaceOnUse"
+            markerWidth="10"
+            markerHeight="10"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 0 L 10 5 L 0 10 z" fill={markerColor} />
+          </marker>
+        </defs>
+      </svg>
+
+      {/* Wide invisible hit-area for mouse events — strokeWidth:20 gives ~10px either side.
+       * pointerEvents:'stroke' is required: SVG transparent strokes have no hit area by default,
+       * so without it the edge is only selectable near the center label. */}
+      <BaseEdge
+        path={edgePath}
+        markerEnd={undefined}
+        style={{ strokeWidth: 20, stroke: 'transparent', fill: 'none', pointerEvents: 'stroke' }}
+        className="cursor-pointer"
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
       />
-      {/* Thin visible line for actual visual representation */}
-      <BaseEdge 
-        path={edgePath} 
-        markerEnd={markerEnd} 
+
+      {/*
+       * strokeLinecap="butt": path stroke ends exactly at the path endpoint.
+       * "round" was adding a 1px cap stub past targetX/Y, visible beyond the arrowhead tip.
+       */}
+      <path
+        d={edgePath}
+        fill="none"
+        strokeLinecap="butt"
         style={enhancedStyle}
+        markerEnd={`url(#${arrowMarkerId})`}
         pointerEvents="none"
       />
       <EdgeLabelRenderer>
+        {/*
+         * Source dot in EdgeLabelRenderer — HTML overlay, always above all nodes.
+         * Coordinates are in graph space (same as sourceX/Y from getBezierPath).
+         * The -50%/-50% centering accounts for the div's own 6px size.
+         */}
+        <div
+          style={{
+            position: 'absolute',
+            transform: `translate(-50%, -50%) translate(${sourceX - 2}px,${sourceY}px)`,
+            width: '6px',
+            height: '6px',
+            borderRadius: '50%',
+            backgroundColor: markerColor,
+            pointerEvents: 'none',
+            zIndex: 99999,
+          }}
+        />
         {/* Only show tools for non-tunneled edges */}
         {!isTunneled && (
           <div

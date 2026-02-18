@@ -12,6 +12,7 @@ import {
 
 } from '../../constants/nodeTheme';
 import styles from './WorkflowNode.module.css';
+import { MagneticHandle } from './MagneticHandle';
 
 interface WorkflowNodeData {
   label: string;
@@ -109,6 +110,65 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
   const nodeIconElement = renderNodeIcon(nodeIconKey);
   const childCount = data.children?.length ?? 0;
 
+  /**
+   * Border-zone guard for expanded group nodes.
+   *
+   * d3-drag (used by ReactFlow internally) attaches via:
+   *   d3Selection.on("mousedown.drag", ...)  → bubble-phase mousedown
+   * ReactFlow node selection fires via React's synthetic onClick on NodeWrapper.
+   *
+   * We attach CAPTURE-phase native listeners for BOTH events on the RF wrapper.
+   * Capture fires before bubble, so stopImmediatePropagation() kills them before
+   * d3-drag or RF's onClick handler ever sees the event.
+   *
+   * Allowed hit zones:  4 px inside each border side, 10 px at the top.
+   * Everything else (interior) is blocked.
+   */
+  useEffect(() => {
+    if (!isGroup || isCollapsed) return;
+
+    const dom = document.querySelector<HTMLElement>(
+      `.archboard-scope .react-flow__node[data-id="${id}"]`,
+    );
+    if (!dom) return;
+
+    const BORDER = 4;
+    const TOP = 10;
+
+    const isInterior = (e: MouseEvent) => {
+      const rect = dom.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const w = rect.width;
+      const h = rect.height;
+      return (
+        x > BORDER &&
+        x < w - BORDER &&
+        y > TOP &&
+        y < h - BORDER
+      );
+    };
+
+    const guardMouseDown = (e: MouseEvent) => {
+      if (isInterior(e)) {
+        e.stopImmediatePropagation();
+      }
+    };
+
+    const guardClick = (e: MouseEvent) => {
+      if (isInterior(e)) {
+        e.stopImmediatePropagation();
+      }
+    };
+
+    dom.addEventListener('mousedown', guardMouseDown, { capture: true });
+    dom.addEventListener('click', guardClick, { capture: true });
+    return () => {
+      dom.removeEventListener('mousedown', guardMouseDown, { capture: true });
+      dom.removeEventListener('click', guardClick, { capture: true });
+    };
+  }, [id, isGroup, isCollapsed]);
+
   function handleNodeClick(): void {
     setSelectedNodes([id]);
   }
@@ -198,14 +258,14 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         aria-label={`Collapsed ${data.c4Level || 'group'} ${data.label} with ${childCount} children (double-click to expand)`}
         aria-selected={selected}
       >
-        <Handle
+        <MagneticHandle
           type="target"
           position={Position.Top}
           id="top"
           className={styles.handle}
           aria-label={`Top input handle for ${data.label}`}
         />
-        <Handle
+        <MagneticHandle
           type="target"
           position={Position.Left}
           id="left"
@@ -242,14 +302,91 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
             </span>
           )}
         </div>
-        <Handle
+        <MagneticHandle
           type="source"
           position={Position.Right}
           id="right"
           className={styles.handle}
           aria-label={`Right output handle for ${data.label}`}
         />
-        <Handle
+        <MagneticHandle
+          type="source"
+          position={Position.Bottom}
+          id="bottom"
+          className={styles.handle}
+          aria-label={`Bottom output handle for ${data.label}`}
+        />
+      </div>
+    );
+  }
+
+  // Group node (non-collapsed)
+  // Selection zone enforcement is handled at the canvas level (WorkflowCanvas onNodeClick).
+  if (isGroup) {
+    return (
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none', // let the RF wrapper get all pointer events
+        }}
+        role="group"
+        aria-label={`${data.label} group${data.description ? `: ${data.description}` : ''}`}
+        aria-selected={selected}
+      >
+        {/* Group label — re-enable pointer events so label is clickable/editable */}
+        <div
+          className={styles.nodeContent}
+          style={{ position: 'relative', pointerEvents: 'all' }}
+          onClick={handleNodeClick}
+        >
+          {nodeIconElement ? <span className={styles.nodeIcon} aria-hidden="true">{nodeIconElement}</span> : null}
+          {isEditing ? (
+            <input
+              ref={inputRef}
+              className="nodrag w-full bg-transparent text-center text-sm font-semibold text-slate-200 outline-none placeholder:text-slate-400 underline underline-offset-4 decoration-slate-500/70"
+              value={draftLabel}
+              onChange={(event) => setDraftLabel(event.target.value)}
+              onBlur={commitEditing}
+              onKeyDown={handleInputKeyDown}
+              placeholder={data.label}
+              aria-label="Edit group name"
+            />
+          ) : (
+            <span
+              className={styles.nodeLabel}
+              onDoubleClick={startEditing}
+              role="button"
+              tabIndex={0}
+              aria-label="Edit group name"
+            >
+              {data.label}
+            </span>
+          )}
+        </div>
+        <MagneticHandle
+          type="target"
+          position={Position.Top}
+          id="top"
+          className={styles.handle}
+          aria-label={`Top input handle for ${data.label}`}
+        />
+        <MagneticHandle
+          type="target"
+          position={Position.Left}
+          id="left"
+          className={styles.handle}
+          aria-label={`Left input handle for ${data.label}`}
+        />
+        <MagneticHandle
+          type="source"
+          position={Position.Right}
+          id="right"
+          className={styles.handle}
+          aria-label={`Right output handle for ${data.label}`}
+        />
+        <MagneticHandle
           type="source"
           position={Position.Bottom}
           id="bottom"
@@ -263,7 +400,6 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
   // Regular node
   const nodeClasses = [
     styles.node,
-    isGroup ? styles.nodeGroup : '',
     selected ? styles.nodeSelected : '',
   ].filter(Boolean).join(' ');
 
@@ -279,17 +415,17 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
       onKeyDown={handleKeyDown}
       role="button"
       tabIndex={0}
-      aria-label={`${data.label} ${isGroup ? 'group' : 'node'}${data.description ? `: ${data.description}` : ''}`}
+      aria-label={`${data.label} node${data.description ? `: ${data.description}` : ''}`}
       aria-selected={selected}
     >
-      <Handle
+      <MagneticHandle
         type="target"
         position={Position.Top}
         id="top"
         className={styles.handle}
         aria-label={`Top input handle for ${data.label}`}
       />
-      <Handle
+      <MagneticHandle
         type="target"
         position={Position.Left}
         id="left"
@@ -321,14 +457,14 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           </span>
         )}
       </div>
-      <Handle
+      <MagneticHandle
         type="source"
         position={Position.Right}
         id="right"
         className={styles.handle}
         aria-label={`Right output handle for ${data.label}`}
       />
-      <Handle
+      <MagneticHandle
         type="source"
         position={Position.Bottom}
         id="bottom"
