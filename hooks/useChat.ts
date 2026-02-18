@@ -21,6 +21,7 @@ import {
   getAllToolCalls,
   type ProcessedMessage,
 } from "@/lib/utils/tool-calls";
+import { buildMessageExecutionContextMap } from "@/lib/utils/subagent-events";
 
 const RUNTIME_DISABLED_MESSAGE =
   "Agent runtime is disabled in this environment.";
@@ -83,6 +84,12 @@ export function useChat(
   const [currentAgent, setCurrentAgent] = useState<AgentType | null>(null);
   const [workflowStatus, setWorkflowStatus] = useState<WorkflowStatus | null>(null);
   const [pendingToolCall, setPendingToolCall] = useState<PendingToolCall | null>(null);
+  const previousProcessedMessagesRef = useRef<ProcessedMessage[]>([]);
+  const messageExecutionContextsRef = useRef<Map<string, {
+    sourceNode?: string;
+    parentTaskId?: string;
+    parentSubagentType?: string;
+  }>>(new Map());
 
   const agentId = useMemo(() => {
     if (!enabled) {
@@ -169,6 +176,7 @@ export function useChat(
     client: clientRef.current,
     reconnectOnMount: enabled,
     threadId: enabled ? (threadId ?? null) : null,
+    fetchStateHistory: true,
     onUpdateEvent: handleUpdateEvent,
     onThreadId: setThreadId,
     defaultHeaders: {
@@ -306,6 +314,7 @@ export function useChat(
                 project_id: projectId,  // Pass in configurable - accessible via get_config()
               },
             },
+            streamSubgraphs: true,
           },
         );
       } catch (error: any) {
@@ -373,6 +382,7 @@ export function useChat(
                 project_id: projectId,  // Re-pass project_id on resume
               },
             },
+            streamSubgraphs: true,
           }
         );
         
@@ -440,6 +450,7 @@ export function useChat(
           project_id: projectId,  // Re-pass project_id on resume
         },
       },
+      streamSubgraphs: true,
     });
   }, [threadId, stream, projectId, enabled]);
 
@@ -467,8 +478,13 @@ export function useChat(
    * and matches tool results. Tool calls persist with their status.
    */
   const processedMessages = useMemo<ProcessedMessage[]>(() => {
-    return processMessagesWithToolCalls(stream.messages);
-  }, [stream.messages]);
+    const nextProcessedMessages = processMessagesWithToolCalls(stream.messages, {
+      interrupted: Boolean(stream.interrupt),
+      previousProcessedMessages: previousProcessedMessagesRef.current,
+    });
+    previousProcessedMessagesRef.current = nextProcessedMessages;
+    return nextProcessedMessages;
+  }, [stream.messages, stream.interrupt]);
 
   /**
    * Flat array of all tool calls with their current status
@@ -476,6 +492,42 @@ export function useChat(
   const allToolCalls = useMemo<ToolCall[]>(() => {
     return getAllToolCalls(processedMessages);
   }, [processedMessages]);
+
+  const messageExecutionContexts = useMemo(() => {
+    const computed = buildMessageExecutionContextMap(
+      processedMessages,
+      stream.getMessagesMetadata,
+    );
+    const merged = new Map(messageExecutionContextsRef.current);
+    const activeMessageIds = new Set<string>();
+
+    for (let index = 0; index < processedMessages.length; index += 1) {
+      const processedMessage = processedMessages[index];
+      const message = processedMessage.message;
+      const messageId = message.id ?? `${message.type}-${index}`;
+      activeMessageIds.add(messageId);
+
+      const nextContext = computed.get(messageId);
+      const previousContext = merged.get(messageId);
+      if (!nextContext) continue;
+
+      merged.set(messageId, {
+        sourceNode: nextContext.sourceNode ?? previousContext?.sourceNode,
+        parentTaskId: nextContext.parentTaskId ?? previousContext?.parentTaskId,
+        parentSubagentType:
+          nextContext.parentSubagentType ?? previousContext?.parentSubagentType,
+      });
+    }
+
+    for (const existingId of Array.from(merged.keys())) {
+      if (!activeMessageIds.has(existingId)) {
+        merged.delete(existingId);
+      }
+    }
+
+    messageExecutionContextsRef.current = merged;
+    return new Map(merged);
+  }, [processedMessages, stream.getMessagesMetadata]);
 
   return {
     // Message state
@@ -510,5 +562,12 @@ export function useChat(
     
     // Stream state access
     streamState: stream.values,
+
+    // Stream utilities used for message source attribution
+    stream,
+    getMessagesMetadata: stream.getMessagesMetadata,
+    messageExecutionContexts,
+    // Backward-compatible alias for timeline consumers.
+    subagentEvents: messageExecutionContexts,
   };
 }

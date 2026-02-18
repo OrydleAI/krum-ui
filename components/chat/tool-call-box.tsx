@@ -38,36 +38,18 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
     };
   }, [toolCall]);
 
-  const statusConfig = useMemo(() => {
+  const statusIcon = useMemo(() => {
     switch (status) {
       case "completed":
-        return {
-          icon: <CheckCircle size={16} className="text-green-500" />,
-          label: "completed",
-          borderClass: "border-green-500/20",
-          bgClass: "bg-green-500/5",
-        };
+        return <CheckCircle size={14} className="text-green-500" />;
       case "error":
-        return {
-          icon: <AlertCircle size={16} className="text-red-500" />,
-          label: "failed",
-          borderClass: "border-red-500/30",
-          bgClass: "bg-red-500/10",
-        };
+        return <AlertCircle size={14} className="text-red-500" />;
       case "pending":
-        return {
-          icon: <Clock size={16} className="text-blue-500 animate-pulse" />,
-          label: "running...",
-          borderClass: "border-blue-500/20",
-          bgClass: "bg-blue-500/5",
-        };
+        return <Clock size={14} className="text-blue-400 animate-pulse" />;
+      case "interrupted":
+        return <AlertCircle size={14} className="text-orange-400" />;
       default:
-        return {
-          icon: <CheckCircle size={16} className="text-green-500" />,
-          label: "completed",
-          borderClass: "",
-          bgClass: "",
-        };
+        return <CheckCircle size={14} className="text-green-500" />;
     }
   }, [status]);
 
@@ -92,72 +74,51 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
   };
 
   return (
-    <div className={`border rounded-lg my-2 ${statusConfig.borderClass} ${statusConfig.bgClass}`}>
+    <div className="border border-zinc-800 bg-black text-white rounded-md">
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
         <CollapsibleTrigger asChild>
           <Button
             variant="ghost"
-            className="w-full justify-between p-3 h-auto text-left hover:bg-muted/50"
+            className="w-full justify-between px-2 py-1.5 h-auto text-left hover:bg-zinc-900 text-white rounded-md"
           >
-            <div className="flex items-center gap-3">
-              <Wrench size={16} className="text-muted-foreground" />
-              <div className="flex flex-col items-start">
-                <span className="text-sm font-medium">{name}</span>
-                <div className="flex items-center gap-2 mt-1">
-                  {statusConfig.icon}
-                  <span className={`text-xs capitalize ${status === 'error' ? 'text-red-500' : 'text-muted-foreground'}`}>
-                    {statusConfig.label}
-                  </span>
-                </div>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
+              <Wrench size={14} className="text-zinc-400 shrink-0" />
+              <span className="text-[11px] font-medium truncate">{name}</span>
             </div>
-            {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            <div className="flex items-center gap-2 shrink-0">
+              {statusIcon}
+              {isExpanded ? <ChevronDown size={14} className="text-zinc-400" /> : <ChevronRight size={14} className="text-zinc-400" />}
+            </div>
           </Button>
         </CollapsibleTrigger>
 
         <CollapsibleContent>
-          <div className="px-3 pb-3 space-y-4">
+          <div className="px-2 pb-2 space-y-2">
             {/* Arguments Section */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <h4 className="text-xs font-medium text-muted-foreground">Arguments</h4>
-                <Button variant="ghost" size="sm" onClick={handleCopyArgs} className="h-6 px-2">
+            <div className="rounded border border-zinc-700 bg-zinc-900 p-2">
+              <div className="flex items-center justify-between mb-1">
+                <h4 className="text-[10px] font-medium text-zinc-400 uppercase tracking-wide">Arguments</h4>
+                <Button variant="ghost" size="sm" onClick={handleCopyArgs} className="h-5 px-1 text-zinc-300 hover:text-white hover:bg-zinc-800">
                   <Copy size={12} />
                 </Button>
               </div>
-              <div className="bg-background border rounded p-3">
-                <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap">
-                  {JSON.stringify(args, null, 2)}
-                </pre>
-              </div>
+              <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap text-zinc-100">
+                {JSON.stringify(args, null, 2)}
+              </pre>
             </div>
 
             {/* Result Section */}
             {result && (
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="text-xs font-medium text-muted-foreground">Result</h4>
-                  <Button variant="ghost" size="sm" onClick={handleCopyResult} className="h-6 px-2">
+              <div className="rounded border border-zinc-700 bg-zinc-900 p-2">
+                <div className="flex items-center justify-between mb-1">
+                  <h4 className="text-[10px] font-medium text-zinc-400 uppercase tracking-wide">Result</h4>
+                  <Button variant="ghost" size="sm" onClick={handleCopyResult} className="h-5 px-1 text-zinc-300 hover:text-white hover:bg-zinc-800">
                     <Copy size={12} />
                   </Button>
                 </div>
-                <div className="bg-background border rounded p-3">
-                  <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap">
-                    {result}
-                  </pre>
-                </div>
-              </div>
-            )}
-
-            {/* Status indicator for pending/error states */}
-            {status === "pending" && (
-              <div className="text-xs text-blue-600 font-medium">
-                Tool is executing...
-              </div>
-            )}
-            {status === "error" && (
-              <div className="text-xs text-red-600 font-medium">
-                Tool execution failed
+                <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap text-zinc-100">
+                  {result}
+                </pre>
               </div>
             )}
           </div>
