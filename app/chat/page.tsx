@@ -6,24 +6,25 @@ import "@krum/archboard/styles/reactflow-overrides.css"
 import React, { Suspense, useState, useCallback, useEffect, useRef } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
-import { Plus, AlertCircle } from "lucide-react"
+import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/langgraph/client";
 import { AppLayout } from "@/components/layout/app-layout"
 import { ChatInterface } from "@/components/chat/main-chat-interface"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { getProject } from "@/lib/actions/projects"
-import { getLatestThreadForProject, createThreadInProject } from "@/lib/actions/threads"
+import { getLatestThreadForProject } from "@/lib/actions/threads"
 import { isAgentRuntimeEnabled } from "@/lib/config/runtime-flags"
 import type { SubAgent, TodoItem } from "@/lib/types/agent-state"
 import type { Project, ProjectThread } from "@/lib/types/database"
+import { useProjectStore } from "@/lib/stores/app-store"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  buildInitialSentStorageKey,
+  buildPendingInitialStorageKey,
+  hashInitialMessage,
+  normalizeInitialMessage,
+  type PendingInitialMessagePayload,
+} from "@/lib/utils/initial-message"
 
 function ChatPageContent() {
   const { session: authSession } = useAuthContext();
@@ -33,8 +34,10 @@ function ChatPageContent() {
   
   const projectId = searchParams.get("projectId") ? parseInt(searchParams.get("projectId")!) : null;
   const threadIdParam = searchParams.get("threadId");
-  const initialMessage = searchParams.get("initialMessage");
   const agentRuntimeEnabled = isAgentRuntimeEnabled;
+  const pendingInitialMessages = useProjectStore((state) => state.pendingInitialMessages);
+  const setPendingInitialMessage = useProjectStore((state) => state.setPendingInitialMessage);
+  const clearPendingInitialMessage = useProjectStore((state) => state.clearPendingInitialMessage);
   
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [currentThread, setCurrentThread] = useState<ProjectThread | null>(null);
@@ -45,15 +48,9 @@ function ChatPageContent() {
   const [files, setFiles] = useState<Record<string, string>>({});
   const [isLoadingThreadState, setIsLoadingThreadState] = useState(false);
   const [isLoadingProject, setIsLoadingProject] = useState(false);
-  const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [noProjectsFound, setNoProjectsFound] = useState(false);
   
-  // Background error modal state
-  const [bgError, setBgError] = useState<{ title: string; message: string } | null>(null);
-  
-  // Idempotency: prevent double thread creation
-  const isCreatingThreadRef = useRef(false);
   const initialThreadResolutionRef = useRef<number | null>(null);
   const threadIdRef = useRef<string | null>(threadId);
 
@@ -93,20 +90,16 @@ function ChatPageContent() {
     (
       nextProjectId: number,
       nextThreadId: string | null,
-      options?: { keepInitialMessage?: boolean; scroll?: boolean },
+      options?: { scroll?: boolean },
     ) => {
       const currentParams = new URLSearchParams();
       if (projectId) currentParams.set("projectId", String(projectId));
       if (threadIdParam) currentParams.set("threadId", threadIdParam);
-      if (initialMessage) currentParams.set("initialMessage", initialMessage);
       const currentUrl = `/chat?${currentParams.toString()}`;
 
       const nextParams = new URLSearchParams();
       nextParams.set("projectId", String(nextProjectId));
       if (nextThreadId) nextParams.set("threadId", nextThreadId);
-      if (options?.keepInitialMessage && initialMessage) {
-        nextParams.set("initialMessage", initialMessage);
-      }
       const nextUrl = `/chat?${nextParams.toString()}`;
 
       if (nextUrl === currentUrl) {
@@ -119,7 +112,7 @@ function ChatPageContent() {
         router.replace(nextUrl);
       }
     },
-    [initialMessage, projectId, router, threadIdParam],
+    [projectId, router, threadIdParam],
   );
 
   // Handle default /chat routing - redirect to most recent project
@@ -221,7 +214,7 @@ function ChatPageContent() {
       if (!agentRuntimeEnabled) {
         setCurrentThread(null);
         setThreadId(null);
-        if (threadIdParam || initialMessage) {
+        if (threadIdParam) {
           replaceChatUrlIfNeeded(projectId, null);
         }
         return;
@@ -238,20 +231,8 @@ function ChatPageContent() {
           return;
         }
 
-        if (projectThreads.length > 0) {
-          const fallbackThread =
-            projectThreads.find((thread) => Boolean(thread.is_latest)) || projectThreads[0];
-          if (fallbackThread) {
-            setCurrentThread(fallbackThread);
-            setThreadId(fallbackThread.langgraph_thread_id);
-            replaceChatUrlIfNeeded(projectId, fallbackThread.langgraph_thread_id, {
-              keepInitialMessage: Boolean(initialMessage),
-            });
-            return;
-          }
-        }
-
-        // If thread list is not loaded here, keep URL thread as source-of-truth to avoid URL churn.
+        // Keep URL thread as source-of-truth to avoid overriding a newly created
+        // thread while metadata/indexing catches up.
         setCurrentThread(null);
         setThreadId(threadIdParam);
         return;
@@ -263,9 +244,7 @@ function ChatPageContent() {
         if (latestThread) {
           setCurrentThread(latestThread);
           setThreadId(latestThread.langgraph_thread_id);
-          replaceChatUrlIfNeeded(projectId, latestThread.langgraph_thread_id, {
-            keepInitialMessage: Boolean(initialMessage),
-          });
+          replaceChatUrlIfNeeded(projectId, latestThread.langgraph_thread_id);
           return;
         }
       }
@@ -291,84 +270,18 @@ function ChatPageContent() {
           return [...prev, latestThread];
         });
         setThreadId(latestThread.langgraph_thread_id);
-        replaceChatUrlIfNeeded(projectId, latestThread.langgraph_thread_id, {
-          keepInitialMessage: Boolean(initialMessage),
-        });
+        replaceChatUrlIfNeeded(projectId, latestThread.langgraph_thread_id);
         return;
       }
 
-      if (
-        initialMessage &&
-        authSession?.accessToken &&
-        !isCreatingThreadRef.current
-      ) {
-        isCreatingThreadRef.current = true;
-        setIsCreatingThread(true);
-
-        try {
-          // Create LangGraph thread with project_id in context
-          const langGraphClient = createClient(authSession.accessToken);
-          const newThread = await langGraphClient.threads.create();
-
-          // Store thread metadata in database
-          const threadTitle = decodeURIComponent(initialMessage).slice(0, 100);
-          const threadResult = await createThreadInProject(
-            projectId,
-            newThread.thread_id,
-            parseInt(nextAuthSession.user.id),
-            threadTitle + (initialMessage.length > 100 ? "..." : ""),
-          );
-
-          if (!threadResult.success) {
-            console.warn("Failed to store thread metadata:", threadResult.error);
-            // Show non-blocking error modal
-            setBgError({
-              title: "Thread Metadata Warning",
-              message: "Thread was created but metadata storage failed. Chat will work normally."
-            });
-          }
-
-          const optimisticThread: ProjectThread = {
-            id: -Date.now(),
-            project_id: projectId,
-            langgraph_thread_id: newThread.thread_id,
-            title: threadTitle || "New Thread",
-            is_latest: true,
-            created_at: new Date(),
-            last_message_at: new Date(),
-          };
-
-          setProjectThreads((prev) => [
-            optimisticThread,
-            ...prev.map((thread) => ({ ...thread, is_latest: false })),
-          ]);
-          setCurrentThread(optimisticThread);
-          setThreadId(newThread.thread_id);
-          replaceChatUrlIfNeeded(projectId, newThread.thread_id, {
-            keepInitialMessage: true,
-          });
-        } catch (error) {
-          console.error("Failed to create thread:", error);
-          setBgError({
-            title: "Thread Creation Failed",
-            message: "Could not create a conversation thread. Please try refreshing the page."
-          });
-        } finally {
-          setIsCreatingThread(false);
-          isCreatingThreadRef.current = false;
-        }
-      } else {
-        setCurrentThread(null);
-        setThreadId(null);
-      }
+      setCurrentThread(null);
+      setThreadId(null);
     };
 
     resolveThreadState();
   }, [
     agentRuntimeEnabled,
-    authSession?.accessToken,
     currentProject,
-    initialMessage,
     nextAuthSession?.user?.id,
     projectId,
     projectThreads,
@@ -430,6 +343,108 @@ function ChatPageContent() {
     }
     fetchThreadState()
   }, [threadId, authSession?.accessToken, agentRuntimeEnabled]);
+
+  const pendingInitialPayload =
+    threadId ? pendingInitialMessages[threadId] ?? null : null;
+
+  const loadPendingPayloadFromSession = useCallback((targetThreadId: string) => {
+    try {
+      const raw = window.sessionStorage.getItem(buildPendingInitialStorageKey(targetThreadId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as PendingInitialMessagePayload;
+      if (!parsed?.threadId || !parsed?.message || !parsed?.messageHash) return null;
+      if (parsed.threadId !== targetThreadId) return null;
+      return parsed;
+    } catch (error) {
+      console.warn("Failed to parse pending initial payload from sessionStorage", error);
+      return null;
+    }
+  }, []);
+
+  const clearPendingPayload = useCallback((targetThreadId: string) => {
+    clearPendingInitialMessage(targetThreadId);
+    window.sessionStorage.removeItem(buildPendingInitialStorageKey(targetThreadId));
+  }, [clearPendingInitialMessage]);
+
+  const checkInitialMessagePersisted = useCallback(async (payload: PendingInitialMessagePayload) => {
+    if (!authSession?.accessToken) return false;
+
+    try {
+      const client = createClient(authSession.accessToken);
+      const state = await client.threads.getState(payload.threadId);
+      const stateMessages = ((state.values as any)?.messages ?? []) as Array<{ type?: string; role?: string; content?: unknown }>;
+      const targetHash = payload.messageHash;
+
+      return stateMessages.some((message) => {
+        const messageType = (message.type ?? message.role ?? "").toLowerCase();
+        if (messageType !== "human") return false;
+        const content =
+          typeof message.content === "string"
+            ? message.content
+            : Array.isArray(message.content)
+              ? message.content
+                  .map((chunk: any) => (typeof chunk?.text === "string" ? chunk.text : ""))
+                  .join("")
+              : "";
+
+        return hashInitialMessage(normalizeInitialMessage(content)) === targetHash;
+      });
+    } catch (error) {
+      console.warn("Failed to reconcile initial message from thread state", error);
+      return false;
+    }
+  }, [authSession?.accessToken]);
+
+  useEffect(() => {
+    if (!threadId) return;
+    if (pendingInitialPayload) return;
+
+    const sessionPayload = loadPendingPayloadFromSession(threadId);
+    if (!sessionPayload) return;
+
+    if (projectId && sessionPayload.projectId !== projectId) {
+      window.sessionStorage.removeItem(buildPendingInitialStorageKey(threadId));
+      return;
+    }
+
+    setPendingInitialMessage(sessionPayload);
+  }, [
+    loadPendingPayloadFromSession,
+    pendingInitialPayload,
+    projectId,
+    setPendingInitialMessage,
+    threadId,
+  ]);
+
+  useEffect(() => {
+    const reconcilePendingInitial = async () => {
+      if (!threadId || !pendingInitialPayload) return;
+
+      const sentKey = buildInitialSentStorageKey(
+        pendingInitialPayload.threadId,
+        pendingInitialPayload.messageHash,
+      );
+      const alreadySentInSession = window.sessionStorage.getItem(sentKey) === "1";
+      if (alreadySentInSession) {
+        clearPendingPayload(threadId);
+        return;
+      }
+
+      const persisted = await checkInitialMessagePersisted(pendingInitialPayload);
+      if (!persisted) return;
+
+      window.sessionStorage.setItem(sentKey, "1");
+      clearPendingPayload(threadId);
+    };
+
+    void reconcilePendingInitial();
+  }, [checkInitialMessagePersisted, clearPendingPayload, pendingInitialPayload, threadId]);
+
+  const handleInitialDispatchSuccess = useCallback((payload: PendingInitialMessagePayload) => {
+    const sentKey = buildInitialSentStorageKey(payload.threadId, payload.messageHash);
+    window.sessionStorage.setItem(sentKey, "1");
+    clearPendingPayload(payload.threadId);
+  }, [clearPendingPayload]);
 
   const handleNewThread = useCallback(async () => {
     if (!agentRuntimeEnabled) {
@@ -498,13 +513,6 @@ function ChatPageContent() {
     setFiles(newFiles)
   }, [])
 
-  const isSettingUpConversationInline =
-    agentRuntimeEnabled &&
-    Boolean(initialMessage) &&
-    Boolean(currentProject) &&
-    !threadId &&
-    !bgError;
-
   // Show loading state while project is loading
   if (isLoadingProject) {
     return (
@@ -566,26 +574,6 @@ function ChatPageContent() {
 
   return (
     <AppLayout>
-      {/* Background Error Modal - non-blocking */}
-      <Dialog open={!!bgError} onOpenChange={() => setBgError(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 text-yellow-500" />
-              {bgError?.title}
-            </DialogTitle>
-            <DialogDescription>
-              {bgError?.message}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-end">
-            <Button variant="outline" onClick={() => setBgError(null)}>
-              Dismiss
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
       <ChatInterface 
         threadId={threadId}
         selectedSubAgent={selectedSubAgent}
@@ -600,9 +588,10 @@ function ChatPageContent() {
         authError={authError}
         currentProject={currentProject}
         currentThread={currentThread}
-        initialMessage={initialMessage}
+        pendingInitialPayload={pendingInitialPayload}
+        checkInitialMessagePersisted={checkInitialMessagePersisted}
+        onInitialDispatchSuccess={handleInitialDispatchSuccess}
         agentRuntimeEnabled={agentRuntimeEnabled}
-        isSettingUpConversation={isSettingUpConversationInline || isCreatingThread}
       />
     </AppLayout>
   )

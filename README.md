@@ -315,6 +315,22 @@ useAgentStore: {
 - **Agent State Extraction**: Real-time todos and files from agent memory
 - **Error Recovery**: Automatic retry with exponential backoff
 
+#### Thread-First Initial Message Bootstrap (2026-02)
+- Homepage creates `project + thread` before navigation.
+- Homepage stores initial prompt in two places:
+  - Zustand: `useProjectStore.pendingInitialMessages[threadId]`
+  - `sessionStorage`: `pendingInitial:<threadId>` fallback for reload edge cases.
+- Chat route owns reconciliation before first send:
+  - Checks LangGraph thread state for existing human message hash.
+  - Uses session marker `initial-sent:<threadId>:<messageHash>` to prevent resend in-session.
+- Chat interface owns first-send UX:
+  - Auto-dispatches pending initial payload for the active thread.
+  - Marks success only after run creation ack / persistence reconciliation.
+  - Shows retry UI on timeout/failure.
+- Stream resume and stop policy:
+  - Stores latest run in `resume:<threadId>` and clears stale keys when run is not active.
+  - Manual stop sets `stopped:<threadId>`; auto-reconnect is blocked until user resumes/sends again.
+
 ### Backend Integration (SWE_AGENT)
 
 The frontend is designed to work with the SWE_AGENT backend LangGraph server, which uses a Human-in-the-Loop (HITL) workflow for approval-based agent orchestration.
