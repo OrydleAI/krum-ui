@@ -71,7 +71,15 @@ export interface SubAgent {
   subAgentName: string;
   input: any;
   output?: any;
-  status: "pending" | "active" | "completed" | "error";
+  status: "pending" | "active" | "completed" | "error" | "interrupted";
+}
+
+// Optional metadata attached to tool calls from stream context
+export interface ToolCallMetadata {
+  langgraph_node?: string;
+  langgraph_path?: string[];
+  run_id?: string;
+  tool_call_id?: string;
 }
 
 // Tool call tracking
@@ -80,7 +88,28 @@ export interface ToolCall {
   name: string;
   args: any;
   result?: string;
-  status: "pending" | "completed" | "error";
+  status: "pending" | "completed" | "error" | "interrupted";
+  metadata?: ToolCallMetadata;
+}
+
+export type SubagentEventKind = "task" | "tool" | "think";
+
+export interface SubagentExecutionEvent {
+  id: string;
+  kind: SubagentEventKind;
+  name: string;
+  status: ToolCall["status"];
+  args?: Record<string, unknown>;
+  result?: string;
+  timestamp?: string;
+  metadata?: ToolCallMetadata;
+  parentTaskId?: string;
+}
+
+export interface MessageExecutionContext {
+  sourceNode?: string;
+  parentTaskId?: string;
+  parentSubagentType?: string;
 }
 
 // Pending tool call info from krum-langgraph single tool call pattern

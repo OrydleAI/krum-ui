@@ -16,8 +16,11 @@ interface RawToolCall {
   id?: string;
   name?: string;
   type?: string;
+  tool_call_id?: string;
+  call_id?: string;
   args?: any;
   input?: any;
+  metadata?: Record<string, unknown>;
   function?: {
     name?: string;
     arguments?: string | Record<string, any>;
@@ -43,6 +46,101 @@ export interface ProcessedMessage {
   showAvatar?: boolean;
 }
 
+interface ProcessMessagesOptions {
+  interrupted?: boolean;
+  previousProcessedMessages?: ProcessedMessage[];
+}
+
+function getMessageId(message: Message, index: number): string {
+  return message.id ?? `${message.type}-${index}`;
+}
+
+function stableHash(input: string): string {
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = (hash * 31 + input.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash).toString(36);
+}
+
+function hasMeaningfulValue(value: unknown): boolean {
+  if (value == null) return false;
+  if (typeof value === "string") {
+    return value.trim().length > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return false;
+    // `{ raw: "" }` or `{ raw: "{}" }` should not replace richer parsed args.
+    if (
+      entries.length === 1 &&
+      entries[0][0] === "raw" &&
+      typeof entries[0][1] === "string"
+    ) {
+      const raw = entries[0][1].trim();
+      return raw.length > 0 && raw !== "{}";
+    }
+    return true;
+  }
+  return true;
+}
+
+function pickToolStatus(
+  previous: ToolCall["status"],
+  incoming: ToolCall["status"],
+): ToolCall["status"] {
+  const rank: Record<ToolCall["status"], number> = {
+    pending: 0,
+    interrupted: 1,
+    completed: 2,
+    error: 3,
+  };
+  return rank[incoming] >= rank[previous] ? incoming : previous;
+}
+
+function mergeToolCall(previous: ToolCall, incoming: ToolCall): ToolCall {
+  const nextArgs = hasMeaningfulValue(incoming.args) ? incoming.args : previous.args;
+  const nextResult = hasMeaningfulValue(incoming.result) ? incoming.result : previous.result;
+  const nextName = hasMeaningfulValue(incoming.name) ? incoming.name : previous.name;
+  return {
+    ...previous,
+    ...incoming,
+    name: nextName,
+    args: nextArgs,
+    result: nextResult,
+    status: pickToolStatus(previous.status, incoming.status),
+    metadata: {
+      ...previous.metadata,
+      ...incoming.metadata,
+    },
+  };
+}
+
+function buildFallbackToolCallId(
+  message: Message,
+  name: string,
+  args: Record<string, any>,
+  occurrence: number,
+  messageIndex?: number,
+): string {
+  const messageKey = message.id ?? `${message.type}-${messageIndex ?? 0}`;
+  const argsHash = stableHash(JSON.stringify(args ?? {}));
+  return `tool-${stableHash(`${messageKey}:${name}:${argsHash}:${occurrence}`)}`;
+}
+
+function isIgnoredToolCallName(name: string): boolean {
+  const normalized = name.trim().toLowerCase();
+  return (
+    normalized.length === 0 ||
+    normalized === "invalid_tool_call" ||
+    normalized === "tool_call" ||
+    normalized === "tool_use"
+  );
+}
+
 /**
  * Extract tool calls from an AI message, handling all possible formats:
  * - message.tool_calls (LangChain format)
@@ -50,81 +148,110 @@ export interface ProcessedMessage {
  * - message.content array with tool_use blocks (Anthropic format)
  * - message.invalid_tool_calls (malformed tool calls)
  */
-export function extractToolCallsFromMessage(message: Message): ToolCall[] {
+export function extractToolCallsFromMessage(
+  message: Message,
+  options: { messageIndex?: number } = {},
+): ToolCall[] {
   if (message.type !== "ai") {
     return [];
   }
 
-  const toolCalls: ToolCall[] = [];
+  const toolCallsById = new Map<string, ToolCall>();
   const aiMessage = message as any;
+  const rawCalls: Array<{
+    rawCall: RawToolCall;
+    source: string;
+    sourceIndex: number;
+  }> = [];
 
-  // 1. Check additional_kwargs.tool_calls (OpenAI format)
+  // OpenAI format
   if (
     aiMessage.additional_kwargs?.tool_calls &&
     Array.isArray(aiMessage.additional_kwargs.tool_calls)
   ) {
-    for (const tc of aiMessage.additional_kwargs.tool_calls) {
-      const toolCall = parseRawToolCall(tc);
-      if (toolCall) {
-        toolCalls.push(toolCall);
-      }
-    }
+    aiMessage.additional_kwargs.tool_calls.forEach((rawCall: RawToolCall, sourceIndex: number) => {
+      rawCalls.push({ rawCall, source: "additional_kwargs.tool_calls", sourceIndex });
+    });
   }
-  // 2. Check message.tool_calls (LangChain format)
-  else if (aiMessage.tool_calls && Array.isArray(aiMessage.tool_calls)) {
-    for (const tc of aiMessage.tool_calls) {
-      // Filter out empty tool calls
-      if (tc.name === "" || !tc.name) continue;
-      const toolCall = parseRawToolCall(tc);
-      if (toolCall) {
-        toolCalls.push(toolCall);
-      }
-    }
+
+  // LangChain format
+  if (aiMessage.tool_calls && Array.isArray(aiMessage.tool_calls)) {
+    aiMessage.tool_calls.forEach((rawCall: RawToolCall, sourceIndex: number) => {
+      rawCalls.push({ rawCall, source: "tool_calls", sourceIndex });
+    });
   }
-  // 3. Check content array for tool_use blocks (Anthropic format)
-  else if (Array.isArray(aiMessage.content)) {
-    const toolUseBlocks = aiMessage.content.filter(
-      (block: any) => block.type === "tool_use"
+
+  // Anthropic format in content blocks
+  if (Array.isArray(aiMessage.content)) {
+    const toolUseBlocks = aiMessage.content.filter((block: any) =>
+      block.type === "tool_use" || block.type === "tool_call"
     );
-    for (const tc of toolUseBlocks) {
-      const toolCall = parseRawToolCall(tc);
-      if (toolCall) {
-        toolCalls.push(toolCall);
-      }
-    }
+    toolUseBlocks.forEach((rawCall: RawToolCall, sourceIndex: number) => {
+      rawCalls.push({ rawCall, source: "content.tool_use", sourceIndex });
+    });
   }
 
-  // 4. Handle invalid_tool_calls (malformed tool calls) - mark as error
-  if (aiMessage.invalid_tool_calls && Array.isArray(aiMessage.invalid_tool_calls)) {
-    for (const itc of aiMessage.invalid_tool_calls as InvalidToolCall[]) {
-      toolCalls.push({
-        id: itc.id || `invalid-${Math.random().toString(36).substring(7)}`,
-        name: itc.name || "invalid_tool_call",
-        args: itc.args ? parseArgs(itc.args) : {},
-        status: "error",
-        result: itc.error || "Invalid tool call",
-      });
-    }
+  const idlessOccurrenceBySignature = new Map<string, number>();
+
+  for (const { rawCall } of rawCalls) {
+    const toolCall = parseRawToolCall(
+      rawCall,
+      message,
+      idlessOccurrenceBySignature,
+      options.messageIndex,
+    );
+    if (!toolCall || !toolCall.name || isIgnoredToolCallName(toolCall.name)) continue;
+
+    const existingCall = toolCallsById.get(toolCall.id);
+    toolCallsById.set(
+      toolCall.id,
+      existingCall ? mergeToolCall(existingCall, toolCall) : toolCall,
+    );
   }
 
-  return toolCalls;
+  // Suppress parser artifacts that are not real tool invocations.
+  return Array.from(toolCallsById.values()).filter(
+    (toolCall) => !isIgnoredToolCallName(toolCall.name),
+  );
 }
 
 /**
  * Parse a raw tool call from any format into a standardized ToolCall
  */
-function parseRawToolCall(raw: RawToolCall): ToolCall | null {
-  const name = raw.function?.name || raw.name || raw.type;
-  if (!name) return null;
+function parseRawToolCall(
+  raw: RawToolCall,
+  message: Message,
+  idlessOccurrenceBySignature: Map<string, number>,
+  messageIndex?: number,
+): ToolCall | null {
+  const name = (raw.function?.name || raw.name || "").trim();
+  if (isIgnoredToolCallName(name)) return null;
 
   const rawArgs = raw.function?.arguments || raw.args || raw.input || {};
   const args = parseArgs(rawArgs);
+  const signature = `${name}:${stableHash(JSON.stringify(args ?? {}))}`;
+  const occurrence = idlessOccurrenceBySignature.get(signature) ?? 0;
+  idlessOccurrenceBySignature.set(signature, occurrence + 1);
+  const rawId =
+    raw.id ||
+    raw.tool_call_id ||
+    raw.call_id ||
+    buildFallbackToolCallId(message, name, args, occurrence, messageIndex);
 
   return {
-    id: raw.id || `tool-${Math.random().toString(36).substring(7)}`,
+    id: rawId,
     name,
     args,
     status: "pending",
+    metadata: {
+      langgraph_node: raw.metadata?.langgraph_node as string | undefined,
+      langgraph_path: raw.metadata?.langgraph_path as string[] | undefined,
+      run_id: raw.metadata?.run_id as string | undefined,
+      tool_call_id:
+        (typeof raw.tool_call_id === "string" && raw.tool_call_id) ||
+        (typeof raw.call_id === "string" && raw.call_id) ||
+        (typeof raw.id === "string" ? raw.id : undefined),
+    },
   };
 }
 
@@ -136,6 +263,16 @@ function parseArgs(rawArgs: any): Record<string, any> {
     try {
       return JSON.parse(rawArgs);
     } catch {
+      const reflectionMatch = rawArgs.match(/"reflection"\s*:\s*"([\s\S]*?)"/);
+      if (reflectionMatch) {
+        return { reflection: reflectionMatch[1].replace(/\\"/g, "\"") };
+      }
+
+      const descriptionMatch = rawArgs.match(/"description"\s*:\s*"([\s\S]*?)"/);
+      if (descriptionMatch) {
+        return { description: descriptionMatch[1].replace(/\\"/g, "\""), raw: rawArgs };
+      }
+
       return { raw: rawArgs };
     }
   }
@@ -169,57 +306,189 @@ function extractMessageContent(message: Message): string {
  * 
  * Tool calls persist even after completion - they're never removed.
  */
-export function processMessagesWithToolCalls(messages: Message[]): ProcessedMessage[] {
+export function processMessagesWithToolCalls(
+  messages: Message[],
+  options: ProcessMessagesOptions = {},
+): ProcessedMessage[] {
   const messageMap = new Map<string, ProcessedMessage>();
-  const toolCallMap = new Map<string, { messageId: string; index: number }>();
+  const toolCallMap = new Map<string, Array<{ messageId: string; index: number }>>();
+  const processedArray: ProcessedMessage[] = [];
+  const processedMessageKeys: string[] = [];
+  const previousToolCallsByMessageId = new Map<string, ToolCall[]>();
+  const registerToolCallLocation = (
+    toolCallId: string | undefined,
+    location: { messageId: string; index: number },
+  ) => {
+    if (!toolCallId) return;
+    const trimmed = toolCallId.trim();
+    if (!trimmed) return;
+    const locations = toolCallMap.get(trimmed) ?? [];
+    locations.push(location);
+    toolCallMap.set(trimmed, locations);
+  };
 
-  // First pass: Process all messages and extract tool calls
-  for (const message of messages) {
+  if (options.previousProcessedMessages) {
+    for (let index = 0; index < options.previousProcessedMessages.length; index += 1) {
+      const previousMessage = options.previousProcessedMessages[index];
+      const stableMessageId = getMessageId(previousMessage.message, index);
+      previousToolCallsByMessageId.set(stableMessageId, previousMessage.toolCalls);
+      if (previousMessage.message.id) {
+        previousToolCallsByMessageId.set(previousMessage.message.id, previousMessage.toolCalls);
+      }
+    }
+  }
+
+  // First pass: collect human/ai messages and track tool calls
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    const messageId = getMessageId(message, index);
+
     if (message.type === "ai") {
-      const toolCalls = extractToolCallsFromMessage(message);
-      
-      // Track tool call locations for matching
-      toolCalls.forEach((tc, index) => {
-        toolCallMap.set(tc.id, { messageId: message.id!, index });
-      });
+      const extractedToolCalls = extractToolCallsFromMessage(message, { messageIndex: index });
+      const previousToolCalls =
+        previousToolCallsByMessageId.get(messageId) ||
+        (message.id ? previousToolCallsByMessageId.get(message.id) : undefined);
+      let toolCalls = extractedToolCalls;
 
-      messageMap.set(message.id!, {
-        message,
-        toolCalls,
-      });
-    } else if (message.type === "tool") {
-      // Match tool message to its corresponding tool call
-      const toolMessage = message as any;
-      const toolCallId = toolMessage.tool_call_id;
-      
-      if (toolCallId && toolCallMap.has(toolCallId)) {
-        const { messageId, index } = toolCallMap.get(toolCallId)!;
-        const processedMsg = messageMap.get(messageId);
-        
-        if (processedMsg && processedMsg.toolCalls[index]) {
-          // Determine status from tool message
-          const toolStatus = toolMessage.status;
-          // Only check the status field - don't scan content for "error" keyword
-          // since tool responses may contain JSON with "error": null
-          const isError = toolStatus === "error";
-          
-          processedMsg.toolCalls[index] = {
-            ...processedMsg.toolCalls[index],
-            status: isError ? "error" : "completed",
-            result: extractMessageContent(message),
-          };
+      if (previousToolCalls && previousToolCalls.length > 0) {
+        if (toolCalls.length === 0) {
+          toolCalls = previousToolCalls.map((call) => ({ ...call }));
+        } else {
+          const mergedToolCalls = new Map<string, ToolCall>();
+          for (const previousCall of previousToolCalls) {
+            mergedToolCalls.set(previousCall.id, { ...previousCall });
+          }
+          for (const currentCall of toolCalls) {
+            const existingCall = mergedToolCalls.get(currentCall.id);
+            mergedToolCalls.set(
+              currentCall.id,
+              existingCall ? mergeToolCall(existingCall, currentCall) : currentCall,
+            );
+          }
+          toolCalls = Array.from(mergedToolCalls.values());
         }
       }
+      
+      toolCalls.forEach((tc, index) => {
+        const location = { messageId, index };
+        registerToolCallLocation(tc.id, location);
+        registerToolCallLocation(tc.metadata?.tool_call_id, location);
+      });
+
+      const processedMessage: ProcessedMessage = {
+        message,
+        toolCalls,
+      };
+      messageMap.set(messageId, processedMessage);
+      processedArray.push(processedMessage);
+      processedMessageKeys.push(messageId);
     } else if (message.type === "human") {
-      messageMap.set(message.id!, {
+      const processedMessage: ProcessedMessage = {
         message,
         toolCalls: [],
+      };
+      messageMap.set(messageId, processedMessage);
+      processedArray.push(processedMessage);
+      processedMessageKeys.push(messageId);
+    }
+  }
+
+  // Second pass: match tool result messages to previously seen calls
+  for (const message of messages) {
+    if (message.type !== "tool") continue;
+
+    const toolMessage = message as any;
+    const toolCallId = toolMessage.tool_call_id;
+    let trackedLocations =
+      typeof toolCallId === "string" && toolCallMap.has(toolCallId)
+        ? toolCallMap.get(toolCallId)
+        : undefined;
+
+    if ((!trackedLocations || trackedLocations.length === 0) && typeof toolMessage.name === "string") {
+      const byName: Array<{ messageId: string; index: number }> = [];
+      for (let messageIndex = 0; messageIndex < processedArray.length; messageIndex += 1) {
+        const processedMessage = processedArray[messageIndex];
+        const messageId =
+          processedMessageKeys[messageIndex] ??
+          getMessageId(processedMessage.message, messageIndex);
+        for (let index = 0; index < processedMessage.toolCalls.length; index += 1) {
+          const currentToolCall = processedMessage.toolCalls[index];
+          if (currentToolCall.name !== toolMessage.name) continue;
+          if (currentToolCall.status !== "pending" && currentToolCall.status !== "interrupted") continue;
+          byName.push({
+            messageId,
+            index,
+          });
+        }
+      }
+      trackedLocations = byName;
+    }
+
+    if ((!trackedLocations || trackedLocations.length === 0)) {
+      const singlePending: Array<{ messageId: string; index: number }> = [];
+      for (let i = 0; i < processedArray.length; i += 1) {
+        const processedMessage = processedArray[i];
+        const messageId =
+          processedMessageKeys[i] ??
+          getMessageId(processedMessage.message, i);
+        for (let index = 0; index < processedMessage.toolCalls.length; index += 1) {
+          const currentToolCall = processedMessage.toolCalls[index];
+          if (currentToolCall.status === "pending" || currentToolCall.status === "interrupted") {
+            singlePending.push({ messageId, index });
+          }
+        }
+      }
+      if (singlePending.length === 1) {
+        trackedLocations = singlePending;
+      }
+    }
+
+    if (!trackedLocations || trackedLocations.length === 0) continue;
+
+    let matchedLocation: { messageId: string; index: number } | undefined;
+    for (let locationIndex = trackedLocations.length - 1; locationIndex >= 0; locationIndex -= 1) {
+      const location = trackedLocations[locationIndex];
+      const processedMessage = messageMap.get(location.messageId);
+      const currentToolCall = processedMessage?.toolCalls[location.index];
+      if (currentToolCall?.status === "pending" || currentToolCall?.status === "interrupted") {
+        matchedLocation = location;
+        break;
+      }
+    }
+    if (!matchedLocation) {
+      matchedLocation = trackedLocations[trackedLocations.length - 1];
+    }
+
+    const processedMsg = messageMap.get(matchedLocation.messageId);
+    if (!processedMsg || !processedMsg.toolCalls[matchedLocation.index]) continue;
+
+    const toolStatus = toolMessage.status;
+    const isError =
+      toolStatus === "error" ||
+      toolStatus === "failed" ||
+      toolMessage.is_error === true ||
+      toolMessage.additional_kwargs?.is_error === true;
+
+    processedMsg.toolCalls[matchedLocation.index] = {
+      ...processedMsg.toolCalls[matchedLocation.index],
+      status: isError ? "error" : "completed",
+      result: extractMessageContent(message),
+    };
+  }
+
+  // If stream is interrupted, pending tool calls should be shown as interrupted
+  if (options.interrupted) {
+    for (const processedMessage of processedArray) {
+      processedMessage.toolCalls = processedMessage.toolCalls.map((toolCall) => {
+        if (toolCall.status !== "pending") return toolCall;
+        return {
+          ...toolCall,
+          status: "interrupted",
+        };
       });
     }
   }
 
-  // Convert to array and add showAvatar flags
-  const processedArray = Array.from(messageMap.values());
   return processedArray.map((data, index) => {
     const prevMessage = index > 0 ? processedArray[index - 1].message : null;
     return {
@@ -242,14 +511,21 @@ export function getAllToolCalls(processedMessages: ProcessedMessage[]): ToolCall
 export function getCompletedFileOperations(toolCalls: ToolCall[]): ToolCall[] {
   const fileOpTools = [
     "write_file",
+    "edit_file",
+    "file_edit",
     "create_file", 
+    "create_text_file",
     "delete_file",
+    "remove_file",
+    "replace_in_file",
+    "str_replace_editor",
     "directory_create",
     "file_write",
+    "file_replace_content",
     "file_create",
     "file_delete",
-    "file_read",
-    "directory_list",
+    "create_directory",
+    "mkdir",
   ];
   
   return toolCalls.filter(

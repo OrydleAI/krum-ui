@@ -24,6 +24,8 @@ export const SubAgentPanel = React.memo<SubAgentPanelProps>(
           return <CheckCircle className="w-5 h-5 text-green-500" />;
         case "error":
           return <AlertCircle className="w-5 h-5 text-red-500" />;
+        case "interrupted":
+          return <AlertCircle className="w-5 h-5 text-orange-500" />;
         case "active":
           return <Loader className="w-5 h-5 text-blue-500 animate-spin" />;
         default:
@@ -37,6 +39,8 @@ export const SubAgentPanel = React.memo<SubAgentPanelProps>(
           return "Completed";
         case "error":
           return "Error";
+        case "interrupted":
+          return "Interrupted";
         case "active":
           return "Running";
         default:

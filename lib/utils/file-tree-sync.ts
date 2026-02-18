@@ -10,15 +10,29 @@ import { sortFileNodes } from './file-tree';
  * File operation types that trigger tree updates
  */
 export const FILE_OPERATION_TOOLS = [
+  'write_file',
+  'write_files',
+  'edit_file',
+  'edit_files',
+  'file_edit',
   'file_write',
-  'write_file', 
   'file_create',
+  'create_files',
+  'create_text_file',
   'create_file',
   'file_delete',
+  'remove_file',
+  'remove_files',
   'delete_file',
+  'delete_files',
+  'replace_in_file',
+  'replace_in_files',
+  'str_replace_editor',
   'directory_create',
   'create_directory',
+  'directories_create',
   'mkdir',
+  'file_replace_content',
 ] as const;
 
 export type FileOperationTool = typeof FILE_OPERATION_TOOLS[number];
@@ -36,7 +50,13 @@ export interface FileOperation {
  * Check if a tool name is a file operation
  */
 export function isFileOperationTool(toolName: string): toolName is FileOperationTool {
-  return FILE_OPERATION_TOOLS.includes(toolName as FileOperationTool);
+  const normalized = (toolName || '').toLowerCase().trim();
+  if (FILE_OPERATION_TOOLS.includes(normalized as FileOperationTool)) {
+    return true;
+  }
+  return /(write|edit|create|delete|remove|replace).*(file|files|directory|directories|mkdir)/.test(
+    normalized,
+  );
 }
 
 /**
@@ -47,7 +67,8 @@ export function parseFileOperation(
   toolName: string,
   args: Record<string, any> | string
 ): FileOperation | null {
-  if (!isFileOperationTool(toolName)) {
+  const normalizedToolName = (toolName || '').toLowerCase().trim();
+  if (!isFileOperationTool(normalizedToolName)) {
     return null;
   }
 
@@ -66,19 +87,61 @@ export function parseFileOperation(
   }
 
   // Extract file path from args (different tools use different arg names)
-  const filePath = parsedArgs.file_path || parsedArgs.path || parsedArgs.filepath || parsedArgs.directory || parsedArgs.dir;
+  const filePathFromArray =
+    Array.isArray(parsedArgs.files) && parsedArgs.files.length > 0
+      ? (
+        typeof parsedArgs.files[0] === 'string'
+          ? parsedArgs.files[0]
+          : (parsedArgs.files[0] && typeof parsedArgs.files[0] === 'object' && typeof parsedArgs.files[0].path === 'string')
+            ? parsedArgs.files[0].path
+            : null
+      )
+      : null;
+  const pathsArrayValue =
+    Array.isArray(parsedArgs.paths) && parsedArgs.paths.length > 0
+      ? parsedArgs.paths[0]
+      : null;
+  const filePathFromPathsArray =
+    typeof pathsArrayValue === 'string'
+      ? pathsArrayValue
+      : (pathsArrayValue && typeof pathsArrayValue === 'object' && typeof (pathsArrayValue as any).path === 'string')
+        ? (pathsArrayValue as any).path
+        : null;
+  const filePath =
+    parsedArgs.file_path ||
+    parsedArgs.filePath ||
+    parsedArgs.path ||
+    parsedArgs.target_path ||
+    parsedArgs.targetPath ||
+    parsedArgs.filepath ||
+    parsedArgs.target_file ||
+    parsedArgs.filename ||
+    parsedArgs.file_name ||
+    parsedArgs.file ||
+    parsedArgs.output_path ||
+    parsedArgs.directory ||
+    parsedArgs.dir ||
+    parsedArgs.directories?.[0] ||
+    filePathFromArray;
   
-  if (!filePath || typeof filePath !== 'string') {
+  const resolvedPath =
+    (typeof filePath === 'string' && filePath) ||
+    filePathFromPathsArray;
+
+  if (!resolvedPath || typeof resolvedPath !== 'string') {
     return null;
   }
 
   // Determine operation type
-  const isDelete = toolName.includes('delete');
-  const isDirectory = toolName.includes('directory') || toolName.includes('mkdir');
+  const isDelete = normalizedToolName.includes('delete') || normalizedToolName.includes('remove');
+  const isDirectory =
+    normalizedToolName.includes('directory') ||
+    normalizedToolName.includes('directories') ||
+    normalizedToolName.includes('mkdir');
 
   return {
     type: isDelete ? 'delete' : 'add',
-    path: filePath,
+    path: resolvedPath,
     nodeType: isDirectory ? 'folder' : 'file',
   };
 }

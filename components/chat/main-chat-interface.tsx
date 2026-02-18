@@ -32,7 +32,6 @@ import { ChatMessage } from "./chat-messages"
 import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
 import { TodoList } from "./todo-list"
 import { TodoPanel } from "./todo-panel"
-import { SubAgentPanel } from "./sub-agent-panel"
 import { ScrumTab } from "./scrum-tab"
 import { PreviewTab } from "./preview-tab"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
@@ -50,6 +49,7 @@ import { useSession, signOut } from "next-auth/react"
 import { formatDistanceToNow } from "date-fns"
 import type { Project, ProjectThread } from "@/lib/types/database";
 import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync";
+import { isTaskToolCall, normalizeNodeName } from "@/lib/utils/subagent-events";
 
 const LazyArchTab = dynamic(
   () => import("./arch-tab").then((mod) => mod.ArchTab),
@@ -108,6 +108,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const { activeTab, setActiveTab } = useUIStore()
   const { workflowStep, setWorkflowStep } = useAgentStore()
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const messagesScrollRef = useRef<HTMLDivElement>(null)
+  const shouldAutoScrollRef = useRef(true)
+  const initialThreadScrollDoneRef = useRef<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const hasAutoSentRef = useRef(false);
   
@@ -130,8 +133,14 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [agentTodos, setAgentTodos] = useState<TodoItem[]>([])
   const [agentSubAgents, setAgentSubAgents] = useState<SubAgent[]>([])
   const [agentToolCalls, setAgentToolCalls] = useState<ToolCall[]>([])
-  const [subAgentPanelOpen, setSubAgentPanelOpen] = useState(false)
   const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false);
+  const taskHistoryRef = useRef<Map<string, Array<{
+    id: string;
+    content: string;
+    sourceNode?: string;
+    parentTaskId?: string;
+    toolCalls: ToolCall[];
+  }>>>(new Map());
 
   // Enhanced useChat hook with interrupt support and processed tool calls
   const {
@@ -159,6 +168,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     streamState,
     // Single tool call pattern - current file being worked on
     pendingToolCall,
+    getMessagesMetadata,
+    messageExecutionContexts,
   } = useChat(
       agentRuntimeEnabled ? threadId : null,
       agentRuntimeEnabled ? setThreadId : () => {},
@@ -256,11 +267,29 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }
   }, [chatError, lastMessage, sendMessage, retryConnection]);
 
-  // Handle sub-agent selection and panel opening
+  // Handle sub-agent selection in-chat only.
   const handleSelectSubAgent = useCallback((subAgent: SubAgent) => {
     setSelectedSubAgent(subAgent);
-    setSubAgentPanelOpen(true);
   }, [setSelectedSubAgent]);
+
+  const handleMessagesScroll = useCallback(() => {
+    const node = messagesScrollRef.current;
+    if (!node) return;
+    if (!threadId) return;
+    if (initialThreadScrollDoneRef.current !== threadId) return;
+    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom < 120;
+  }, [threadId]);
+
+  const scrollMessagesToBottom = useCallback(() => {
+    const scrollNode = messagesScrollRef.current;
+    const endNode = messagesEndRef.current;
+    if (!scrollNode) return;
+    scrollNode.scrollTop = scrollNode.scrollHeight;
+    if (endNode) {
+      endNode.scrollIntoView({ behavior: "auto", block: "end" });
+    }
+  }, []);
 
   // Navigation handlers
   const handleNewProject = () => {
@@ -276,8 +305,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   }
 
   useEffect(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages]);
+    if (!shouldAutoScrollRef.current) return;
+    if (!messagesScrollRef.current) return;
+    requestAnimationFrame(() => {
+      if (!shouldAutoScrollRef.current) return;
+      scrollMessagesToBottom();
+    });
+  }, [processedMessages, isLoading, scrollMessagesToBottom]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInput(e.target.value)
@@ -290,6 +324,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         if (!threadId) return;
         const messageText = input.trim();
         if (!messageText || isLoading) return;
+        shouldAutoScrollRef.current = true;
         sendMessage(messageText);
         setInput("");
       },
@@ -336,11 +371,57 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       setIsThreadHistoryOpen((prev) => !prev);
     }, []);
 
-    const hasMessages = messages.length > 0;
+  const hasMessages = messages.length > 0;
 
   // File operation queue for optimistic tree updates
-  const { queueFileOperation, clearFileOperations } = useFileSystemStore();
+  const { queueFileOperation } = useFileSystemStore();
   const processedToolCallIdsRef = useRef<Set<string>>(new Set());
+  const previousFilePathsRef = useRef<Set<string>>(new Set(Object.keys(files)));
+  const previousFileContentsRef = useRef<Map<string, string>>(
+    new Map(Object.entries(files)),
+  );
+
+  useEffect(() => {
+    processedToolCallIdsRef.current.clear();
+    previousFilePathsRef.current = new Set(Object.keys(files));
+    previousFileContentsRef.current = new Map(Object.entries(files));
+    taskHistoryRef.current.clear();
+    shouldAutoScrollRef.current = true;
+    initialThreadScrollDoneRef.current = null;
+  }, [threadId]);
+
+  useEffect(() => {
+    if (!threadId) return;
+    if (processedMessages.length === 0 && !isLoadingThreadState) return;
+    if (initialThreadScrollDoneRef.current === threadId) return;
+    shouldAutoScrollRef.current = true;
+    let attempts = 0;
+    let intervalId: number | null = null;
+    const tick = () => {
+      scrollMessagesToBottom();
+      attempts += 1;
+      const scrollNode = messagesScrollRef.current;
+      const atBottom =
+        scrollNode
+          ? scrollNode.scrollHeight - scrollNode.scrollTop - scrollNode.clientHeight <= 8
+          : false;
+      if ((atBottom && attempts >= 3) || attempts >= 40) {
+        scrollMessagesToBottom();
+        initialThreadScrollDoneRef.current = threadId;
+        if (intervalId != null) {
+          window.clearInterval(intervalId);
+        }
+      }
+    };
+
+    requestAnimationFrame(tick);
+    intervalId = window.setInterval(tick, 80);
+    return () => {
+      if (intervalId != null) {
+        window.clearInterval(intervalId);
+      }
+    };
+  }, [threadId, processedMessages.length, scrollMessagesToBottom, isLoadingThreadState]);
 
   // Watch for completed file operation tool calls and queue updates
   // Uses allToolCalls from useChat which properly tracks tool call status
@@ -359,14 +440,31 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       if (toolCall.status !== 'completed') continue;
       
       // Check if it's a file operation tool
-      if (!isFileOperationTool(toolCall.name)) continue;
-      
-      // Parse the operation
-      const operation = parseFileOperation(toolCall.name, toolCall.args);
-      
-      if (operation) {
+      if (isFileOperationTool(toolCall.name)) {
+        // Parse the operation
+        const operation = parseFileOperation(toolCall.name, toolCall.args);
+        
+        if (operation) {
+          queueFileOperation({
+            ...operation,
+            sandboxId,
+          });
+        } else {
+          // Fallback: still trigger tree refresh for unknown/new tool arg shapes.
+          queueFileOperation({
+            type: "add",
+            path: "/",
+            nodeType: "folder",
+            sandboxId,
+          });
+        }
+      } else if (toolCall.name === "task") {
+        // Fallback: a completed subagent task may have changed files even when
+        // internal tool events are not surfaced as explicit file operations.
         queueFileOperation({
-          ...operation,
+          type: "add",
+          path: "/",
+          nodeType: "folder",
           sandboxId,
         });
       }
@@ -376,10 +474,49 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }
   }, [allToolCalls, currentProject?.sandbox_id, queueFileOperation, isRuntimeDisabled]);
 
-  const handleCloseSubAgentPanel = () => {
-    setSubAgentPanelOpen(false)
-    setSelectedSubAgent(null)
-  }
+  // Fallback sync path: when stream state files map changes but tool name parsing misses it
+  useEffect(() => {
+    if (isRuntimeDisabled) return;
+    if (!currentProject?.sandbox_id) return;
+
+    const sandboxId = currentProject.sandbox_id;
+    const currentFilePaths = new Set(Object.keys(files));
+    const previousFilePaths = previousFilePathsRef.current;
+    const previousFileContents = previousFileContentsRef.current;
+
+    for (const filePath of currentFilePaths) {
+      if (!previousFilePaths.has(filePath)) {
+        queueFileOperation({
+          type: "add",
+          path: filePath,
+          nodeType: "file",
+          sandboxId,
+        });
+      } else if (previousFileContents.get(filePath) !== files[filePath]) {
+        // Content-only mutation (edit/replace) should also trigger sync.
+        queueFileOperation({
+          type: "add",
+          path: filePath,
+          nodeType: "file",
+          sandboxId,
+        });
+      }
+    }
+
+    for (const filePath of previousFilePaths) {
+      if (!currentFilePaths.has(filePath)) {
+        queueFileOperation({
+          type: "delete",
+          path: filePath,
+          nodeType: "file",
+          sandboxId,
+        });
+      }
+    }
+
+    previousFilePathsRef.current = currentFilePaths;
+    previousFileContentsRef.current = new Map(Object.entries(files));
+  }, [files, currentProject?.sandbox_id, queueFileOperation, isRuntimeDisabled]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     setIsDragging(true)
@@ -423,6 +560,372 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
   // Get current agent label for display
   const currentAgentLabel = chatCurrentAgent ? agentLabels[chatCurrentAgent] : null
+
+  const messagesForRender = useMemo(() => {
+    type NestedMessage = {
+      id: string;
+      content: string;
+      sourceNode?: string;
+      parentTaskId?: string;
+      toolCalls: ToolCall[];
+    };
+    type MessageForRender = {
+      messageId: string;
+      message: (typeof processedMessages)[number]["message"];
+      toolCalls: (typeof processedMessages)[number]["toolCalls"];
+      showAvatar?: boolean;
+      messageMetadata?: { streamMetadata?: Record<string, unknown> };
+      executionContext?: ReturnType<typeof messageExecutionContexts.get>;
+      nestedMessages: NestedMessage[];
+    };
+
+    const rendered: MessageForRender[] = [];
+    const renderIndexByTaskId = new Map<string, number>();
+    const latestTaskBySubagentType = new Map<string, string>();
+    const persistedHistory = new Map(taskHistoryRef.current);
+
+    const extractText = (content: unknown): string => {
+      if (typeof content === "string") return content;
+      if (Array.isArray(content)) {
+        return content
+          .map((block: any) => (typeof block === "string" ? block : block?.text || ""))
+          .join("");
+      }
+      return "";
+    };
+
+    const getTaskSubagentType = (toolCall: ToolCall): string | undefined => {
+      const args =
+        toolCall.args && typeof toolCall.args === "object"
+          ? (toolCall.args as Record<string, unknown>)
+          : undefined;
+      const rawSubagent =
+        (typeof args?.subagent_type === "string" && args.subagent_type) ||
+        (typeof args?.agent === "string" && args.agent) ||
+        (typeof args?.name === "string" && args.name) ||
+        undefined;
+      if (!rawSubagent) return undefined;
+      return normalizeNodeName(rawSubagent) || rawSubagent.toLowerCase();
+    };
+
+    const mergeToolCallLists = (existing: ToolCall[], incoming: ToolCall[]): ToolCall[] => {
+      const order: string[] = [];
+      const map = new Map<string, ToolCall>();
+      const statusRank: Record<ToolCall["status"], number> = {
+        pending: 0,
+        interrupted: 1,
+        completed: 2,
+        error: 3,
+      };
+
+      const upsert = (call: ToolCall) => {
+        const existingCall = map.get(call.id);
+        if (!existingCall) {
+          map.set(call.id, call);
+          order.push(call.id);
+          return;
+        }
+        const incomingHasArgs =
+          call.args != null && (typeof call.args !== "object" || Object.keys(call.args).length > 0);
+        const existingHasArgs =
+          existingCall.args != null &&
+          (typeof existingCall.args !== "object" || Object.keys(existingCall.args).length > 0);
+        map.set(call.id, {
+          ...existingCall,
+          ...call,
+          name: call.name || existingCall.name,
+          args: incomingHasArgs ? call.args : (existingHasArgs ? existingCall.args : call.args),
+          result:
+            typeof call.result === "string" && call.result.trim().length > 0
+              ? call.result
+              : existingCall.result,
+          status:
+            statusRank[call.status] >= statusRank[existingCall.status]
+              ? call.status
+              : existingCall.status,
+          metadata: {
+            ...existingCall.metadata,
+            ...call.metadata,
+          },
+        });
+      };
+
+      for (const call of existing) upsert(call);
+      for (const call of incoming) upsert(call);
+
+      return order.map((id) => map.get(id)!).filter(Boolean);
+    };
+
+    const mergeNestedMessages = (messages: NestedMessage[]): NestedMessage[] => {
+      const order: string[] = [];
+      const map = new Map<string, NestedMessage>();
+      for (const nested of messages) {
+        const existingNested = map.get(nested.id);
+        if (!existingNested) {
+          map.set(nested.id, nested);
+          order.push(nested.id);
+          continue;
+        }
+        map.set(nested.id, {
+          ...existingNested,
+          ...nested,
+          content:
+            nested.content.trim().length > 0 ? nested.content : existingNested.content,
+          sourceNode: nested.sourceNode || existingNested.sourceNode,
+          parentTaskId: nested.parentTaskId || existingNested.parentTaskId,
+          toolCalls: mergeToolCallLists(existingNested.toolCalls, nested.toolCalls),
+        });
+      }
+      return order.map((id) => map.get(id)!).filter(Boolean);
+    };
+
+    for (let index = 0; index < processedMessages.length; index += 1) {
+      const data = processedMessages[index];
+      const messageId = data.message.id ?? `${data.message.type}-${index}`;
+      const executionContext = messageExecutionContexts.get(messageId);
+      const messageMetadata = getMessagesMetadata?.(data.message, index);
+      const taskCalls = data.toolCalls.filter(isTaskToolCall);
+
+      if (taskCalls.length > 0) {
+        const historyMessages: NestedMessage[] = [];
+        for (const taskCall of taskCalls) {
+          if (!persistedHistory.has(taskCall.id)) {
+            persistedHistory.set(taskCall.id, []);
+          }
+          const taskSubagentType = getTaskSubagentType(taskCall);
+          if (taskSubagentType) {
+            latestTaskBySubagentType.set(taskSubagentType, taskCall.id);
+          }
+          const existingHistory = persistedHistory.get(taskCall.id) || [];
+          historyMessages.push(...existingHistory);
+        }
+
+        rendered.push({
+          messageId,
+          message: data.message,
+          toolCalls: data.toolCalls,
+          showAvatar: data.showAvatar ?? true,
+          messageMetadata,
+          executionContext,
+          nestedMessages: mergeNestedMessages(historyMessages),
+        });
+        const parentIndex = rendered.length - 1;
+        for (const taskCall of taskCalls) {
+          renderIndexByTaskId.set(taskCall.id, parentIndex);
+        }
+        continue;
+      }
+
+      let parentTaskId = executionContext?.parentTaskId;
+      if (!parentTaskId) {
+        const sourceNode = executionContext?.sourceNode;
+        if (sourceNode) {
+          parentTaskId = latestTaskBySubagentType.get(sourceNode);
+        }
+      }
+      if (!parentTaskId) {
+        const metadataNode =
+          typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
+            ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
+            : undefined;
+        if (metadataNode) {
+          parentTaskId = latestTaskBySubagentType.get(metadataNode);
+        }
+      }
+      if (!parentTaskId) {
+        const messageNode =
+          normalizeNodeName((data.message as any)?.name as string | undefined) ||
+          normalizeNodeName((data.message as any)?.agent as string | undefined) ||
+          normalizeNodeName(
+            typeof (data.message as any)?.additional_kwargs?.langgraph_node === "string"
+              ? (data.message as any).additional_kwargs.langgraph_node
+              : undefined,
+          );
+        if (messageNode && latestTaskBySubagentType.has(messageNode)) {
+          parentTaskId = latestTaskBySubagentType.get(messageNode);
+        }
+      }
+      if (!parentTaskId) {
+        for (const toolCall of data.toolCalls) {
+          const toolNode = normalizeNodeName(toolCall.metadata?.langgraph_node);
+          if (toolNode && latestTaskBySubagentType.has(toolNode)) {
+            parentTaskId = latestTaskBySubagentType.get(toolNode);
+            break;
+          }
+        }
+      }
+      const parentIndex = parentTaskId != null ? renderIndexByTaskId.get(parentTaskId) : undefined;
+      if (data.message.type === "ai" && parentTaskId != null) {
+        const metadataNode =
+          typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
+            ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
+            : undefined;
+        const nestedMessage: NestedMessage = {
+          id: messageId,
+          content: extractText(data.message.content),
+          sourceNode:
+            executionContext?.sourceNode ||
+            metadataNode ||
+            executionContext?.parentSubagentType,
+          parentTaskId,
+          toolCalls: data.toolCalls,
+        };
+        persistedHistory.set(
+          parentTaskId,
+          mergeNestedMessages([...(persistedHistory.get(parentTaskId) || []), nestedMessage]),
+        );
+        if (parentIndex != null) {
+          rendered[parentIndex].nestedMessages = mergeNestedMessages([
+            ...rendered[parentIndex].nestedMessages,
+            nestedMessage,
+          ]);
+          continue;
+        }
+      }
+
+      rendered.push({
+        messageId,
+        message: data.message,
+        toolCalls: data.toolCalls,
+        showAvatar: data.showAvatar ?? true,
+        messageMetadata,
+        executionContext,
+        nestedMessages: [],
+      });
+    }
+
+    if (!isLoading) {
+      const representedToolKeys = new Set<string>();
+      for (const messageForRender of rendered) {
+        for (const toolCall of messageForRender.toolCalls) {
+          representedToolKeys.add(toolCall.metadata?.tool_call_id || toolCall.id);
+        }
+        for (const nestedMessage of messageForRender.nestedMessages) {
+          for (const toolCall of nestedMessage.toolCalls) {
+            representedToolKeys.add(toolCall.metadata?.tool_call_id || toolCall.id);
+          }
+        }
+      }
+
+      for (let rawIndex = 0; rawIndex < messages.length; rawIndex += 1) {
+        const rawMessage = messages[rawIndex] as any;
+        if (rawMessage?.type !== "tool") continue;
+
+        const rawToolCallId =
+          typeof rawMessage.tool_call_id === "string" && rawMessage.tool_call_id.trim().length > 0
+            ? rawMessage.tool_call_id.trim()
+            : undefined;
+        const syntheticKey = rawToolCallId || `${rawMessage.name || "tool"}:${rawMessage.id || rawIndex}`;
+        if (representedToolKeys.has(syntheticKey)) continue;
+
+        let parentTaskId: string | undefined;
+        const toolNode = normalizeNodeName(
+          typeof rawMessage.additional_kwargs?.langgraph_node === "string"
+            ? rawMessage.additional_kwargs.langgraph_node
+            : undefined,
+        );
+        if (toolNode && latestTaskBySubagentType.has(toolNode)) {
+          parentTaskId = latestTaskBySubagentType.get(toolNode);
+        }
+        if (!parentTaskId) continue;
+
+        const rawStatus = rawMessage.status;
+        const isError =
+          rawStatus === "error" ||
+          rawStatus === "failed" ||
+          rawMessage.is_error === true ||
+          rawMessage.additional_kwargs?.is_error === true;
+
+        const fallbackToolCallId = rawToolCallId || `tool-msg-${rawMessage.id || rawIndex}`;
+        const fallbackToolCall: ToolCall = {
+          id: fallbackToolCallId,
+          name:
+            typeof rawMessage.name === "string" && rawMessage.name.trim().length > 0
+              ? rawMessage.name
+              : "tool",
+          args: {},
+          status: isError ? "error" : "completed",
+          result: extractText(rawMessage.content),
+          metadata: {
+            langgraph_node: toolNode,
+            langgraph_path: Array.isArray(rawMessage.additional_kwargs?.langgraph_path)
+              ? rawMessage.additional_kwargs.langgraph_path.filter(
+                  (value: unknown): value is string => typeof value === "string",
+                )
+              : undefined,
+            run_id:
+              typeof rawMessage.additional_kwargs?.run_id === "string"
+                ? rawMessage.additional_kwargs.run_id
+                : undefined,
+            tool_call_id: rawToolCallId,
+          },
+        };
+
+        const fallbackNestedMessage: NestedMessage = {
+          id: `tool-message-${rawMessage.id || rawIndex}`,
+          content: "",
+          sourceNode: toolNode,
+          parentTaskId,
+          toolCalls: [fallbackToolCall],
+        };
+
+        persistedHistory.set(
+          parentTaskId,
+          mergeNestedMessages([
+            ...(persistedHistory.get(parentTaskId) || []),
+            fallbackNestedMessage,
+          ]),
+        );
+        const parentIndex = renderIndexByTaskId.get(parentTaskId);
+        if (parentIndex != null) {
+          rendered[parentIndex].nestedMessages = mergeNestedMessages([
+            ...rendered[parentIndex].nestedMessages,
+            fallbackNestedMessage,
+          ]);
+        }
+        representedToolKeys.add(syntheticKey);
+      }
+    }
+
+    taskHistoryRef.current = new Map(persistedHistory);
+
+    return rendered;
+  }, [processedMessages, messageExecutionContexts, getMessagesMetadata, messages, isLoading]);
+
+  const orderedMessagesForRender = useMemo(() => {
+    return messagesForRender
+      .map((item, index) => ({ item, index }))
+      .sort((left, right) => {
+        const leftRaw = (left.item.message as any)?.created_at;
+        const rightRaw = (right.item.message as any)?.created_at;
+        const leftTs = typeof leftRaw === "string" ? Date.parse(leftRaw) : NaN;
+        const rightTs = typeof rightRaw === "string" ? Date.parse(rightRaw) : NaN;
+        const leftHasTs = Number.isFinite(leftTs);
+        const rightHasTs = Number.isFinite(rightTs);
+
+        if (leftHasTs && rightHasTs && leftTs !== rightTs) {
+          return leftTs - rightTs;
+        }
+        if (leftHasTs && !rightHasTs) return -1;
+        if (!leftHasTs && rightHasTs) return 1;
+        return left.index - right.index;
+      })
+      .map(({ item }) => item);
+  }, [messagesForRender]);
+
+  useEffect(() => {
+    if (!threadId) return;
+    if (initialThreadScrollDoneRef.current === threadId) return;
+    shouldAutoScrollRef.current = true;
+    scrollMessagesToBottom();
+  }, [
+    threadId,
+    orderedMessagesForRender.length,
+    isStopped,
+    isWaitingApproval,
+    Boolean(pendingCheckpoint),
+    scrollMessagesToBottom,
+  ]);
 
   // Show connection status or authentication errors only if no messages exist yet
   // If there are messages, show errors in-chat instead of full-page overlay
@@ -624,68 +1127,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
           )}
           
           {/* Chat Messages */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 flex flex-col-reverse">
-            <div ref={messagesEndRef} />
+          <div
+            ref={messagesScrollRef}
+            onScroll={handleMessagesScroll}
+            className="flex-1 overflow-y-auto p-4 space-y-4"
+          >
             
-            {/* Resume Workflow Button - shown when stopped */}
-            {isStopped && !isLoading && (
-              <div className="mb-4 p-4 bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-800 rounded-lg">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <PauseCircle className="h-5 w-5 text-orange-600" />
-                    <div>
-                      <div className="font-medium text-orange-900 dark:text-orange-100">
-                        Workflow Paused
-                      </div>
-                      <div className="text-sm text-orange-700 dark:text-orange-300">
-                        The agent workflow was stopped. Resume to continue from the last checkpoint.
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                    onClick={handleResumeWorkflow}
-                    className="bg-orange-600 hover:bg-orange-700 text-white"
-                  >
-                    <RotateCcw className="h-4 w-4 mr-2" />
-                    Resume Workflow
-                  </Button>
-                </div>
-              </div>
-            )}
-            
-            {/* Pending Approval Checkpoint */}
-            {pendingCheckpoint && (
-              <div className="mb-4">
-                <ApprovalCheckpointCard
-                  checkpoint={pendingCheckpoint}
-                  onApprove={handleApproveCheckpoint}
-                  onReject={handleRejectCheckpoint}
-                />
-              </div>
-            )}
-            
-            {/* Waiting for Approval Indicator */}
-            {isWaitingApproval && !pendingCheckpoint && (
-              <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
-                <PauseCircle className="h-5 w-5" />
-                <span className="text-sm font-medium">
-                  Workflow paused - awaiting your approval
-                </span>
-              </div>
-            )}
-            
-            {/* Loading Indicator */}
-            {(isLoading || isRetrying) && !isWaitingApproval && (
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                <span className="text-sm">
-                  {isRetrying 
-                    ? "Reconnecting to LangGraph..." 
-                    : `${currentAgentLabel || "Agent"} is thinking...`
-                  }
-                </span>
-              </div>
-            )}
             {(chatError || (authError && messages.length > 0)) && (
               <div className="bg-red-50 border border-red-200 p-3 rounded-lg">
                 <div className="flex items-center justify-between">
@@ -744,24 +1191,82 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 </div>
               ) : (
                 <>
-                  {processedMessages.map((data) => (
-                    <ChatMessage
-                      key={data.message.id}
-                      message={data.message}
-                      toolCalls={data.toolCalls}
-                      showAvatar={data.showAvatar ?? true}
-                      onSelectSubAgent={handleSelectSubAgent}
-                      selectedSubAgent={selectedSubAgent}
-                    />
-                  ))}
+                  {orderedMessagesForRender.map((data) => {
+                    return (
+                      <ChatMessage
+                        key={data.messageId}
+                        message={data.message}
+                        toolCalls={data.toolCalls}
+                        nestedMessages={data.nestedMessages}
+                        messageMetadata={data.messageMetadata}
+                        executionContext={data.executionContext}
+                        showAvatar={data.showAvatar ?? true}
+                        onSelectSubAgent={handleSelectSubAgent}
+                        selectedSubAgent={selectedSubAgent}
+                      />
+                    );
+                  })}
+
+                  {/* Loading Indicator - pinned near message tail */}
+                  {(isLoading || isRetrying) && !isWaitingApproval && (
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
+                      <span className="text-sm">
+                        {isRetrying
+                          ? "Reconnecting to LangGraph..."
+                          : `${currentAgentLabel || "Agent"} is thinking...`}
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
+
+              {/* Pending Approval Checkpoint */}
+              {pendingCheckpoint && (
+                <div className="mb-4">
+                  <ApprovalCheckpointCard
+                    checkpoint={pendingCheckpoint}
+                    onApprove={handleApproveCheckpoint}
+                    onReject={handleRejectCheckpoint}
+                  />
+                </div>
+              )}
+
+              {/* Waiting for Approval Indicator */}
+              {isWaitingApproval && !pendingCheckpoint && (
+                <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
+                  <PauseCircle className="h-5 w-5" />
+                  <span className="text-sm font-medium">
+                    Workflow paused - awaiting your approval
+                  </span>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
             </div>
           </div>
 
           {/* Chat Input */}
-          <div className="border-t border-border p-4">
-            <form onSubmit={handleSubmit} className="flex gap-2">
+          <div className="border-t border-border bg-card">
+            {isStopped && !isLoading && (
+              <div className="px-4 py-3 border-b border-border bg-muted/40">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-sm text-foreground">
+                    <PauseCircle className="h-4 w-4 text-muted-foreground" />
+                    <span className="font-medium">Workflow paused.</span>
+                    <span className="text-muted-foreground">
+                      Resume to continue from the last checkpoint.
+                    </span>
+                  </div>
+                  <Button onClick={handleResumeWorkflow} variant="outline" size="sm">
+                    <RotateCcw className="h-4 w-4 mr-2" />
+                    Resume
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="flex gap-2 p-4">
               {/* Input Field */}
               <div className="flex-1 relative">
                 <Input
@@ -979,13 +1484,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         </div>
       </div>
 
-      {/* Sub Agent Panel */}
-      {selectedSubAgent && subAgentPanelOpen && (
-        <SubAgentPanel
-          subAgent={selectedSubAgent}
-          onClose={handleCloseSubAgentPanel}
-        />
-      )}
     </div>
   )
 }

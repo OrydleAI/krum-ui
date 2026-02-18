@@ -14,7 +14,7 @@ interface MarkdownContentProps {
 export const MarkdownContent = React.memo<MarkdownContentProps>(
   ({ content, className = "" }) => {
     return (
-      <div className={`prose prose-sm max-w-none dark:prose-invert ${className}`}>
+      <div className={`prose prose-sm max-w-full min-w-0 dark:prose-invert ${className}`}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
@@ -25,18 +25,22 @@ export const MarkdownContent = React.memo<MarkdownContentProps>(
                   style={oneDark as any}
                   language={match[1]}
                   PreTag="div"
-                  className="rounded-lg text-sm overflow-x-auto"
+                  className="rounded-lg text-sm max-w-full overflow-x-auto"
+                  customStyle={{
+                    margin: 0,
+                    maxWidth: "100%",
+                  }}
                 >
                   {String(children).replace(/\n$/, "")}
                 </SyntaxHighlighter>
               ) : (
-                <code className="bg-muted px-1.5 py-1 rounded text-sm font-mono border" {...props}>
+                <code className="bg-muted px-1.5 py-1 rounded text-sm font-mono border break-words" {...props}>
                   {children}
                 </code>
               );
             },
             pre({ children }: any) {
-              return <div className="my-4">{children}</div>;
+              return <div className="my-4 max-w-full overflow-x-auto">{children}</div>;
             },
             a({ href, children }: any) {
               return (

@@ -24,6 +24,8 @@ export const SubAgentIndicator = React.memo<SubAgentIndicatorProps>(
           return "bg-green-500 hover:bg-green-600";
         case "error":
           return "bg-red-500 hover:bg-red-600";
+        case "interrupted":
+          return "bg-orange-500 hover:bg-orange-600";
         case "active":
           return "bg-blue-500 hover:bg-blue-600";
         default:
@@ -36,6 +38,8 @@ export const SubAgentIndicator = React.memo<SubAgentIndicatorProps>(
         case "completed":
           return <CheckCircle size={12} className="text-white" />;
         case "error":
+          return <AlertCircle size={12} className="text-white" />;
+        case "interrupted":
           return <AlertCircle size={12} className="text-white" />;
         case "active":
           return <Loader size={12} className="text-white animate-spin" />;
