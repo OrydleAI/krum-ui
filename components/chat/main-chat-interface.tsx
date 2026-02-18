@@ -87,6 +87,10 @@ interface ChatInterfaceProps {
   agentRuntimeEnabled: boolean;
 }
 
+function buildInitialDispatchKey(payload: PendingInitialMessagePayload): string {
+  return `${payload.threadId}:${payload.messageHash}`;
+}
+
 export const ChatInterface = React.memo<ChatInterfaceProps>(
   ({
     threadId,
@@ -110,6 +114,10 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   }) => {
   const { toast } = useToast()
   const { activeProject } = useProjectStore()
+  const initialDispatchStateByKey = useProjectStore((state) => state.initialDispatchStateByKey)
+  const claimInitialDispatch = useProjectStore((state) => state.claimInitialDispatch)
+  const setInitialDispatchState = useProjectStore((state) => state.setInitialDispatchState)
+  const clearInitialDispatchState = useProjectStore((state) => state.clearInitialDispatchState)
   const { activeTab, setActiveTab } = useUIStore()
   const { workflowStep, setWorkflowStep } = useAgentStore()
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -133,7 +141,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [leftPanelWidth, setLeftPanelWidth] = useState(35)
   const [isDragging, setIsDragging] = useState(false)
   const [isChatPanelCollapsed, setIsChatPanelCollapsed] = useState(false)
-  const [initialDispatchStatus, setInitialDispatchStatus] = useState<"idle" | "dispatching" | "failed" | "sent">("idle")
   const [initialDispatchError, setInitialDispatchError] = useState<string | null>(null)
   
   // Files and todos state from agent memory
@@ -242,21 +249,41 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     }
   }, [])
 
+  const dispatchKey = useMemo(
+    () => (pendingInitialPayload ? buildInitialDispatchKey(pendingInitialPayload) : null),
+    [pendingInitialPayload],
+  )
+  const initialDispatchStatus = dispatchKey
+    ? (initialDispatchStateByKey[dispatchKey] ?? "idle")
+    : "idle"
+
   const markInitialDispatchSent = useCallback((payload: PendingInitialMessagePayload) => {
     clearInitialDispatchTimer()
-    setInitialDispatchStatus("sent")
+    setInitialDispatchState(buildInitialDispatchKey(payload), "sent")
     setInitialDispatchError(null)
     onInitialDispatchSuccess?.(payload)
-  }, [clearInitialDispatchTimer, onInitialDispatchSuccess])
+  }, [clearInitialDispatchTimer, onInitialDispatchSuccess, setInitialDispatchState])
 
   const dispatchPendingInitialMessage = useCallback(async () => {
     if (!agentRuntimeEnabled || !threadId || !pendingInitialPayload) return
     if (threadId !== pendingInitialPayload.threadId) return
-    if (initialDispatchStatus === "dispatching") return
 
-    setInitialDispatchStatus("dispatching")
+    const pendingDispatchKey = buildInitialDispatchKey(pendingInitialPayload);
+    if (!claimInitialDispatch(pendingDispatchKey)) return
+
     setInitialDispatchError(null)
     initialDispatchAttemptedHashRef.current = pendingInitialPayload.messageHash
+
+    try {
+      const persisted = await (checkInitialMessagePersisted?.(pendingInitialPayload) ?? Promise.resolve(false))
+      if (persisted) {
+        markInitialDispatchSent(pendingInitialPayload)
+        return
+      }
+    } catch (error) {
+      console.warn("Initial dispatch preflight reconciliation failed:", error)
+    }
+
     sendMessage(pendingInitialPayload.message, { streamResumable: true })
 
     clearInitialDispatchTimer()
@@ -274,25 +301,25 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         console.warn("Initial dispatch timeout reconciliation failed:", error)
       }
 
-      setInitialDispatchStatus("failed")
+      setInitialDispatchState(pendingDispatchKey, "failed")
       setInitialDispatchError("Initial message dispatch timed out. Retry from chat.")
       onInitialDispatchFailure?.(pendingInitialPayload)
     }, 12000)
   }, [
     agentRuntimeEnabled,
+    claimInitialDispatch,
     checkInitialMessagePersisted,
     clearInitialDispatchTimer,
-    initialDispatchStatus,
     markInitialDispatchSent,
     onInitialDispatchFailure,
     pendingInitialPayload,
     sendMessage,
+    setInitialDispatchState,
     threadId,
   ])
 
   useEffect(() => {
     if (!pendingInitialPayload || !threadId || threadId !== pendingInitialPayload.threadId) {
-      setInitialDispatchStatus("idle")
       setInitialDispatchError(null)
       initialDispatchAttemptedHashRef.current = null
       clearInitialDispatchTimer()
@@ -353,9 +380,14 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       console.warn("Initial dispatch retry reconciliation failed:", error)
     }
 
-    setInitialDispatchStatus("idle")
+    clearInitialDispatchState(buildInitialDispatchKey(pendingInitialPayload))
     setInitialDispatchError(null)
-  }, [checkInitialMessagePersisted, markInitialDispatchSent, pendingInitialPayload])
+  }, [
+    checkInitialMessagePersisted,
+    clearInitialDispatchState,
+    markInitialDispatchSent,
+    pendingInitialPayload,
+  ])
 
   // Handle sub-agent selection in-chat only.
   const handleSelectSubAgent = useCallback((subAgent: SubAgent) => {

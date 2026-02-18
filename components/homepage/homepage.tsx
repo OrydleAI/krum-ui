@@ -28,7 +28,6 @@ import { useAuthContext } from "@/providers/langgraph-auth"
 import { useProjects } from "@/hooks/use-projects"
 import { formatDistanceToNow } from "date-fns"
 import {
-  buildPendingInitialStorageKey,
   hashInitialMessage,
   normalizeInitialMessage,
   type PendingInitialMessagePayload,
@@ -216,10 +215,6 @@ export function Homepage() {
       }
 
       setPendingInitialMessage(pendingPayload)
-      window.sessionStorage.setItem(
-        buildPendingInitialStorageKey(newThread.thread_id),
-        JSON.stringify(pendingPayload),
-      )
 
       // Step 3: Navigate immediately after project + thread creation.
       if (!hasNavigatedRef.current) {
