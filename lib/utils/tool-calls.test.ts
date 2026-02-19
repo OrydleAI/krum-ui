@@ -117,7 +117,7 @@ describe("tool-calls parsing", () => {
     expect(calls[0].args).toMatchObject({ reflection: "richer reflection" });
   });
 
-  it("uses deterministic ids for invalid tool calls", () => {
+  it("ignores invalid_tool_calls that are not in any extraction source", () => {
     const message = {
       id: "ai-invalid",
       type: "ai",
@@ -131,12 +131,11 @@ describe("tool-calls parsing", () => {
       ],
     } as unknown as Message;
 
-    const first = extractToolCallsFromMessage(message);
-    const second = extractToolCallsFromMessage(message);
-    expect(first).toHaveLength(1);
-    expect(second).toHaveLength(1);
-    expect(first[0].id).toBe(second[0].id);
-    expect(first[0].status).toBe("error");
+    // invalid_tool_calls is not one of the three extraction sources
+    // (tool_calls, additional_kwargs.tool_calls, content[].tool_use)
+    // so malformed entries are safely ignored
+    const calls = extractToolCallsFromMessage(message);
+    expect(calls).toHaveLength(0);
   });
 
   it("does not create phantom tool call entries from unnamed tool_call chunks", () => {

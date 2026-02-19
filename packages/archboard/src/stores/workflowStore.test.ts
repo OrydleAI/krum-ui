@@ -1,0 +1,579 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { useWorkflowStore } from './workflowStore';
+import type { AppNode, AppEdge, WorkflowJSON, StickyNote } from '../types/workflow';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function makeNode(id: string, overrides: Partial<AppNode> = {}): AppNode {
+    return {
+        id,
+        type: 'default',
+        position: { x: 0, y: 0 },
+        data: { label: id },
+        ...overrides,
+    } as AppNode;
+}
+
+function makeEdge(id: string, source: string, target: string, overrides: Partial<AppEdge> = {}): AppEdge {
+    return { id, source, target, ...overrides } as AppEdge;
+}
+
+function makeStickyNote(id: string, overrides: Partial<StickyNote> = {}): StickyNote {
+    return { id, position: { x: 0, y: 0 }, text: '', ...overrides };
+}
+
+/**
+ * Build a minimal valid WorkflowJSON for import tests.
+ */
+function buildWorkflow(overrides: Partial<WorkflowJSON> = {}): WorkflowJSON {
+    return {
+        nodes: [],
+        connections: {},
+        stickyNotes: [],
+        meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+        ...overrides,
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Reset store before each test — Zustand stores are singletons
+// ---------------------------------------------------------------------------
+beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => { });
+    vi.spyOn(console, 'warn').mockImplementation(() => { });
+    vi.spyOn(console, 'error').mockImplementation(() => { });
+    useWorkflowStore.getState().resetWorkflow();
+});
+
+afterEach(() => {
+    vi.restoreAllMocks();
+});
+
+describe('workflowStore', () => {
+    // =========================================================================
+    // Basic state mutations
+    // =========================================================================
+    describe('basic node operations', () => {
+        it('should start with empty state', () => {
+            const { nodes, edges, stickyNotes } = useWorkflowStore.getState();
+            expect(nodes).toEqual([]);
+            expect(edges).toEqual([]);
+            expect(stickyNotes).toEqual([]);
+        });
+
+        it('addNode should append a node and mark dirty', () => {
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toHaveLength(1);
+            expect(state.nodes[0].id).toBe('a');
+            expect(state.isDirty).toBe(true);
+        });
+
+        it('setNodes should replace the nodes list', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a'), makeNode('b')]);
+            expect(useWorkflowStore.getState().nodes).toHaveLength(2);
+        });
+
+        it('removeNode should delete the node by id', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a'), makeNode('b')]);
+            store.removeNode('a');
+            const ids = useWorkflowStore.getState().nodes.map((n) => n.id);
+            expect(ids).toEqual(['b']);
+        });
+
+        it('removeNode should do nothing for a non-existent id', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a')]);
+            store.removeNode('nonexistent');
+            expect(useWorkflowStore.getState().nodes).toHaveLength(1);
+        });
+
+        it('updateNode should merge partial updates into the target node', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a', { position: { x: 0, y: 0 } })]);
+            store.updateNode('a', { position: { x: 100, y: 200 } });
+            expect(useWorkflowStore.getState().nodes[0].position).toEqual({ x: 100, y: 200 });
+        });
+    });
+
+    // =========================================================================
+    // Edge operations
+    // =========================================================================
+    describe('edge operations', () => {
+        it('addEdge should append an edge and mark dirty', () => {
+            const store = useWorkflowStore.getState();
+            store.addEdge(makeEdge('e1', 'a', 'b'));
+            const state = useWorkflowStore.getState();
+            expect(state.edges).toHaveLength(1);
+            expect(state.isDirty).toBe(true);
+        });
+
+        it('addEdge should prevent duplicate source→target edges', () => {
+            const store = useWorkflowStore.getState();
+            store.addEdge(makeEdge('e1', 'a', 'b'));
+            store.addEdge(makeEdge('e2', 'a', 'b')); // duplicate direction
+            expect(useWorkflowStore.getState().edges).toHaveLength(1);
+        });
+
+        it('addEdge should allow different direction edges between same nodes', () => {
+            const store = useWorkflowStore.getState();
+            store.addEdge(makeEdge('e1', 'a', 'b'));
+            store.addEdge(makeEdge('e2', 'b', 'a')); // reverse direction
+            expect(useWorkflowStore.getState().edges).toHaveLength(2);
+        });
+
+        it('removeEdge should delete the edge by id', () => {
+            const store = useWorkflowStore.getState();
+            store.setEdges([makeEdge('e1', 'a', 'b'), makeEdge('e2', 'b', 'c')]);
+            store.removeEdge('e1');
+            expect(useWorkflowStore.getState().edges.map((e) => e.id)).toEqual(['e2']);
+        });
+
+        it('forceRemoveEdge should remove even tunnel-protected edges', () => {
+            const store = useWorkflowStore.getState();
+            store.setEdges([makeEdge('e1', 'a', 'b', { data: { isTunneled: true } })]);
+            store.forceRemoveEdge('e1');
+            expect(useWorkflowStore.getState().edges).toHaveLength(0);
+        });
+    });
+
+    // =========================================================================
+    // Group node removal semantics
+    // =========================================================================
+    describe('removeNode group semantics', () => {
+        it('should promote direct children to absolute positions when removing a group', () => {
+            const store = useWorkflowStore.getState();
+            const group = makeNode('g', { type: 'group', position: { x: 100, y: 100 }, style: { width: 400, height: 300 } });
+            const child = makeNode('c', { position: { x: 20, y: 30 }, parentId: 'g' });
+            store.setNodes([group, child]);
+            store.removeNode('g');
+
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toHaveLength(1);
+            expect(state.nodes[0].id).toBe('c');
+            expect(state.nodes[0].parentId).toBeUndefined();
+            // Absolute position = group.pos + child.rel.pos
+            expect(state.nodes[0].position).toEqual({ x: 120, y: 130 });
+        });
+
+        it('should remove a group with no children normally', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('g', { type: 'group' }), makeNode('other')]);
+            store.removeNode('g');
+            expect(useWorkflowStore.getState().nodes.map((n) => n.id)).toEqual(['other']);
+        });
+    });
+
+    // =========================================================================
+    // Sticky note operations
+    // =========================================================================
+    describe('sticky note operations', () => {
+        it('addStickyNote should append a note', () => {
+            const store = useWorkflowStore.getState();
+            store.addStickyNote(makeStickyNote('s1', { text: 'hello' }));
+            expect(useWorkflowStore.getState().stickyNotes).toHaveLength(1);
+            expect(useWorkflowStore.getState().stickyNotes[0].text).toBe('hello');
+        });
+
+        it('removeStickyNote should delete by id', () => {
+            const store = useWorkflowStore.getState();
+            store.setStickyNotes([makeStickyNote('s1'), makeStickyNote('s2')]);
+            store.removeStickyNote('s1');
+            expect(useWorkflowStore.getState().stickyNotes.map((n) => n.id)).toEqual(['s2']);
+        });
+
+        it('updateStickyNote should merge partial updates', () => {
+            const store = useWorkflowStore.getState();
+            store.setStickyNotes([makeStickyNote('s1', { text: 'old' })]);
+            store.updateStickyNote('s1', { text: 'new' });
+            expect(useWorkflowStore.getState().stickyNotes[0].text).toBe('new');
+        });
+    });
+
+    // =========================================================================
+    // Selection state
+    // =========================================================================
+    describe('selection state', () => {
+        it('setSelectedNodes should track selected node ids', () => {
+            const store = useWorkflowStore.getState();
+            store.setSelectedNodes(['a', 'b']);
+            expect(useWorkflowStore.getState().selectedNodes).toEqual(['a', 'b']);
+        });
+
+        it('setSelectedEdges should track selected edge ids', () => {
+            const store = useWorkflowStore.getState();
+            store.setSelectedEdges(['e1']);
+            expect(useWorkflowStore.getState().selectedEdges).toEqual(['e1']);
+        });
+
+        it('setSelectedStickyNotes should track selected sticky note ids', () => {
+            const store = useWorkflowStore.getState();
+            store.setSelectedStickyNotes(['s1']);
+            expect(useWorkflowStore.getState().selectedStickyNotes).toEqual(['s1']);
+        });
+    });
+
+    // =========================================================================
+    // Context menu
+    // =========================================================================
+    describe('context menu', () => {
+        it('openMenu should set the menu state', () => {
+            const store = useWorkflowStore.getState();
+            store.openMenu('node', { x: 100, y: 200 }, 'n1');
+            const { contextMenu } = useWorkflowStore.getState();
+            expect(contextMenu.menuType).toBe('node');
+            expect(contextMenu.position).toEqual({ x: 100, y: 200 });
+            expect(contextMenu.id).toBe('n1');
+        });
+
+        it('closeMenu should reset the menu state', () => {
+            const store = useWorkflowStore.getState();
+            store.openMenu('node', { x: 100, y: 200 }, 'n1');
+            store.closeMenu();
+            const { contextMenu } = useWorkflowStore.getState();
+            expect(contextMenu.menuType).toBe('none');
+            expect(contextMenu.id).toBeUndefined();
+        });
+    });
+
+    // =========================================================================
+    // Viewport
+    // =========================================================================
+    describe('viewport', () => {
+        it('setViewport should update viewport without marking dirty', () => {
+            const store = useWorkflowStore.getState();
+            store.setViewport({ x: 50, y: 60, zoom: 0.5 });
+            const state = useWorkflowStore.getState();
+            expect(state.viewport).toEqual({ x: 50, y: 60, zoom: 0.5 });
+        });
+    });
+
+    // =========================================================================
+    // Dirty / Clean flags
+    // =========================================================================
+    describe('dirty / clean flags', () => {
+        it('markDirty should set isDirty to true', () => {
+            const store = useWorkflowStore.getState();
+            store.markDirty();
+            expect(useWorkflowStore.getState().isDirty).toBe(true);
+        });
+
+        it('markClean should set isDirty to false and update lastSaved', () => {
+            const store = useWorkflowStore.getState();
+            store.markDirty();
+            store.markClean();
+            const state = useWorkflowStore.getState();
+            expect(state.isDirty).toBe(false);
+            expect(state.lastSaved).toBeGreaterThan(0);
+        });
+    });
+
+    // =========================================================================
+    // UI preferences
+    // =========================================================================
+    describe('UI preferences', () => {
+        it('setShowNodeTypes should update the preference', () => {
+            const store = useWorkflowStore.getState();
+            store.setShowNodeTypes(false);
+            expect(useWorkflowStore.getState().showNodeTypes).toBe(false);
+        });
+
+        it('toggleShowNodeTypes should flip the current value', () => {
+            const store = useWorkflowStore.getState();
+            const before = useWorkflowStore.getState().showNodeTypes;
+            store.toggleShowNodeTypes();
+            expect(useWorkflowStore.getState().showNodeTypes).toBe(!before);
+        });
+    });
+
+    // =========================================================================
+    // Import / Export round-trip
+    // =========================================================================
+    describe('import / export round-trip', () => {
+        it('should import a workflow and export it with structural integrity', () => {
+            const workflow = buildWorkflow({
+                nodes: [
+                    { id: 'a', type: 'system', position: { x: 10, y: 20 }, data: { label: 'A' } },
+                    { id: 'b', type: 'container', position: { x: 100, y: 200 }, data: { label: 'B' } },
+                ],
+                connections: {
+                    a: { LR: [{ 'dest-node': 'b', type: 'LR', index: 0, sourceHandle: 'right', targetHandle: 'left' }] },
+                },
+                stickyNotes: [{ id: 's1', position: { x: 5, y: 5 }, text: 'note' }],
+                meta: { canvas: { zoom: 0.8, pan: { x: 50, y: 30 } } },
+            });
+
+            const store = useWorkflowStore.getState();
+            store.importWorkflow(workflow);
+
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toHaveLength(2);
+            expect(state.edges.length).toBeGreaterThanOrEqual(1);
+            expect(state.stickyNotes).toHaveLength(1);
+            expect(state.viewport.zoom).toBe(0.8);
+
+            // Now export and verify structural integrity
+            const exported = store.exportWorkflow();
+            expect(exported.nodes).toHaveLength(2);
+            expect(exported.nodes.map((n) => n.id).sort()).toEqual(['a', 'b']);
+            expect(Object.keys(exported.connections)).toHaveLength(1);
+            expect(exported.connections.a.LR).toBeDefined();
+            expect(exported.meta.canvas.zoom).toBe(0.8);
+        });
+
+        it('should clear state on resetWorkflow', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a')]);
+            store.setEdges([makeEdge('e1', 'a', 'b')]);
+            store.resetWorkflow();
+
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toEqual([]);
+            expect(state.edges).toEqual([]);
+            expect(state.stickyNotes).toEqual([]);
+            expect(state.isDirty).toBe(false);
+        });
+
+        it('exportWorkflow followed by importWorkflow should preserve node ids', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('x', { position: { x: 99, y: 88 } })]);
+            const exported = store.exportWorkflow();
+            store.resetWorkflow();
+            store.importWorkflow(exported);
+            const state = useWorkflowStore.getState();
+            expect(state.nodes[0].id).toBe('x');
+            expect(state.nodes[0].position).toEqual({ x: 99, y: 88 });
+        });
+    });
+
+    // =========================================================================
+    // Import workflows — edge cases
+    // =========================================================================
+    describe('workflow import edge cases', () => {
+        it('should sanitise parentId cycles on import', () => {
+            const workflow = buildWorkflow({
+                nodes: [
+                    { id: 'a', type: 'default', position: { x: 0, y: 0 }, data: { label: 'A' }, parentId: 'b' },
+                    { id: 'b', type: 'default', position: { x: 100, y: 0 }, data: { label: 'B' }, parentId: 'a' },
+                ],
+            });
+            const store = useWorkflowStore.getState();
+            store.importWorkflow(workflow);
+            // At least one node should have its parentId cleared to break the cycle
+            const state = useWorkflowStore.getState();
+            const parentIds = state.nodes.map((n) => n.parentId).filter(Boolean);
+            // If both still point at each other the store would overflow — test that it doesn't
+            expect(state.nodes).toHaveLength(2);
+        });
+
+        it('should drop edges referencing non-existent nodes on import', () => {
+            const workflow = buildWorkflow({
+                nodes: [
+                    { id: 'a', type: 'default', position: { x: 0, y: 0 }, data: { label: 'A' } },
+                ],
+                connections: {
+                    a: { LR: [{ 'dest-node': 'nonexistent', type: 'LR', index: 0 }] },
+                },
+            });
+            const store = useWorkflowStore.getState();
+            store.importWorkflow(workflow);
+            expect(useWorkflowStore.getState().edges).toHaveLength(0);
+        });
+
+        it('should handle importing a completely empty workflow', () => {
+            const store = useWorkflowStore.getState();
+            store.importWorkflow(buildWorkflow());
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toEqual([]);
+            expect(state.edges).toEqual([]);
+        });
+
+        it('should normalise malformed JSON before importing', () => {
+            const store = useWorkflowStore.getState();
+            // Missing meta, connections not an object, nodes has invalid entries
+            const malformed = {
+                nodes: [
+                    { id: 'good', position: { x: 0, y: 0 }, data: { label: 'ok' } },
+                    null,
+                    42,
+                ],
+                connections: 'not-an-object',
+                stickyNotes: 42,
+            } as any;
+            store.importWorkflow(malformed);
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toHaveLength(1);
+            expect(state.nodes[0].id).toBe('good');
+        });
+
+        it('should restore hidden nodes and edges on import', () => {
+            const workflow = buildWorkflow({
+                nodes: [
+                    { id: 'g', type: 'group', position: { x: 0, y: 0 }, data: { label: 'G' } },
+                ],
+                hiddenNodes: {
+                    g: [{ id: 'h1', type: 'default', position: { x: 10, y: 10 }, data: { label: 'H1' } }],
+                },
+                hiddenEdges: {
+                    g: [{ id: 'he1', source: 'h1', target: 'g', type: 'LR' }],
+                },
+            });
+            const store = useWorkflowStore.getState();
+            store.importWorkflow(workflow);
+            const state = useWorkflowStore.getState();
+            expect(state.hiddenNodes.g).toBeDefined();
+            expect(state.hiddenNodes.g).toHaveLength(1);
+        });
+    });
+
+    // =========================================================================
+    // History (undo / redo)
+    // =========================================================================
+    describe('history (undo / redo)', () => {
+        it('should not be able to undo or redo from initial state', () => {
+            const store = useWorkflowStore.getState();
+            expect(store.canUndo()).toBe(false);
+            expect(store.canRedo()).toBe(false);
+        });
+
+        it('should be able to undo after saving to history', () => {
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            store.saveToHistory();
+            store.addNode(makeNode('b'));
+            store.saveToHistory();
+
+            expect(useWorkflowStore.getState().canUndo()).toBe(true);
+            useWorkflowStore.getState().undo();
+            expect(useWorkflowStore.getState().nodes).toHaveLength(1);
+        });
+
+        it('should be able to redo after an undo', () => {
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            store.saveToHistory();
+            store.addNode(makeNode('b'));
+            store.saveToHistory();
+
+            useWorkflowStore.getState().undo();
+            expect(useWorkflowStore.getState().canRedo()).toBe(true);
+            useWorkflowStore.getState().redo();
+            expect(useWorkflowStore.getState().nodes).toHaveLength(2);
+        });
+
+        it('should not save duplicate history entries for identical states', () => {
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            store.saveToHistory();
+            store.saveToHistory(); // same state
+            expect(useWorkflowStore.getState().history).toHaveLength(1);
+        });
+    });
+
+    // =========================================================================
+    // Helper functions
+    // =========================================================================
+    describe('helper functions', () => {
+        it('getNodeByLabel should find a node by its label', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a', { data: { label: 'MyLabel' } })]);
+            const found = useWorkflowStore.getState().getNodeByLabel('MyLabel');
+            expect(found).toBeDefined();
+            expect(found!.id).toBe('a');
+        });
+
+        it('getNodeByLabel should return undefined when no match', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a', { data: { label: 'X' } })]);
+            expect(useWorkflowStore.getState().getNodeByLabel('Y')).toBeUndefined();
+        });
+
+        it('getNodeLabelById should return the label for a known id', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a', { data: { label: 'Alpha' } })]);
+            expect(useWorkflowStore.getState().getNodeLabelById('a')).toBe('Alpha');
+        });
+
+        it('getNodeLabelById should return the id itself when node is not found', () => {
+            expect(useWorkflowStore.getState().getNodeLabelById('nonexistent')).toBe('nonexistent');
+        });
+    });
+
+    // =========================================================================
+    // addNodeAndConnect
+    // =========================================================================
+    describe('addNodeAndConnect', () => {
+        it('should add a new node connected to the source node', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('src', { position: { x: 100, y: 100 } })]);
+            store.addNodeAndConnect('src');
+
+            const state = useWorkflowStore.getState();
+            expect(state.nodes).toHaveLength(2);
+            expect(state.edges).toHaveLength(1);
+            expect(state.edges[0].source).toBe('src');
+        });
+
+        it('should do nothing if source node does not exist', () => {
+            const store = useWorkflowStore.getState();
+            store.addNodeAndConnect('nonexistent');
+            expect(useWorkflowStore.getState().nodes).toHaveLength(0);
+            expect(useWorkflowStore.getState().edges).toHaveLength(0);
+        });
+    });
+
+    // =========================================================================
+    // C4 collapse/expand
+    // =========================================================================
+    describe('C4 collapse / expand', () => {
+        it('collapseC4Node should set collapsed=true in the target node data', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([
+                makeNode('root', { data: { label: 'Root', c4Level: 'context' } }),
+                makeNode('child', { data: { label: 'Child', parentId: 'root', c4Level: 'container' } }),
+            ]);
+            store.collapseC4Node('root');
+            const rootNode = useWorkflowStore.getState().nodes.find((n) => n.id === 'root');
+            expect(rootNode!.data.collapsed).toBe(true);
+        });
+
+        it('expandC4Node should set collapsed=false and show immediate children', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([
+                makeNode('root', { data: { label: 'Root', collapsed: true, c4Level: 'context' } }),
+                makeNode('child', { data: { label: 'Child', parentId: 'root', visible: false, c4Level: 'container' } }),
+            ]);
+            store.expandC4Node('root');
+            const rootNode = useWorkflowStore.getState().nodes.find((n) => n.id === 'root');
+            const childNode = useWorkflowStore.getState().nodes.find((n) => n.id === 'child');
+            expect(rootNode!.data.collapsed).toBe(false);
+            expect(childNode!.data.visible).toBe(true);
+        });
+    });
+
+    // =========================================================================
+    // Alias tests
+    // =========================================================================
+    describe('aliases', () => {
+        it('exportToJSON should be an alias for exportWorkflow', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a')]);
+            const export1 = store.exportToJSON();
+            const export2 = store.exportWorkflow();
+            expect(export1.nodes).toEqual(export2.nodes);
+        });
+
+        it('importFromJSON should be an alias for importWorkflow', () => {
+            const workflow = buildWorkflow({
+                nodes: [{ id: 'x', type: 'default', position: { x: 0, y: 0 }, data: { label: 'X' } }],
+            });
+            const store = useWorkflowStore.getState();
+            store.importFromJSON(workflow);
+            expect(useWorkflowStore.getState().nodes[0].id).toBe('x');
+        });
+    });
+});

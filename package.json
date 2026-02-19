@@ -10,7 +10,11 @@
     "dev": "next dev",
     "lint": "next lint",
     "start": "next start",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:component": "vitest run --project component",
+    "test:ui": "vitest --ui",
+    "test:e2e": "playwright test",
+    "test:ci": "vitest run && npm run test --workspace=@krum/archboard",
     "db:migrate": ".\\scripts\\db-migrate.bat",
     "db:new": "dbmate new",
     "db:up": "dbmate up",
@@ -95,7 +99,12 @@
     "zustand": "latest"
   },
   "devDependencies": {
+    "@playwright/test": "^1.49.0",
     "@tailwindcss/postcss": "^4.1.9",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.5.2",
+    "@vitejs/plugin-react": "^4.3.4",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -107,6 +116,7 @@
     "tailwindcss": "^4.1.9",
     "tw-animate-css": "1.3.3",
     "typescript": "^5",
+    "jsdom": "^25.0.1",
     "vitest": "^4.0.18"
   }
 }
