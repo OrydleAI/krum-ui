@@ -24,6 +24,14 @@ export {
   getViewportCenter,
 } from './viewportHelpers';
 
+// Connection helpers
+export {
+  alignConnectionToDragStart,
+} from './connectionHelpers';
+export type {
+  ConnectStartHandle,
+} from './connectionHelpers';
+
 // Types (only export what's still needed)
 export type {
   Node,

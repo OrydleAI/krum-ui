@@ -139,6 +139,51 @@ describe('workflowStore', () => {
             store.forceRemoveEdge('e1');
             expect(useWorkflowStore.getState().edges).toHaveLength(0);
         });
+
+        it('onConnect should create an unlabeled edge by default', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a'), makeNode('b')]);
+            store.onConnect({
+                source: 'a',
+                target: 'b',
+                sourceHandle: 'right',
+                targetHandle: 'left',
+            } as any);
+            const edge = useWorkflowStore.getState().edges[0];
+            expect(edge.data?.label).toBeUndefined();
+        });
+
+        it('onConnect should preserve reverse horizontal handles (left -> right)', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a'), makeNode('b')]);
+            store.onConnect({
+                source: 'a',
+                target: 'b',
+                sourceHandle: 'left',
+                targetHandle: 'right',
+            } as any);
+
+            const edge = useWorkflowStore.getState().edges[0];
+            expect(edge.sourceHandle).toBe('left-source');
+            expect(edge.targetHandle).toBe('right-target');
+            expect(edge.data?.edgeType).toBe('LR');
+        });
+
+        it('onConnect should preserve reverse vertical handles (top -> bottom)', () => {
+            const store = useWorkflowStore.getState();
+            store.setNodes([makeNode('a'), makeNode('b')]);
+            store.onConnect({
+                source: 'a',
+                target: 'b',
+                sourceHandle: 'top',
+                targetHandle: 'bottom',
+            } as any);
+
+            const edge = useWorkflowStore.getState().edges[0];
+            expect(edge.sourceHandle).toBe('top-source');
+            expect(edge.targetHandle).toBe('bottom-target');
+            expect(edge.data?.edgeType).toBe('TB');
+        });
     });
 
     // =========================================================================
@@ -301,7 +346,7 @@ describe('workflowStore', () => {
                     { id: 'b', type: 'container', position: { x: 100, y: 200 }, data: { label: 'B' } },
                 ],
                 connections: {
-                    a: { LR: [{ 'dest-node': 'b', type: 'LR', index: 0, sourceHandle: 'right', targetHandle: 'left' }] },
+                    a: [{ 'dest-node': 'b', index: 0, sourceHandle: 'right', targetHandle: 'left' }],
                 },
                 stickyNotes: [{ id: 's1', position: { x: 5, y: 5 }, text: 'note' }],
                 meta: { canvas: { zoom: 0.8, pan: { x: 50, y: 30 } } },
@@ -321,8 +366,28 @@ describe('workflowStore', () => {
             expect(exported.nodes).toHaveLength(2);
             expect(exported.nodes.map((n) => n.id).sort()).toEqual(['a', 'b']);
             expect(Object.keys(exported.connections)).toHaveLength(1);
-            expect(exported.connections.a.LR).toBeDefined();
+            expect(exported.connections.a).toBeDefined();
             expect(exported.meta.canvas.zoom).toBe(0.8);
+        });
+
+        it('should preserve edge labels across import and export', () => {
+            const workflow = buildWorkflow({
+                nodes: [
+                    { id: 'a', type: 'system', position: { x: 10, y: 20 }, data: { label: 'A' } },
+                    { id: 'b', type: 'container', position: { x: 100, y: 200 }, data: { label: 'B' } },
+                ],
+                connections: {
+                    a: [{ 'dest-node': 'b', index: 0, label: 'Sends data to' }],
+                },
+            });
+
+            const store = useWorkflowStore.getState();
+            store.importWorkflow(workflow);
+            const importedEdge = useWorkflowStore.getState().edges[0];
+            expect(importedEdge.data?.label).toBe('Sends data to');
+
+            const exported = store.exportWorkflow();
+            expect(exported.connections.a?.[0]?.label).toBe('Sends data to');
         });
 
         it('should clear state on resetWorkflow', () => {
@@ -376,7 +441,7 @@ describe('workflowStore', () => {
                     { id: 'a', type: 'default', position: { x: 0, y: 0 }, data: { label: 'A' } },
                 ],
                 connections: {
-                    a: { LR: [{ 'dest-node': 'nonexistent', type: 'LR', index: 0 }] },
+                    a: [{ 'dest-node': 'nonexistent', index: 0 }],
                 },
             });
             const store = useWorkflowStore.getState();

@@ -1,4 +1,7 @@
 import { useCallback } from 'react';
+import {
+  inferEdgeTypeFromHandleIds,
+} from '../utils/edgeHandles';
 
 type EdgeDirection = 'LR' | 'TB';
 
@@ -15,7 +18,7 @@ interface ValidationResult {
 
 /**
  * Hook for validating connections between nodes.
- * Ensures consistent LR/TB handle pairing and prevents invalid connections.
+ * Ensures handles are present and infers edge axis for rendering.
  */
 export function useConnectionValidation() {
   /**
@@ -23,14 +26,7 @@ export function useConnectionValidation() {
    */
   const getEdgeType = useCallback(
     (sourceHandle: string | null, targetHandle: string | null): EdgeDirection | null => {
-      const isSourceHorizontal = sourceHandle === 'right' || sourceHandle === 'left';
-      const isTargetHorizontal = targetHandle === 'left' || targetHandle === 'right';
-      const isSourceVertical = sourceHandle === 'top' || sourceHandle === 'bottom';
-      const isTargetVertical = targetHandle === 'top' || targetHandle === 'bottom';
-
-      if (isSourceHorizontal && isTargetHorizontal) return 'LR';
-      if (isSourceVertical && isTargetVertical) return 'TB';
-      return null; // Invalid: mixing LR and TB
+      return inferEdgeTypeFromHandleIds(sourceHandle, targetHandle);
     },
     []
   );
@@ -56,31 +52,7 @@ export function useConnectionValidation() {
       if (!edgeType) {
         return {
           isValid: false,
-          errorMessage: 'Cannot mix LR and TB connections',
-        };
-      }
-
-      // Check valid handle pairs
-      const validPairs: Record<EdgeDirection, [string, string][]> = {
-        LR: [
-          ['right', 'left'],
-          ['left', 'right'],
-        ],
-        TB: [
-          ['bottom', 'top'],
-          ['top', 'bottom'],
-        ],
-      };
-
-      const isValidPair = validPairs[edgeType].some(
-        ([validSource, validTarget]) =>
-          sourceHandle === validSource && targetHandle === validTarget
-      );
-
-      if (!isValidPair) {
-        return {
-          isValid: false,
-          errorMessage: `Invalid ${edgeType} connection: ${sourceHandle} cannot connect to ${targetHandle}`,
+          errorMessage: 'Unable to determine edge type from handles',
         };
       }
 

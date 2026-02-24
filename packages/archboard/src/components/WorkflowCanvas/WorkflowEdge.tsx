@@ -1,17 +1,27 @@
-import React, { memo, useCallback, useState, type CSSProperties } from 'react';
+import React, { memo, useCallback, useEffect, useState, type CSSProperties } from 'react';
 import {
-  BaseEdge,
   EdgeLabelRenderer,
-  getBezierPath,
   Position,
   type EdgeProps,
 } from '@xyflow/react';
 import { useEdgeContext } from './EdgeContext';
+import { getRoundedStubPath } from './helpers/edgePath';
 
 interface WorkflowEdgeData {
   edgeType?: 'LR' | 'TB';
   isTunneled?: boolean;
+  label?: string;
 }
+
+function normalizeEdgeLabel(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, 60);
+}
+
+const SOURCE_DOT_SIZE_PX = 6;
+const HANDLE_DOT_SIZE_PX = 12;
+const SOURCE_DOT_ALIGNMENT_OFFSET = (HANDLE_DOT_SIZE_PX - SOURCE_DOT_SIZE_PX) / 2;
 
 const WorkflowEdge = memo(function WorkflowEdge({
   id,
@@ -24,28 +34,32 @@ const WorkflowEdge = memo(function WorkflowEdge({
   sourcePosition,
   targetPosition,
   style = {},
-  markerEnd,
+  animated,
   selected,
   data,
 }: EdgeProps) {
   const [isHovered, setIsHovered] = useState(false);
+  const [isEditingLabel, setIsEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState('');
   
   // Get handlers from context (stable reference, prevents edge remounts)
-  const { onDeleteEdge, onOpenPalette } = useEdgeContext();
+  const {
+    onDeleteEdge,
+    onOpenPalette,
+    onUpdateEdgeLabel,
+    pendingEdgeLabelEditId,
+    onConsumePendingEdgeLabelEdit,
+  } = useEdgeContext();
   
   // Type-safe data access
   const edgeData = data as WorkflowEdgeData | undefined;
   const edgeStyle = style as CSSProperties;
-  
-  // Determine edge type from data or handle positions using Position constants
-  const edgeType = edgeData?.edgeType || 
-    (sourcePosition === Position.Top || sourcePosition === Position.Bottom || 
-     targetPosition === Position.Top || targetPosition === Position.Bottom ? 'TB' : 'LR');
+  const edgeLabel = normalizeEdgeLabel(String(edgeData?.label ?? ''));
   
   // Check if this is a tunneled edge (from collapsed group)
   const isTunneled = edgeData?.isTunneled || false;
   
-  const [edgePath, labelX, labelY] = getBezierPath({
+  const [edgePath, labelX, labelY] = getRoundedStubPath({
     sourceX,
     sourceY,
     sourcePosition,
@@ -79,13 +93,20 @@ const WorkflowEdge = memo(function WorkflowEdge({
   }, [source, target]);
 
   // Enhanced edge style for hover and selected states
+  const tunnelDashPattern =
+    typeof edgeStyle.strokeDasharray === 'string' || typeof edgeStyle.strokeDasharray === 'number'
+      ? edgeStyle.strokeDasharray
+      : '5,5';
+  const shouldShowTunnelDash = isTunneled && !isHovered && !selected;
+  const shouldPauseAnimation = Boolean(animated && (isHovered || selected));
+
   const enhancedStyle: CSSProperties = {
     ...edgeStyle,
     stroke: isHovered || selected ? '#22d3ee' : (edgeStyle.stroke as string) || '#d4d4d8',
     strokeWidth: isHovered || selected ? 3 : (edgeStyle.strokeWidth as number) || 2,
     opacity: isHovered || selected ? 1 : 0.8,
-    // Apply dotted line for TB edges
-    strokeDasharray: edgeType === 'TB' ? '5,5' : undefined,
+    strokeDasharray: shouldShowTunnelDash ? tunnelDashPattern : undefined,
+    animation: shouldPauseAnimation ? 'none' : edgeStyle.animation,
   };
 
   // Unique marker IDs scoped to this edge to avoid cross-edge marker leakage
@@ -93,6 +114,38 @@ const WorkflowEdge = memo(function WorkflowEdge({
 
   // Dynamic marker colors that follow the edge hover/selected state
   const markerColor = enhancedStyle.stroke as string;
+
+  useEffect(() => {
+    setDraftLabel(edgeLabel ?? '');
+  }, [edgeLabel]);
+
+  useEffect(() => {
+    if (pendingEdgeLabelEditId !== id || isTunneled) return;
+    setDraftLabel(edgeLabel ?? '');
+    setIsEditingLabel(true);
+    onConsumePendingEdgeLabelEdit(id as string);
+  }, [edgeLabel, id, isTunneled, onConsumePendingEdgeLabelEdit, pendingEdgeLabelEditId]);
+
+  const commitEdgeLabel = useCallback((value: string) => {
+    const normalized = normalizeEdgeLabel(value);
+    onUpdateEdgeLabel(id as string, normalized ?? '');
+    setDraftLabel(normalized ?? '');
+    setIsEditingLabel(false);
+  }, [id, onUpdateEdgeLabel]);
+
+  // Visual-only nudge toward node interior so the overlay dot aligns with handle dots.
+  const sourceDotX =
+    sourcePosition === Position.Left
+      ? sourceX + SOURCE_DOT_ALIGNMENT_OFFSET
+      : sourcePosition === Position.Right
+        ? sourceX - SOURCE_DOT_ALIGNMENT_OFFSET
+        : sourceX;
+  const sourceDotY =
+    sourcePosition === Position.Top
+      ? sourceY + SOURCE_DOT_ALIGNMENT_OFFSET
+      : sourcePosition === Position.Bottom
+        ? sourceY - SOURCE_DOT_ALIGNMENT_OFFSET
+        : sourceY;
 
   return (
     <>
@@ -126,12 +179,14 @@ const WorkflowEdge = memo(function WorkflowEdge({
       </svg>
 
       {/* Wide invisible hit-area for mouse events — strokeWidth:20 gives ~10px either side.
-       * pointerEvents:'stroke' is required: SVG transparent strokes have no hit area by default,
-       * so without it the edge is only selectable near the center label. */}
-      <BaseEdge
-        path={edgePath}
-        markerEnd={undefined}
-        style={{ strokeWidth: 20, stroke: 'transparent', fill: 'none', pointerEvents: 'stroke' }}
+       * Use a plain path without .react-flow__edge-path class so global edge CSS cannot
+       * accidentally make this interaction layer visible. */}
+      <path
+        d={edgePath}
+        fill="none"
+        stroke="transparent"
+        strokeWidth={20}
+        pointerEvents="stroke"
         className="cursor-pointer"
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
@@ -158,21 +213,78 @@ const WorkflowEdge = memo(function WorkflowEdge({
         <div
           style={{
             position: 'absolute',
-            transform: `translate(-50%, -50%) translate(${sourceX - 2}px,${sourceY}px)`,
-            width: '6px',
-            height: '6px',
+            transform: `translate(-50%, -50%) translate(${sourceDotX}px,${sourceDotY}px)`,
+            width: `${SOURCE_DOT_SIZE_PX}px`,
+            height: `${SOURCE_DOT_SIZE_PX}px`,
             borderRadius: '50%',
             backgroundColor: markerColor,
             pointerEvents: 'none',
             zIndex: 99999,
           }}
         />
-        {/* Only show tools for non-tunneled edges */}
+        {(edgeLabel || (isEditingLabel && !isTunneled)) && (
+          <div
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY - 1}px)`,
+              pointerEvents: isTunneled ? 'none' : 'all',
+              zIndex: 10001,
+            }}
+            onDoubleClick={(event) => {
+              if (isTunneled) return;
+              event.stopPropagation();
+              setIsEditingLabel(true);
+            }}
+          >
+            {isEditingLabel && !isTunneled ? (
+              <input
+                autoFocus
+                className="h-6 min-w-[72px] max-w-[180px] rounded-md border px-2 text-xs outline-none"
+                style={{
+                  background: 'rgba(45, 50, 58, 0.72)',
+                  borderColor: 'rgba(129, 139, 152, 0.38)',
+                  color: '#c3cad3',
+                }}
+                value={draftLabel}
+                onChange={(event) => setDraftLabel(event.target.value)}
+                onBlur={() => commitEdgeLabel(draftLabel)}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commitEdgeLabel(draftLabel);
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setDraftLabel(edgeLabel ?? '');
+                    setIsEditingLabel(false);
+                  }
+                }}
+                maxLength={60}
+                aria-label="Edit edge label"
+              />
+            ) : (
+              <span
+                className={`inline-flex max-w-[220px] rounded-md border px-2 py-1 text-xs shadow-sm ${isTunneled ? 'cursor-default' : 'cursor-text'}`}
+                style={{
+                  background: 'rgba(45, 50, 58, 0.68)',
+                  borderColor: 'rgba(129, 139, 152, 0.34)',
+                  color: '#c3cad3',
+                }}
+                title={edgeLabel ?? undefined}
+              >
+                {edgeLabel}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Insert/Delete controls remain hidden on tunneled edges */}
         {!isTunneled && (
           <div
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+              transform: `translate(-50%, -50%) translate(${labelX}px,${edgeLabel ? labelY + 24 : labelY}px)`,
               width: '60px',
               height: '30px',
               display: 'flex',
@@ -187,40 +299,40 @@ const WorkflowEdge = memo(function WorkflowEdge({
             <div
               className={`flex gap-1 transition-opacity duration-200 ${isHovered || selected ? 'opacity-100' : 'opacity-0'}`}
             >
-            <button
-              className="flex items-center justify-center w-6 h-6 bg-gray-500 hover:bg-gray-700 text-white rounded transition-colors text-xs"
-              onClick={handlePlusClick}
-              title="Insert node"
-              aria-label="Insert node between connected nodes"
-            >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
+              <button
+                className="flex items-center justify-center w-6 h-6 bg-gray-500 hover:bg-gray-700 text-white rounded transition-colors text-xs"
+                onClick={handlePlusClick}
+                title="Insert node"
+                aria-label="Insert node between connected nodes"
               >
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-            <button
-              className="flex items-center justify-center w-6 h-6 bg-gray-500 hover:bg-gray-700 text-white rounded transition-colors text-xs"
-              onClick={handleDeleteClick}
-              title="Delete edge"
-              aria-label="Delete this connection"
-            >
-              <svg
-                width="10"
-                height="10"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              <button
+                className="flex items-center justify-center w-6 h-6 bg-gray-500 hover:bg-gray-700 text-white rounded transition-colors text-xs"
+                onClick={handleDeleteClick}
+                title="Delete edge"
+                aria-label="Delete this connection"
               >
-                <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14ZM10 11v6M14 11v6" />
-              </svg>
-            </button>
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14ZM10 11v6M14 11v6" />
+                </svg>
+              </button>
             </div>
           </div>
         )}

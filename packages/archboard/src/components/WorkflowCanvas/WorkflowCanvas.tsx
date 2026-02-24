@@ -15,6 +15,7 @@ import {
   Background,
   ReactFlowProvider,
   BackgroundVariant,
+  ConnectionMode,
   MarkerType,
   SelectionMode,
   NodeToolbar,
@@ -28,6 +29,7 @@ import { useSmartAutosave } from '../../utils/smartAutosave';
 import { autoLayoutNodes, getHierarchicalLayout, lockGroupChildrenPositions } from '../../utils/layout';
 import { EdgeContextProvider } from './EdgeContext';
 import { edgeTypes } from './edgeTypes';
+import WorkflowConnectionLine from './WorkflowConnectionLine';
 import NodePalette from './NodePalette';
 import ContextMenu from '../ContextMenu/ContextMenu';
 import { RenameDialog } from './RenameDialog';
@@ -38,6 +40,7 @@ import type { WorkflowCanvasRef, WorkflowJSON, NodeType, AppNode, AppEdge, Workf
 import { snapToGrid, GRID_SIZE } from '../../utils/grid';
 import { debugLog } from '../../utils/debugLog';
 import { mapLegacyTypeToCanonicalType } from '../../utils/nodeRegistry';
+import { inferEdgeTypeFromHandleIds } from '../../utils/edgeHandles';
 import { useConnectionValidation } from '../../hooks/useConnectionValidation';
 import { useDialogState } from '../../hooks/useDialogState';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
@@ -45,6 +48,8 @@ import { useContextMenuActions } from '../../hooks/useContextMenuActions';
 import { getAbsolutePosition } from '../../stores/modules/groupActions/utils';
 import {
   // Helper functions
+  alignConnectionToDragStart,
+  type ConnectStartHandle,
   getSnappedCanvasPosition,
 } from './helpers';
 import {
@@ -72,7 +77,7 @@ export interface WorkflowCanvasProps {
 const defaultEdgeOptions = {
   style: { stroke: '#d4d4d8', strokeWidth: 2 },
   markerEnd: { type: MarkerType.ArrowClosed, color: '#d4d4d8' },
-  zIndex: 10, // Set edges below regular nodes (z-index 2000) but above sticky notes (z-index 1)
+  zIndex: 150, // Above groups (z-index 100), below regular nodes (z-index 2000)
 };
 
 // Palette button styles - extracted to avoid creating new objects on each render
@@ -90,6 +95,10 @@ const PALETTE_BUTTON_HOVER_STYLES = {
   boxShadow: 'var(--dashboard-shadow-strong)',
 } as const;
 
+function inferEdgeTypeFromHandles(sourceHandle?: string | null, targetHandle?: string | null): 'LR' | 'TB' {
+  return inferEdgeTypeFromHandleIds(sourceHandle, targetHandle);
+}
+
 const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(
   ({ 
     projectId,
@@ -100,6 +109,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance<AppNode, AppEdge> | null>(null);
   const archboardScopeRef = useRef<HTMLDivElement>(null);
+  const connectStartRef = useRef<ConnectStartHandle>({ nodeId: null, handleId: null });
   const isDeletingRef = useRef(false); // Track deletion state
     
     // Use Zustand store as single source of truth for ReactFlow state
@@ -158,6 +168,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       expandAll,
       reduceAll,
       attachNodeToGroup,
+      pendingEdgeLabelEditId,
+      setPendingEdgeLabelEditId,
     } = useWorkflowStore();
 
     // Palette state
@@ -312,18 +324,24 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
 
     // Set/clear data-connecting attribute on the archboard scope div so CSS can
     // reveal the MagneticHandle CirclePlus icon on all handles while dragging.
-    const handleConnectStart = useCallback(() => {
+    const handleConnectStart = useCallback((_: unknown, params?: { nodeId?: string | null; handleId?: string | null }) => {
       archboardScopeRef.current?.setAttribute('data-connecting', 'true');
+      connectStartRef.current = {
+        nodeId: params?.nodeId ?? null,
+        handleId: params?.handleId ?? null,
+      };
     }, []);
 
     const handleConnectEnd = useCallback(() => {
       archboardScopeRef.current?.removeAttribute('data-connecting');
+      connectStartRef.current = { nodeId: null, handleId: null };
     }, []);
 
     // Handle connections between nodes - wraps store's onConnect with validation
     const handleConnect = useCallback(
       (params: Parameters<typeof onConnect>[0]) => {
-        const validation = validateConnection(params);
+        const directionAwareParams = alignConnectionToDragStart(params, connectStartRef.current);
+        const validation = validateConnection(directionAwareParams);
         
         if (!validation.isValid) {
           showErrorMessage(validation.errorMessage || 'Invalid connection');
@@ -333,9 +351,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         // Call store's onConnect - it handles edge creation and history
         // Pass validated edge type along with connection
         onConnect({
-          ...params,
+          ...directionAwareParams,
           type: validation.edgeType,
-        } as typeof params & { type?: string });
+        } as typeof directionAwareParams & { type?: string });
       },
       [onConnect, validateConnection, showErrorMessage]
     );
@@ -398,6 +416,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
               sourceHandle: 'bottom',  // Always specify handles
               targetHandle: 'top',
               type: 'default',
+              data: { edgeType: 'TB' },
             };
             
             addStoreEdge(newEdge);
@@ -438,6 +457,39 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       forceRemoveEdge(edgeId);
       saveToHistory();
     }, [edges, forceRemoveEdge, saveToHistory]);
+
+    const handleEdgeLabelUpdate = useCallback((edgeId: string, nextLabel: string) => {
+      const trimmed = nextLabel.trim();
+      const normalized = trimmed ? trimmed.slice(0, 60) : undefined;
+      let didUpdate = false;
+
+      setStoreEdges(
+        edges.map((edge) => {
+          if (edge.id !== edgeId) return edge;
+          const nextData = { ...(edge.data || {}) } as Record<string, unknown>;
+          const prevLabel = typeof nextData.label === 'string' ? nextData.label : undefined;
+          if (prevLabel === normalized) return edge;
+
+          if (normalized) {
+            nextData.label = normalized;
+          } else {
+            delete nextData.label;
+          }
+          didUpdate = true;
+          return { ...edge, data: nextData };
+        })
+      );
+
+      if (didUpdate) {
+        saveToHistory();
+      }
+    }, [edges, saveToHistory, setStoreEdges]);
+
+    const handleConsumePendingEdgeLabelEdit = useCallback((edgeId: string) => {
+      if (pendingEdgeLabelEditId === edgeId) {
+        setPendingEdgeLabelEditId(null);
+      }
+    }, [pendingEdgeLabelEditId, setPendingEdgeLabelEditId]);
 
     const handleNodeInsertionFromEdge = useCallback((nodeType: NodeType) => {
       if (!insertionEdge || !reactFlowInstance.current) return;
@@ -484,6 +536,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           type: MarkerType.ArrowClosed,
           color: '#d4d4d8',
         },
+        data: { edgeType: inferEdgeTypeFromHandles(edge.sourceHandle ?? undefined, null) },
       };
 
       const edgeFromNewNode: Edge = {
@@ -499,6 +552,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           type: MarkerType.ArrowClosed,
           color: '#d4d4d8',
         },
+        data: { edgeType: inferEdgeTypeFromHandles(null, edge.targetHandle ?? undefined) },
       };
 
       // Update state
@@ -548,6 +602,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             source: autoConnectSourceNodeId,
             target: newNodeId,
             type: 'default',
+            data: { edgeType: inferEdgeTypeFromHandles(undefined, undefined) },
           };
           
           addStoreEdge(newEdge);
@@ -586,8 +641,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           lrCount++;
         } else {
           // Fallback: determine from handle positions
-          const isVertical = edge.sourceHandle === 'top' || edge.sourceHandle === 'bottom' ||
-                            edge.targetHandle === 'top' || edge.targetHandle === 'bottom';
+          const isVertical =
+            inferEdgeTypeFromHandles(edge.sourceHandle ?? undefined, edge.targetHandle ?? undefined) === 'TB';
           if (isVertical) {
             tbCount++;
           } else {
@@ -1110,6 +1165,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       <EdgeContextProvider 
         onDeleteEdge={handleEdgeDelete} 
         onOpenPalette={handleEdgePaletteOpen}
+        onUpdateEdgeLabel={handleEdgeLabelUpdate}
+        pendingEdgeLabelEditId={pendingEdgeLabelEditId}
+        onConsumePendingEdgeLabelEdit={handleConsumePendingEdgeLabelEdit}
       >
       <div 
         ref={archboardScopeRef}
@@ -1173,6 +1231,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             onConnect={handleConnect}
             onConnectStart={handleConnectStart}
             onConnectEnd={handleConnectEnd}
+            connectionMode={ConnectionMode.Loose}
+            connectionLineComponent={WorkflowConnectionLine}
             connectionRadius={20}
             onInit={onInit}
             onDrop={onDrop}

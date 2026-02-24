@@ -46,6 +46,9 @@ Focus areas: normalization, edge validation, node registry, group attachment, gr
 | [x] | Normalization | unit | src/utils/workflowNormalization.test.ts | export/import round-trip stability | `npm test` | Active |
 | [x] | Normalization | unit | src/utils/workflowNormalization.test.ts | hidden nodes/edges exclusion | `npm test` | Active |
 | [x] | Normalization | unit | src/utils/workflowNormalization.test.ts | meta canvas zoom/pan defaults | `npm test` | Active |
+| [x] | Normalization | unit | src/utils/workflowNormalization.test.ts | connection labels are preserved/trimmed/capped and empty labels dropped | `npm test` | Active |
+| [x] | Normalization | unit | src/utils/workflowNormalization.test.ts | legacy edge labels migrate into connections map labels | `npm test` | Active |
+| [x] | Normalization | unit | src/utils/workflowNormalization.test.ts | hidden edge labels are preserved during normalization | `npm test` | Active |
 
 ---
 
@@ -57,7 +60,9 @@ Focus areas: normalization, edge validation, node registry, group attachment, gr
 | [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | removes edge whose target node doesn't exist | `npm test` | Active |
 | [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | removes edge with invalid sourceHandle | `npm test` | Active |
 | [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | removes edge with invalid targetHandle | `npm test` | Active |
-| [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | removes edge with wrong handle direction (top/left as source) | `npm test` | Active |
+| [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | accepts reverse horizontal direction (`left -> right`) | `npm test` | Active |
+| [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | accepts reverse vertical direction (`top -> bottom`) | `npm test` | Active |
+| [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | removes mixed-axis handle pairs (`left -> top`) | `npm test` | Active |
 | [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | valid edge passes through unchanged | `npm test` | Active |
 | [x] | Edge validation | unit | src/utils/edgeValidation.test.ts | batch of mixed edges — only valid ones kept | `npm test` | Active |
 
@@ -129,6 +134,7 @@ Focus areas: normalization, edge validation, node registry, group attachment, gr
 | [x] | Group attachment | store | src/stores/modules/groupActions/nodeAttachment.test.ts | attachNodeToGroup sets parentId and adjusts position | `npm test` | Active |
 | [x] | Group attachment | store | src/stores/modules/groupActions/nodeAttachment.test.ts | attachNodeToGroup does not create parentId cycle | `npm test` | Active |
 | [x] | Group attachment | store | src/stores/modules/groupActions/nodeAttachment.test.ts | detachNodeFromGroup restores absolute position | `npm test` | Active |
+| [x] | Group collapse | store | src/stores/modules/groupActions/groupCollapse.test.ts | tunnel edges preserve reverse handles across collapse/expand | `npm test` | Active |
 | [x] | Group utils | store | src/stores/modules/groupActions/utils.test.ts | hierarchical sort orders parents before children | `npm test` | Active |
 | [x] | Group utils | store | src/stores/modules/groupActions/utils.test.ts | getAbsolutePosition accumulates parent offsets | `npm test` | Active |
 | [x] | Group utils | store | src/stores/modules/groupActions/utils.test.ts | resolveNodeSize falls back to defaults | `npm test` | Active |
@@ -142,12 +148,42 @@ Focus areas: normalization, edge validation, node registry, group attachment, gr
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | addNode / removeNode mutate nodes list | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | addEdge / removeEdge / forceRemoveEdge | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | onConnect prevents duplicate edges | `npm test` | Active |
+| [x] | Workflow store | store | src/stores/workflowStore.test.ts | onConnect preserves reverse horizontal and vertical handles | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | undo/redo history cycle | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | export/import round-trip keeps structure | `npm test` | Active |
+| [x] | Workflow store | store | src/stores/workflowStore.test.ts | edge labels survive import/export round-trip | `npm test` | Active |
+| [x] | Workflow store | store | src/stores/workflowStore.test.ts | onConnect creates unlabeled edge by default | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | collapseGroup / expandGroup toggle hidden state | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | sticky note CRUD | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | isDirty flag raised on mutation | `npm test` | Active |
 | [x] | Workflow store | store | src/stores/workflowStore.test.ts | addNodeAndConnect creates node + edge atomically | `npm test` | Active |
+
+---
+
+### Workflow Serialization Modules (`src/stores/modules/`)
+
+| Status | Area | Layer | File/Path | Scenario | Command | Notes |
+|---|---|---|---|---|---|---|
+| [x] | Workflow actions | store | src/stores/modules/workflowActions.test.ts | import/export keeps reverse handles and writes flat `connections[sourceId][]` schema (no LR/TB buckets) | `npm test` | Active |
+| [x] | Clipboard actions | store | src/stores/modules/clipboardActions.test.ts | copy/paste preserves reverse edge handles with flat connections schema | `npm test` | Active |
+
+---
+
+### Workflow Edge Component (`src/components/WorkflowCanvas/WorkflowEdge.tsx`)
+
+| Status | Area | Layer | File/Path | Scenario | Command | Notes |
+|---|---|---|---|---|---|---|
+| [x] | Edge labels | component | src/components/WorkflowCanvas/WorkflowEdge.test.tsx | label chip visible for non-empty labels and hidden for empty | `npm test` | Active |
+| [x] | Edge labels | component | src/components/WorkflowCanvas/WorkflowEdge.test.tsx | inline editing supports Enter, Escape, and blur commit behavior | `npm test` | Active |
+| [x] | Edge controls | component | src/components/WorkflowCanvas/WorkflowEdge.test.tsx | insert/delete edge controls remain present with label chip | `npm test` | Active |
+
+---
+
+### Workflow Canvas Helpers (`src/components/WorkflowCanvas/helpers/`)
+
+| Status | Area | Layer | File/Path | Scenario | Command | Notes |
+|---|---|---|---|---|---|---|
+| [x] | Connection helpers | unit | src/components/WorkflowCanvas/helpers/connectionHelpers.test.ts | connection direction follows drag-start handle when RF normalizes source/target | `npm test` | Active |
 
 ---
 

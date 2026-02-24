@@ -147,21 +147,38 @@ describe('workflowNormalization', () => {
                         { id: 'b', position: { x: 100, y: 0 }, data: { label: 'b' } },
                     ],
                     connections: {
-                        a: {
-                            LR: [{ 'dest-node': 'b', type: 'LR', index: 0 }],
-                        },
+                        a: [{ 'dest-node': 'b', index: 0 }],
                     },
                 };
                 const result = normalizeWorkflowJSON(input);
                 expect(Object.keys(result.connections)).toContain('a');
-                expect(result.connections.a.LR).toHaveLength(1);
-                expect(result.connections.a.LR![0]['dest-node']).toBe('b');
+                expect(result.connections.a).toHaveLength(1);
+                expect(result.connections.a[0]['dest-node']).toBe('b');
+            });
+
+            it('should normalise legacy LR/TB buckets into flat entries', () => {
+                const input = {
+                    connections: {
+                        a: {
+                            LR: [{ 'dest-node': 'b', index: 0 }],
+                            TB: [{ 'dest-node': 'c', index: 1 }],
+                        },
+                    },
+                };
+                const result = normalizeWorkflowJSON(input as any);
+                expect(result.connections.a).toHaveLength(2);
+                expect(result.connections.a[0].sourceHandle).toBe('right');
+                expect(result.connections.a[0].targetHandle).toBe('left');
+                expect(result.connections.a[1].sourceHandle).toBe('bottom');
+                expect(result.connections.a[1].targetHandle).toBe('top');
+                expect(result.connections.a[0].type).toBeUndefined();
+                expect(result.connections.a[1].type).toBeUndefined();
             });
 
             it('should drop connection entries with missing dest-node', () => {
                 const input = {
                     connections: {
-                        a: { LR: [{ type: 'LR', index: 0 }] }, // no dest-node
+                        a: [{ index: 0 }], // no dest-node
                     },
                 };
                 const result = normalizeWorkflowJSON(input);
@@ -169,43 +186,58 @@ describe('workflowNormalization', () => {
                 expect(result.connections).toEqual({});
             });
 
-            it('should default connection type to the bucket type when type is unexpected', () => {
-                const input = {
-                    connections: {
-                        a: {
-                            LR: [{ 'dest-node': 'b', type: 'INVALD' as any, index: 0 }],
-                        },
-                    },
-                };
-                const result = normalizeWorkflowJSON(input);
-                expect(result.connections.a.LR![0].type).toBe('LR');
-            });
-
             it('should preserve sourceHandle and targetHandle when present', () => {
                 const input = {
                     connections: {
-                        a: {
-                            TB: [{ 'dest-node': 'b', type: 'TB', index: 0, sourceHandle: 'bottom', targetHandle: 'top' }],
-                        },
+                        a: [{ 'dest-node': 'b', index: 0, sourceHandle: 'bottom', targetHandle: 'top' }],
                     },
                 };
-                const conn = normalizeWorkflowJSON(input).connections.a.TB![0];
+                const conn = normalizeWorkflowJSON(input).connections.a[0];
                 expect(conn.sourceHandle).toBe('bottom');
                 expect(conn.targetHandle).toBe('top');
+            });
+
+            it('should preserve a valid connection label', () => {
+                const input = {
+                    connections: {
+                        a: [{ 'dest-node': 'b', index: 0, label: 'Sends data to' }],
+                    },
+                };
+                const conn = normalizeWorkflowJSON(input).connections.a[0];
+                expect(conn.label).toBe('Sends data to');
+            });
+
+            it('should trim and cap connection labels to 60 chars', () => {
+                const longLabel = 'x'.repeat(100);
+                const input = {
+                    connections: {
+                        a: [{ 'dest-node': 'b', index: 0, label: `  ${longLabel}  ` }],
+                    },
+                };
+                const conn = normalizeWorkflowJSON(input).connections.a[0];
+                expect(conn.label).toBe('x'.repeat(60));
+            });
+
+            it('should drop empty connection labels after trim', () => {
+                const input = {
+                    connections: {
+                        a: [{ 'dest-node': 'b', index: 0, label: '   ' }],
+                    },
+                };
+                const conn = normalizeWorkflowJSON(input).connections.a[0];
+                expect(conn.label).toBeUndefined();
             });
 
             it('should fall back index to position-in-array when index is invalid', () => {
                 const input = {
                     connections: {
-                        a: {
-                            LR: [
-                                { 'dest-node': 'b', type: 'LR', index: -5 }, // negative → fallback 0
-                                { 'dest-node': 'c', type: 'LR', index: NaN }, // NaN → fallback 1
-                            ],
-                        },
+                        a: [
+                            { 'dest-node': 'b', index: -5 }, // negative fallback 0
+                            { 'dest-node': 'c', index: NaN }, // NaN fallback 1
+                        ],
                     },
                 };
-                const arr = normalizeWorkflowJSON(input).connections.a.LR!;
+                const arr = normalizeWorkflowJSON(input).connections.a;
                 expect(arr[0].index).toBe(0);
                 expect(arr[1].index).toBe(1);
             });
@@ -225,8 +257,8 @@ describe('workflowNormalization', () => {
                 };
                 const result = normalizeWorkflowJSON(input);
                 expect(result.connections.a).toBeDefined();
-                expect(result.connections.a.LR).toHaveLength(1);
-                expect(result.connections.a.LR![0]['dest-node']).toBe('b');
+                expect(result.connections.a).toHaveLength(1);
+                expect(result.connections.a[0]['dest-node']).toBe('b');
             });
 
             it('should infer TB edge type from vertical handles', () => {
@@ -236,7 +268,21 @@ describe('workflowNormalization', () => {
                     ],
                 };
                 const result = normalizeWorkflowJSON(input);
-                expect(result.connections.a.TB).toHaveLength(1);
+                expect(result.connections.a).toHaveLength(1);
+                expect(result.connections.a[0].sourceHandle).toBe('bottom');
+                expect(result.connections.a[0].targetHandle).toBe('top');
+            });
+
+            it('should infer TB edge type from normalized reverse vertical handles', () => {
+                const input = {
+                    edges: [
+                        { source: 'a', target: 'b', sourceHandle: 'top-source', targetHandle: 'bottom-target' },
+                    ],
+                };
+                const result = normalizeWorkflowJSON(input);
+                expect(result.connections.a).toHaveLength(1);
+                expect(result.connections.a[0].sourceHandle).toBe('top-source');
+                expect(result.connections.a[0].targetHandle).toBe('bottom-target');
             });
 
             it('should infer LR edge type when no vertical handles', () => {
@@ -246,7 +292,21 @@ describe('workflowNormalization', () => {
                     ],
                 };
                 const result = normalizeWorkflowJSON(input);
-                expect(result.connections.a.LR).toHaveLength(1);
+                expect(result.connections.a).toHaveLength(1);
+                expect(result.connections.a[0].sourceHandle).toBe('right');
+                expect(result.connections.a[0].targetHandle).toBe('left');
+            });
+
+            it('should infer LR edge type from normalized reverse horizontal handles', () => {
+                const input = {
+                    edges: [
+                        { source: 'a', target: 'b', sourceHandle: 'left-source', targetHandle: 'right-target' },
+                    ],
+                };
+                const result = normalizeWorkflowJSON(input);
+                expect(result.connections.a).toHaveLength(1);
+                expect(result.connections.a[0].sourceHandle).toBe('left-source');
+                expect(result.connections.a[0].targetHandle).toBe('right-target');
             });
 
             it('should read edge type from data.edgeType if present', () => {
@@ -256,7 +316,18 @@ describe('workflowNormalization', () => {
                     ],
                 };
                 const result = normalizeWorkflowJSON(input);
-                expect(result.connections.a.TB).toBeDefined();
+                expect(result.connections.a[0].sourceHandle).toBe('bottom');
+                expect(result.connections.a[0].targetHandle).toBe('top');
+            });
+
+            it('should migrate legacy edge label into connections map', () => {
+                const input = {
+                    edges: [
+                        { source: 'a', target: 'b', data: { edgeType: 'LR', label: '  API call  ' } },
+                    ],
+                };
+                const result = normalizeWorkflowJSON(input);
+                expect(result.connections.a[0].label).toBe('API call');
             });
 
             it('should deduplicate legacy edges with the same key', () => {
@@ -267,13 +338,13 @@ describe('workflowNormalization', () => {
                     ],
                 };
                 const result = normalizeWorkflowJSON(input);
-                expect(result.connections.a.LR).toHaveLength(1);
+                expect(result.connections.a).toHaveLength(1);
             });
 
             it('should NOT fall back to legacy edges when connections map is already populated', () => {
                 const input = {
                     connections: {
-                        a: { LR: [{ 'dest-node': 'b', type: 'LR', index: 0 }] },
+                        a: [{ 'dest-node': 'b', index: 0 }],
                     },
                     edges: [
                         { source: 'x', target: 'y', type: 'LR' }, // should be ignored
@@ -281,7 +352,7 @@ describe('workflowNormalization', () => {
                 };
                 const result = normalizeWorkflowJSON(input);
                 // Only connection from the map
-                expect(result.connections.a.LR).toHaveLength(1);
+                expect(result.connections.a).toHaveLength(1);
                 expect(result.connections.x).toBeUndefined();
             });
 
@@ -440,6 +511,15 @@ describe('workflowNormalization', () => {
                 expect(normalizeWorkflowJSON(input).hiddenEdges!.g1[0].type).toBe('TB');
             });
 
+            it('should preserve hidden edge label with trim', () => {
+                const input = {
+                    hiddenEdges: {
+                        g1: [{ source: 'a', target: 'b', id: 'he1', type: 'TB', label: '  tunnel  ' }],
+                    },
+                };
+                expect(normalizeWorkflowJSON(input).hiddenEdges!.g1[0].label).toBe('tunnel');
+            });
+
             it('should omit hiddenEdges when there are no valid entries', () => {
                 const input = {
                     hiddenEdges: {
@@ -470,7 +550,7 @@ describe('workflowNormalization', () => {
                         { id: 'b', type: 'container', position: { x: 100, y: 200 }, data: { label: 'B' } },
                     ],
                     connections: {
-                        a: { LR: [{ 'dest-node': 'b', type: 'LR', index: 0 }] },
+                        a: [{ 'dest-node': 'b', index: 0, sourceHandle: 'right', targetHandle: 'left' }],
                     },
                     stickyNotes: [{ id: 's1', position: { x: 5, y: 5 }, text: 'note' }],
                     meta: { canvas: { zoom: 0.8, pan: { x: 50, y: 30 } } },

@@ -3,6 +3,28 @@ import { COLLAPSED_NODE_HEIGHT, COLLAPSED_NODE_WIDTH } from '../../../constants/
 import { GROUP_PADDING } from '../../../constants/canvas';
 import type { WorkflowStateForGroups } from './types';
 import { getNodeSize } from './utils';
+import {
+  inferEdgeTypeFromHandleIds,
+  normalizeSourceHandleId,
+  normalizeTargetHandleId,
+} from '../../../utils/edgeHandles';
+
+function inferEdgeAxis(
+  sourceHandle?: string | null,
+  targetHandle?: string | null,
+  edgeType?: unknown
+): 'LR' | 'TB' {
+  if (edgeType === 'LR' || edgeType === 'TB') return edgeType;
+  return inferEdgeTypeFromHandleIds(sourceHandle, targetHandle);
+}
+
+function getDefaultSourceHandle(edgeAxis: 'LR' | 'TB'): string {
+  return edgeAxis === 'TB' ? 'bottom' : 'right';
+}
+
+function getDefaultTargetHandle(edgeAxis: 'LR' | 'TB'): string {
+  return edgeAxis === 'TB' ? 'top' : 'left';
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createGroupCollapseActions = (set: any, get: any) => ({
@@ -58,12 +80,19 @@ export const createGroupCollapseActions = (set: any, get: any) => ({
         .map((edge: any) => {
           if (tunnelEdges.includes(edge)) {
             const sourceIsInGroup = descendantIds.includes(edge.source);
+            const edgeAxis = inferEdgeAxis(
+              edge.sourceHandle,
+              edge.targetHandle,
+              edge.data?.edgeType
+            );
             return {
               ...edge,
               source: sourceIsInGroup ? groupId : edge.source,
               target: sourceIsInGroup ? edge.target : groupId,
-              sourceHandle: sourceIsInGroup ? 'right' : edge.sourceHandle,
-              targetHandle: sourceIsInGroup ? edge.targetHandle : 'left',
+              sourceHandle:
+                normalizeSourceHandleId(edge.sourceHandle) || getDefaultSourceHandle(edgeAxis),
+              targetHandle:
+                normalizeTargetHandleId(edge.targetHandle) || getDefaultTargetHandle(edgeAxis),
               selectable: false,
               animated: true,
               style: {
@@ -198,8 +227,12 @@ export const createGroupCollapseActions = (set: any, get: any) => ({
             ...edge,
             source: edge.data.originalSource as string,
             target: edge.data.originalTarget as string,
-            sourceHandle: edge.data.originalSourceHandle as string,
-            targetHandle: edge.data.originalTargetHandle as string,
+            sourceHandle:
+              normalizeSourceHandleId(edge.data.originalSourceHandle as string) ||
+              (edge.data.originalSourceHandle as string),
+            targetHandle:
+              normalizeTargetHandleId(edge.data.originalTargetHandle as string) ||
+              (edge.data.originalTargetHandle as string),
             selectable: true,
             animated: false,
             style: edge.data.originalStyle || edge.style,

@@ -104,6 +104,9 @@ ArchBoard is integrated into `Krum-ui` as an internal workspace package and expo
   - `arch_canvas_version` (`INTEGER`)
 - Save uses optimistic concurrency with `base_version`.
 - Conflict behavior is `409 version_conflict` with exactly one client retry.
+- Edge labels are persisted in `arch_canvas_data.connections.<source>[].label` (optional, trimmed, max 60 chars).
+- Connections are persisted as a flat list per source node (`connections[sourceId] = ConnectionEntry[]`), without `LR/TB` buckets or per-entry `type`.
+- Edge direction is preserved by handles per axis (LR supports `right->left`, `left->right`, `right->right`, and `left->left`; TB supports `bottom->top` and `top->bottom`).
 
 ### Styling Guardrails
 - ReactFlow overrides are scoped under `.archboard-scope`.

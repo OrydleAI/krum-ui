@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
-import { Handle, Position } from '@xyflow/react';
+import { Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { getNodeType } from '../../utils/nodeRegistry';
@@ -259,11 +259,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         aria-selected={selected}
       >
         <MagneticHandle
+          type="source"
+          position={Position.Top}
+          id="top-source"
+          className={styles.handle}
+          aria-label={`Top output handle for ${data.label}`}
+        />
+        <MagneticHandle
           type="target"
           position={Position.Top}
           id="top"
           className={styles.handle}
           aria-label={`Top input handle for ${data.label}`}
+        />
+        <MagneticHandle
+          type="source"
+          position={Position.Left}
+          id="left-source"
+          className={styles.handle}
+          aria-label={`Left output handle for ${data.label}`}
         />
         <MagneticHandle
           type="target"
@@ -303,11 +317,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           )}
         </div>
         <MagneticHandle
+          type="target"
+          position={Position.Right}
+          id="right-target"
+          className={styles.handle}
+          aria-label={`Right input handle for ${data.label}`}
+        />
+        <MagneticHandle
           type="source"
           position={Position.Right}
           id="right"
           className={styles.handle}
           aria-label={`Right output handle for ${data.label}`}
+        />
+        <MagneticHandle
+          type="target"
+          position={Position.Bottom}
+          id="bottom-target"
+          className={styles.handle}
+          aria-label={`Bottom input handle for ${data.label}`}
         />
         <MagneticHandle
           type="source"
@@ -366,11 +394,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           )}
         </div>
         <MagneticHandle
+          type="source"
+          position={Position.Top}
+          id="top-source"
+          className={styles.handle}
+          aria-label={`Top output handle for ${data.label}`}
+        />
+        <MagneticHandle
           type="target"
           position={Position.Top}
           id="top"
           className={styles.handle}
           aria-label={`Top input handle for ${data.label}`}
+        />
+        <MagneticHandle
+          type="source"
+          position={Position.Left}
+          id="left-source"
+          className={styles.handle}
+          aria-label={`Left output handle for ${data.label}`}
         />
         <MagneticHandle
           type="target"
@@ -380,11 +422,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           aria-label={`Left input handle for ${data.label}`}
         />
         <MagneticHandle
+          type="target"
+          position={Position.Right}
+          id="right-target"
+          className={styles.handle}
+          aria-label={`Right input handle for ${data.label}`}
+        />
+        <MagneticHandle
           type="source"
           position={Position.Right}
           id="right"
           className={styles.handle}
           aria-label={`Right output handle for ${data.label}`}
+        />
+        <MagneticHandle
+          type="target"
+          position={Position.Bottom}
+          id="bottom-target"
+          className={styles.handle}
+          aria-label={`Bottom input handle for ${data.label}`}
         />
         <MagneticHandle
           type="source"
@@ -419,11 +475,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
       aria-selected={selected}
     >
       <MagneticHandle
+        type="source"
+        position={Position.Top}
+        id="top-source"
+        className={styles.handle}
+        aria-label={`Top output handle for ${data.label}`}
+      />
+      <MagneticHandle
         type="target"
         position={Position.Top}
         id="top"
         className={styles.handle}
         aria-label={`Top input handle for ${data.label}`}
+      />
+      <MagneticHandle
+        type="source"
+        position={Position.Left}
+        id="left-source"
+        className={styles.handle}
+        aria-label={`Left output handle for ${data.label}`}
       />
       <MagneticHandle
         type="target"
@@ -458,11 +528,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         )}
       </div>
       <MagneticHandle
+        type="target"
+        position={Position.Right}
+        id="right-target"
+        className={styles.handle}
+        aria-label={`Right input handle for ${data.label}`}
+      />
+      <MagneticHandle
         type="source"
         position={Position.Right}
         id="right"
         className={styles.handle}
         aria-label={`Right output handle for ${data.label}`}
+      />
+      <MagneticHandle
+        type="target"
+        position={Position.Bottom}
+        id="bottom-target"
+        className={styles.handle}
+        aria-label={`Bottom input handle for ${data.label}`}
       />
       <MagneticHandle
         type="source"

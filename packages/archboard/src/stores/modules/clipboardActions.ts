@@ -1,6 +1,12 @@
 import type { Node, Edge } from '@xyflow/react';
 import { MarkerType } from '@xyflow/react';
 import type { StickyNote, ClipboardData, ConnectionsMap } from '../../types/workflow';
+import {
+  inferEdgeTypeFromHandleIds,
+  normalizeSourceHandleId,
+  normalizeTargetHandleId,
+  toConnectionMapHandleId,
+} from '../../utils/edgeHandles';
 
 // Define local interfaces for clipboard operations
 // Store state interface needed for clipboard operations
@@ -15,9 +21,17 @@ interface ClipboardState {
   isDirty: boolean;
 }
 
+function normalizeEdgeLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, 60);
+}
+
 // Helper function for connection format conversion - ALWAYS uses node IDs
 const edgesToConnectionsMap = (edges: Edge[], nodes: Node[]): ConnectionsMap => {
   const connectionsMap: ConnectionsMap = {};
+  const seenConnections = new Set<string>();
   const nodeIdSet = new Set(nodes.map(n => n.id));
   
   edges.forEach(edge => {
@@ -27,50 +41,23 @@ const edgesToConnectionsMap = (edges: Edge[], nodes: Node[]): ConnectionsMap => 
     // ALWAYS use node IDs - never labels
     const sourceId = edge.source;
     const targetId = edge.target;
+    const connectionKey = `${sourceId}|${targetId}`;
+    if (seenConnections.has(connectionKey)) return;
+    seenConnections.add(connectionKey);
     
     if (!connectionsMap[sourceId]) {
-      connectionsMap[sourceId] = {};
+      connectionsMap[sourceId] = [];
     }
-    
-    // Determine connection type based on handles
-    const isLR = edge.sourceHandle === 'right' && edge.targetHandle === 'left';
-    const isTB = edge.sourceHandle === 'bottom' && edge.targetHandle === 'top';
-    
-    if (isLR) {
-      if (!connectionsMap[sourceId].LR) {
-        connectionsMap[sourceId].LR = [];
-      }
-      connectionsMap[sourceId].LR!.push({
-        'dest-node': targetId,
-        type: 'LR' as const,
-        index: connectionsMap[sourceId].LR!.length,
-        sourceHandle: edge.sourceHandle || undefined,
-        targetHandle: edge.targetHandle || undefined,
-      });
-    } else if (isTB) {
-      if (!connectionsMap[sourceId].TB) {
-        connectionsMap[sourceId].TB = [];
-      }
-      connectionsMap[sourceId].TB!.push({
-        'dest-node': targetId,
-        type: 'TB' as const,
-        index: connectionsMap[sourceId].TB!.length,
-        sourceHandle: edge.sourceHandle || undefined,
-        targetHandle: edge.targetHandle || undefined,
-      });
-    }
+
+    connectionsMap[sourceId].push({
+      'dest-node': targetId,
+      index: connectionsMap[sourceId].length,
+      sourceHandle: toConnectionMapHandleId(edge.sourceHandle),
+      targetHandle: toConnectionMapHandleId(edge.targetHandle),
+      label: normalizeEdgeLabel(edge.data?.label),
+    });
   });
-  
-  // Clean up empty connection groups
-  Object.values(connectionsMap).forEach(nodeConnections => {
-    if (nodeConnections.LR && nodeConnections.LR.length === 0) {
-      delete nodeConnections.LR;
-    }
-    if (nodeConnections.TB && nodeConnections.TB.length === 0) {
-      delete nodeConnections.TB;
-    }
-  });
-  
+
   return connectionsMap;
 };
 
@@ -255,59 +242,43 @@ export const createClipboardActions = (set: any, get: any) => ({
     
     // Create new edges with updated node references (using ID-based connections map)
     Object.entries(state.clipboard.connections).forEach(([sourceId, connections]) => {
+      if (!Array.isArray(connections)) return;
+
       // Use idMap to find the new ID for the source node
       const newSourceId = idMap.get(sourceId);
       const newSourceNode = newSourceId ? newNodes.find(n => n.id === newSourceId) : undefined;
       
       if (!newSourceNode) return;
-      
-      // Process LR connections
-      if (connections.LR) {
-        connections.LR.forEach((connection) => {
-          const newTargetId = idMap.get(connection['dest-node']);
-          const newTargetNode = newTargetId ? newNodes.find(n => n.id === newTargetId) : undefined;
-          
-          if (newTargetNode) {
-            const newEdge: Edge = {
-              id: `edge_${Date.now()}_${Math.random()}`,
-              source: newSourceNode.id,
-              target: newTargetNode.id,
-              sourceHandle: connection.sourceHandle || 'right',
-              targetHandle: connection.targetHandle || 'left',
-              type: 'default',
-              animated: false,
-              style: { stroke: '#b1b1b7', strokeWidth: 2 },
-              markerEnd: { type: MarkerType.Arrow, color: '#b1b1b7' },
-              data: { edgeType: 'LR' }
-            };
-            newEdges.push(newEdge);
+
+      connections.forEach((connection) => {
+        const newTargetId = idMap.get(connection['dest-node']);
+        const newTargetNode = newTargetId ? newNodes.find(n => n.id === newTargetId) : undefined;
+        const label = normalizeEdgeLabel(connection.label);
+
+        if (!newTargetNode) return;
+
+        const edgeType =
+          connection.type || inferEdgeTypeFromHandleIds(connection.sourceHandle, connection.targetHandle);
+        const fallbackSource = edgeType === 'TB' ? 'bottom' : 'right';
+        const fallbackTarget = edgeType === 'TB' ? 'top' : 'left';
+
+        const newEdge: Edge = {
+          id: `edge_${Date.now()}_${Math.random()}`,
+          source: newSourceNode.id,
+          target: newTargetNode.id,
+          sourceHandle: normalizeSourceHandleId(connection.sourceHandle) || fallbackSource,
+          targetHandle: normalizeTargetHandleId(connection.targetHandle) || fallbackTarget,
+          type: 'default',
+          animated: false,
+          style: { stroke: '#b1b1b7', strokeWidth: 2 },
+          markerEnd: { type: MarkerType.Arrow, color: '#b1b1b7' },
+          data: {
+            edgeType,
+            ...(label ? { label } : {}),
           }
-        });
-      }
-      
-      // Process TB connections
-      if (connections.TB) {
-        connections.TB.forEach((connection) => {
-          const newTargetId = idMap.get(connection['dest-node']);
-          const newTargetNode = newTargetId ? newNodes.find(n => n.id === newTargetId) : undefined;
-          
-          if (newTargetNode) {
-            const newEdge: Edge = {
-              id: `edge_${Date.now()}_${Math.random()}`,
-              source: newSourceNode.id,
-              target: newTargetNode.id,
-              sourceHandle: connection.sourceHandle || 'bottom',
-              targetHandle: connection.targetHandle || 'top',
-              type: 'default',
-              animated: false,
-              style: { stroke: '#b1b1b7', strokeWidth: 2 },
-              markerEnd: { type: MarkerType.Arrow, color: '#b1b1b7' },
-              data: { edgeType: 'TB' }
-            };
-            newEdges.push(newEdge);
-          }
-        });
-      }
+        };
+        newEdges.push(newEdge);
+      });
     });
 
     // Create new sticky notes with new IDs
@@ -406,7 +377,12 @@ export const createClipboardActions = (set: any, get: any) => ({
           source: newSourceNode.id,
           target: newTargetNode.id,
           sourceHandle: edge.sourceHandle,
-          targetHandle: edge.targetHandle
+          targetHandle: edge.targetHandle,
+          type: edge.type,
+          animated: edge.animated,
+          style: edge.style ? { ...edge.style } : undefined,
+          markerEnd: edge.markerEnd ? { ...edge.markerEnd } : undefined,
+          data: edge.data ? { ...edge.data, label: normalizeEdgeLabel(edge.data.label) } : undefined,
         };
         
         newEdges.push(newEdge);

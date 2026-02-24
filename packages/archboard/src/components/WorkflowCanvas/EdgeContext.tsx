@@ -7,6 +7,9 @@ import { createContext, useContext, type ReactNode } from 'react';
 interface EdgeContextValue {
   onDeleteEdge: (edgeId: string) => void;
   onOpenPalette: (edgeId: string, position: { x: number; y: number }) => void;
+  onUpdateEdgeLabel: (edgeId: string, nextLabel: string) => void;
+  pendingEdgeLabelEditId: string | null;
+  onConsumePendingEdgeLabelEdit: (edgeId: string) => void;
 }
 
 const EdgeContext = createContext<EdgeContextValue | null>(null);
@@ -23,15 +26,29 @@ interface EdgeContextProviderProps {
   children: ReactNode;
   onDeleteEdge: (edgeId: string) => void;
   onOpenPalette: (edgeId: string, position: { x: number; y: number }) => void;
+  onUpdateEdgeLabel: (edgeId: string, nextLabel: string) => void;
+  pendingEdgeLabelEditId: string | null;
+  onConsumePendingEdgeLabelEdit: (edgeId: string) => void;
 }
 
 export function EdgeContextProvider({ 
   children, 
   onDeleteEdge, 
-  onOpenPalette 
+  onOpenPalette,
+  onUpdateEdgeLabel,
+  pendingEdgeLabelEditId,
+  onConsumePendingEdgeLabelEdit,
 }: EdgeContextProviderProps) {
   return (
-    <EdgeContext.Provider value={{ onDeleteEdge, onOpenPalette }}>
+    <EdgeContext.Provider
+      value={{
+        onDeleteEdge,
+        onOpenPalette,
+        onUpdateEdgeLabel,
+        pendingEdgeLabelEditId,
+        onConsumePendingEdgeLabelEdit,
+      }}
+    >
       {children}
     </EdgeContext.Provider>
   );

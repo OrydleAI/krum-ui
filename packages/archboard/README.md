@@ -19,3 +19,24 @@ Render the canvas inside an `archboard-scope` container (the component root also
 ```
 
 `ArchWorkflowCanvas` is intentionally API-agnostic. The host app is responsible for loading project data and calling `importWorkflow` via ref when needed.
+
+## Workflow JSON Connections
+
+Archboard persists connections as a flat list per source node:
+
+```json
+{
+  "connections": {
+    "source-node-id": [
+      {
+        "dest-node": "target-node-id",
+        "index": 0,
+        "sourceHandle": "left",
+        "targetHandle": "right"
+      }
+    ]
+  }
+}
+```
+
+Legacy payloads that used `LR`/`TB` buckets are still accepted on import.

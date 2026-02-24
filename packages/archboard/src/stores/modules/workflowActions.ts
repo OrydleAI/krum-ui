@@ -4,6 +4,12 @@ import type { AppNode } from '../../types/workflow';
 import { MarkerType } from '@xyflow/react';
 import type { WorkflowJSON, ConnectionsMap, WorkflowNode, WorkflowConnection } from '../../types/workflow';
 import { sanitizeEdges } from '../../utils/edgeValidation';
+import {
+  inferEdgeTypeFromHandleIds,
+  normalizeSourceHandleId,
+  normalizeTargetHandleId,
+  toConnectionMapHandleId,
+} from '../../utils/edgeHandles';
 import { GRID_SIZE } from '../../utils/grid';
 import { normalizeWorkflowJSON } from '../../utils/workflowNormalization';
 import {
@@ -34,6 +40,13 @@ const EDGE_STROKE_COLOR = '#b1b1b7';
 const EDGE_STROKE_WIDTH = 2;
 const DEFAULT_ZOOM = 1;
 const DEFAULT_PAN = { x: 0, y: 0 };
+
+function normalizeEdgeLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, 60);
+}
 
 function assertUniqueNodeIds(nodes: AppNode[]): void {
   if (!isDev) return;
@@ -99,8 +112,16 @@ function migrateConnectionsMap(connectionsMap: ConnectionsMap, nodes: AppNode[])
     }
   });
   
-  // Check if migration is needed (any key is not a valid node ID)
-  const needsMigration = Object.keys(connectionsMap).some(key => !nodeIds.has(key));
+  // Check if migration is needed (source or destination references are label-based).
+  const needsMigration = Object.entries(connectionsMap).some(([sourceKey, connections]) => {
+    if (!nodeIds.has(sourceKey)) {
+      return true;
+    }
+    if (!Array.isArray(connections)) {
+      return false;
+    }
+    return connections.some((connection) => !nodeIds.has(connection['dest-node']));
+  });
   
   if (!needsMigration) {
     return connectionsMap;
@@ -113,40 +134,36 @@ function migrateConnectionsMap(connectionsMap: ConnectionsMap, nodes: AppNode[])
   let droppedCount = 0;
   
   Object.entries(connectionsMap).forEach(([sourceKey, connections]) => {
+    if (!Array.isArray(connections)) {
+      return;
+    }
+
     const sourceId = nodeIds.has(sourceKey) ? sourceKey : labelToId.get(sourceKey);
     
     if (!sourceId) {
-      droppedCount += (connections.LR?.length || 0) + (connections.TB?.length || 0);
+      droppedCount += connections.length;
       return;
     }
     
     if (!migratedMap[sourceId]) {
-      migratedMap[sourceId] = {};
+      migratedMap[sourceId] = [];
     }
-    
-    if (connections.LR) {
-      migratedMap[sourceId].LR = connections.LR
-        .map(conn => {
-          const destKey = conn['dest-node'];
-          const destId = nodeIds.has(destKey) ? destKey : labelToId.get(destKey);
-          if (!destId) { droppedCount++; return null; }
-          migratedCount++;
-          return { ...conn, 'dest-node': destId };
-        })
-        .filter((conn): conn is NonNullable<typeof conn> => conn !== null);
-    }
-    
-    if (connections.TB) {
-      migratedMap[sourceId].TB = connections.TB
-        .map(conn => {
-          const destKey = conn['dest-node'];
-          const destId = nodeIds.has(destKey) ? destKey : labelToId.get(destKey);
-          if (!destId) { droppedCount++; return null; }
-          migratedCount++;
-          return { ...conn, 'dest-node': destId };
-        })
-        .filter((conn): conn is NonNullable<typeof conn> => conn !== null);
-    }
+
+    connections.forEach((connection) => {
+      const destKey = connection['dest-node'];
+      const destId = nodeIds.has(destKey) ? destKey : labelToId.get(destKey);
+      if (!destId) {
+        droppedCount++;
+        return;
+      }
+
+      migratedMap[sourceId].push({
+        ...connection,
+        'dest-node': destId,
+        index: migratedMap[sourceId].length,
+      });
+      migratedCount++;
+    });
   });
   
   console.log(`âœ… Migration complete: ${migratedCount} edges migrated, ${droppedCount} edges dropped`);
@@ -212,28 +229,18 @@ const edgesToConnectionsMap = (edges: Edge[], nodes: AppNode[]): ConnectionsMap 
     const sourceId = edge.source;
     const targetId = edge.target;
     
-    let edgeType: 'LR' | 'TB' = 'LR';
-    if (edge.data?.edgeType && (edge.data.edgeType === 'LR' || edge.data.edgeType === 'TB')) {
-      edgeType = edge.data.edgeType;
-    } else {
-      const isVertical = edge.sourceHandle === 'top' || edge.sourceHandle === 'bottom' ||
-                        edge.targetHandle === 'top' || edge.targetHandle === 'bottom';
-      edgeType = isVertical ? 'TB' : 'LR';
-    }
-    
-    const connectionKey = `${sourceId}|${targetId}|${edgeType}`;
+    const connectionKey = `${sourceId}|${targetId}`;
     if (seenConnections.has(connectionKey)) return;
     seenConnections.add(connectionKey);
     
-    if (!connectionsMap[sourceId]) connectionsMap[sourceId] = {};
-    if (!connectionsMap[sourceId][edgeType]) connectionsMap[sourceId][edgeType] = [];
+    if (!connectionsMap[sourceId]) connectionsMap[sourceId] = [];
     
-    connectionsMap[sourceId][edgeType]!.push({
+    connectionsMap[sourceId].push({
       'dest-node': targetId,
-      type: edgeType,
-      index: connectionsMap[sourceId][edgeType]!.length,
-      sourceHandle: edge.sourceHandle || undefined,
-      targetHandle: edge.targetHandle || undefined,
+      index: connectionsMap[sourceId].length,
+      sourceHandle: toConnectionMapHandleId(edge.sourceHandle),
+      targetHandle: toConnectionMapHandleId(edge.targetHandle),
+      label: normalizeEdgeLabel(edge.data?.label),
     });
   });
   
@@ -260,26 +267,29 @@ const connectionsMapToEdges = (connectionsMap: ConnectionsMap, nodes: AppNode[])
   const createEdgeObject = (
     sourceId: string,
     targetId: string,
-    edgeType: 'LR' | 'TB',
     sourceHandle?: string,
-    targetHandle?: string
-  ): Edge => ({
-    id: `edge_${edgeCounter++}`,
-    source: sourceId,
-    target: targetId,
-    sourceHandle: sourceHandle || (edgeType === 'LR' ? 'right' : 'bottom'),
-    targetHandle: targetHandle || (edgeType === 'LR' ? 'left' : 'top'),
-    type: 'default',
-    animated: false,
-    style: { stroke: EDGE_STROKE_COLOR, strokeWidth: EDGE_STROKE_WIDTH },
-    markerEnd: { type: MarkerType.Arrow, color: EDGE_STROKE_COLOR },
-    data: { edgeType },
-  });
+    targetHandle?: string,
+    legacyEdgeType?: 'LR' | 'TB',
+    label?: string
+  ): Edge => {
+    const edgeType = legacyEdgeType || inferEdgeTypeFromHandleIds(sourceHandle, targetHandle);
+    return {
+      id: `edge_${edgeCounter++}`,
+      source: sourceId,
+      target: targetId,
+      sourceHandle: normalizeSourceHandleId(sourceHandle) || (edgeType === 'LR' ? 'right' : 'bottom'),
+      targetHandle: normalizeTargetHandleId(targetHandle) || (edgeType === 'LR' ? 'left' : 'top'),
+      type: 'default',
+      animated: false,
+      style: { stroke: EDGE_STROKE_COLOR, strokeWidth: EDGE_STROKE_WIDTH },
+      markerEnd: { type: MarkerType.Arrow, color: EDGE_STROKE_COLOR },
+      data: { edgeType, ...(label ? { label } : {}) },
+    };
+  };
 
-  const processConnectionType = (
+  const processConnections = (
     sourceNode: AppNode,
-    connections: ConnectionsMap[string][keyof ConnectionsMap[string]],
-    edgeType: 'LR' | 'TB'
+    connections: ConnectionsMap[string]
   ) => {
     connections?.forEach((connection) => {
       const targetNode = findNodeById(connection['dest-node']);
@@ -297,26 +307,30 @@ const connectionsMapToEdges = (connectionsMap: ConnectionsMap, nodes: AppNode[])
         createEdgeObject(
           sourceNode.id,
           targetNode.id,
-          edgeType,
           connection.sourceHandle || undefined,
-          connection.targetHandle || undefined
+          connection.targetHandle || undefined,
+          connection.type,
+          normalizeEdgeLabel(connection.label)
         )
       );
     });
   };
   
   Object.entries(connectionsMap).forEach(([sourceId, connections]) => {
+    if (!Array.isArray(connections)) {
+      return;
+    }
+
     const sourceNode = findNodeById(sourceId);
     
     // FAIL FAST: If source not found by ID, drop all its edges
     if (!sourceNode) {
-      const edgeCount = (connections.LR?.length || 0) + (connections.TB?.length || 0);
+      const edgeCount = connections.length;
       console.error(`ðŸš¨ Invalid edge reference. Source node not found: ${sourceId} (dropping ${edgeCount} edges)`);
       return;
     }
     
-    if (connections.LR) processConnectionType(sourceNode, connections.LR, 'LR');
-    if (connections.TB) processConnectionType(sourceNode, connections.TB, 'TB');
+    processConnections(sourceNode, connections);
   });
   
   return edges;
@@ -376,15 +390,21 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
     const hiddenEdges: Record<string, Edge[]> = {};
     if (normalizedWorkflow.hiddenEdges) {
       Object.entries(normalizedWorkflow.hiddenEdges).forEach(([groupId, workflowConnections]) => {
-        const rawHiddenEdges = workflowConnections.map(conn => ({
+        const rawHiddenEdges = workflowConnections.map(conn => {
+          const label = normalizeEdgeLabel(conn.label);
+          return {
           id: `${conn.source}-${conn.target}`,
           source: conn.source,
           target: conn.target,
-          sourceHandle: conn.sourceHandle,
-          targetHandle: conn.targetHandle,
+          sourceHandle: normalizeSourceHandleId(conn.sourceHandle),
+          targetHandle: normalizeTargetHandleId(conn.targetHandle),
           type: 'default',
-          data: { edgeType: conn.type }
-        }));
+          data: {
+            edgeType: conn.type,
+            ...(label ? { label } : {}),
+          }
+        };
+        });
         
         // ðŸ”’ DEFENSIVE: Sanitize hidden edges too
         // Use all nodes (visible + hidden) for validation
@@ -562,9 +582,10 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
         id: edge.id,
         source: edge.source,
         target: edge.target,
-        sourceHandle: edge.sourceHandle || undefined,
-        targetHandle: edge.targetHandle || undefined,
-        type: (edge.data?.edgeType as 'LR' | 'TB') || 'LR'
+        sourceHandle: toConnectionMapHandleId(edge.sourceHandle),
+        targetHandle: toConnectionMapHandleId(edge.targetHandle),
+        type: (edge.data?.edgeType as 'LR' | 'TB') || 'LR',
+        label: normalizeEdgeLabel(edge.data?.label),
       }));
     });
     
@@ -595,8 +616,8 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
     // Verify connections were exported
     console.log('ðŸ”— Connection export result:', {
       connectionNodeCount: Object.keys(connectionsMap).length,
-      totalConnections: Object.values(connectionsMap).reduce((sum, node) => 
-        sum + Object.values(node).reduce((nodeSum, edges) => nodeSum + (edges?.length || 0), 0), 0
+      totalConnections: Object.values(connectionsMap).reduce((sum, node) =>
+        sum + (Array.isArray(node) ? node.length : 0), 0
       ),
     });
     
@@ -616,7 +637,8 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
     history: [],
     historyIndex: -1,
     clipboard: null,
-    isDirty: false
+    isDirty: false,
+    pendingEdgeLabelEditId: null,
   })),
   
   // Helper functions

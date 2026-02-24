@@ -60,6 +60,7 @@ export type AppNode = Node<WorkflowNodeData, WorkflowNodeType>;
 export interface WorkflowEdgeData {
   edgeType?: 'LR' | 'TB';
   isTunneled?: boolean;
+  label?: string;
   [key: string]: unknown;
 }
 
@@ -85,12 +86,15 @@ export interface WorkflowConnection {
   targetHandle?: string;
   id: string; // Added id property
   type?: 'LR' | 'TB';
+  label?: string;
 }
 
 export interface ConnectionEntry {
   'dest-node': string;
-  type: 'LR' | 'TB';
   index: number;
+  label?: string;
+  // Legacy payload compatibility only. New exports omit this field.
+  type?: 'LR' | 'TB';
   // ⚠️ CRITICAL: Handle IDs must be preserved for deterministic edge reconstruction
   // Without these, XYFlow falls back to guessing handles during hydration
   sourceHandle?: string;
@@ -98,10 +102,7 @@ export interface ConnectionEntry {
 }
 
 export interface ConnectionsMap {
-  [sourceNodeLabel: string]: {
-    LR?: ConnectionEntry[];
-    TB?: ConnectionEntry[];
-  };
+  [sourceNodeId: string]: ConnectionEntry[];
 }
 
 export interface WorkflowCanvasMeta {

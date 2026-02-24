@@ -102,25 +102,45 @@ describe('edgeValidation', () => {
             expect(sanitizeEdges([edge], nodes)).toHaveLength(0);
         });
 
-        // ---- Wrong-direction handles (source must be right/bottom, target top/left)
-        it('should reject sourceHandle on a target-only position (top)', () => {
-            const edge = makeEdge('e1', 'a', 'b', { sourceHandle: 'top' });
-            expect(sanitizeEdges([edge], nodes)).toHaveLength(0);
+        // ---- Bidirectional same-axis handles -------------------------------------
+        it('should keep edges with left/right handles (reverse horizontal LR flow)', () => {
+            const edge = makeEdge('e1', 'a', 'b', {
+                sourceHandle: 'left',
+                targetHandle: 'right',
+            });
+            expect(sanitizeEdges([edge], nodes)).toHaveLength(1);
         });
 
-        it('should reject sourceHandle on a target-only position (left)', () => {
-            const edge = makeEdge('e1', 'a', 'b', { sourceHandle: 'left' });
-            expect(sanitizeEdges([edge], nodes)).toHaveLength(0);
+        it('should keep edges with top/bottom handles (reverse vertical TB flow)', () => {
+            const edge = makeEdge('e1', 'a', 'b', {
+                sourceHandle: 'top',
+                targetHandle: 'bottom',
+            });
+            expect(sanitizeEdges([edge], nodes)).toHaveLength(1);
         });
 
-        it('should reject targetHandle on a source-only position (right)', () => {
-            const edge = makeEdge('e1', 'a', 'b', { targetHandle: 'right' });
-            expect(sanitizeEdges([edge], nodes)).toHaveLength(0);
+        it('should keep edges with same-side horizontal handles (left -> left)', () => {
+            const edge = makeEdge('e1', 'a', 'b', {
+                sourceHandle: 'left-source',
+                targetHandle: 'left',
+            });
+            expect(sanitizeEdges([edge], nodes)).toHaveLength(1);
         });
 
-        it('should reject targetHandle on a source-only position (bottom)', () => {
-            const edge = makeEdge('e1', 'a', 'b', { targetHandle: 'bottom' });
-            expect(sanitizeEdges([edge], nodes)).toHaveLength(0);
+        it('should keep edges with same-side horizontal handles (right -> right)', () => {
+            const edge = makeEdge('e1', 'a', 'b', {
+                sourceHandle: 'right',
+                targetHandle: 'right-target',
+            });
+            expect(sanitizeEdges([edge], nodes)).toHaveLength(1);
+        });
+
+        it('should keep mixed-axis handles (left -> top)', () => {
+            const edge = makeEdge('e1', 'a', 'b', {
+                sourceHandle: 'left',
+                targetHandle: 'top',
+            });
+            expect(sanitizeEdges([edge], nodes)).toHaveLength(1);
         });
 
         // ---- Batch behavior -------------------------------------------------------

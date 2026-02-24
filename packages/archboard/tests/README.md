@@ -16,6 +16,11 @@ See [TEST_LIST.md](./TEST_LIST.md) for the scenario-by-scenario checklist and st
 - Utility tests: `src/utils/**/*.test.ts`
 - Store/action tests: `src/stores/**/*.test.ts`
 - Canvas component smoke: `src/components/WorkflowCanvas/WorkflowCanvas.test.ts`
+- Edge component behavior: `src/components/WorkflowCanvas/WorkflowEdge.test.tsx` (label chip + inline edit lifecycle)
+- WorkflowCanvas helper logic: `src/components/WorkflowCanvas/helpers/connectionHelpers.test.ts` (drag-start direction mapping)
+- Workflow serialization module behavior: `src/stores/modules/workflowActions.test.ts` (flat `connections[sourceId][]` schema + legacy bucket compatibility)
+- Clipboard module behavior: `src/stores/modules/clipboardActions.test.ts` (flat connections schema preserved on copy/paste)
+- Group collapse tunnel behavior: `src/stores/modules/groupActions/groupCollapse.test.ts`
 
 ### Current Gaps
 - Optional deeper component interaction matrix for `WorkflowCanvas` (beyond current smoke coverage)

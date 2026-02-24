@@ -86,7 +86,7 @@
   border: 2px dashed var(--group-border) !important;
   border-radius: 8px !important;
   padding: 0 !important;
-  z-index: 100 !important; /* Above edges, below regular nodes */
+  z-index: 100 !important; /* Below edges, below regular nodes */
   /* Allow ReactFlow to use the style prop width/height - don't override */
   overflow: hidden !important; /* Ensure child nodes stay within bounds */
 }
@@ -170,7 +170,7 @@
 
 /* Edge Styling */
 .archboard-scope .react-flow__edge {
-  z-index: 10 !important; /* Match defaultEdgeOptions zIndex - above sticky notes but below regular nodes */
+  z-index: 150 !important; /* Above groups (100), below regular nodes (2000) */
 }
 
 .archboard-scope .react-flow__edge-path {
@@ -192,7 +192,7 @@
 .archboard-scope .react-flow__connection-line {
   stroke: #d4d4d8 !important;
   stroke-width: 1.5 !important;
-  stroke-dasharray: 6 3 !important;
+  stroke-dasharray: none !important;
   opacity: 0.85 !important;
 }
 
@@ -401,7 +401,7 @@
 
 /* Connection line (when dragging to create new edge) */
 .archboard-scope .react-flow__connectionline {
-  z-index: 100 !important; /* Higher than edges */
+  z-index: 200 !important; /* Higher than edges */
 }
 
 /* EdgeLabelRenderer content should be above everything */
@@ -429,4 +429,10 @@
 
 .archboard-scope .react-flow__edge.selected marker path {
   fill: var(--dashboard-gradient-start) !important;
+}
+
+/* Keep animated tunnel edges visually stable while hovered/selected. */
+.archboard-scope .react-flow__edge.animated:hover path,
+.archboard-scope .react-flow__edge.animated.selected path {
+  animation: none !important;
 }

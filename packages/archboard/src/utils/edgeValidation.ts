@@ -1,17 +1,12 @@
 import type { Edge } from '@xyflow/react';
 import type { WorkflowJSON, AppNode } from '../types/workflow';
+import { getHandleSide, KNOWN_HANDLE_IDS } from './edgeHandles';
 
 /**
  * Valid handle IDs for all node types.
- * All nodes have exactly these 4 handles with fixed positions.
+ * Includes both canonical side IDs and role-specific IDs used for reverse edges.
  */
-const VALID_HANDLE_IDS = new Set(['top', 'left', 'right', 'bottom']);
-
-/**
- * Valid handle types for source/target validation.
- */
-const SOURCE_HANDLES = new Set(['right', 'bottom']);
-const TARGET_HANDLES = new Set(['top', 'left']);
+const VALID_HANDLE_IDS = KNOWN_HANDLE_IDS;
 
 /**
  * Validates that an edge's handles exist on the referenced nodes.
@@ -51,19 +46,19 @@ function isEdgeValid(edge: Edge, nodes: AppNode[]): boolean {
     return false;
   }
 
-  // Validate handle types (sources must be right/bottom, targets must be top/left)
-  if (edge.sourceHandle && !SOURCE_HANDLES.has(edge.sourceHandle)) {
-    console.warn(`❌ Invalid edge ${edge.id}: sourceHandle must be "right" or "bottom"`, {
-      sourceHandle: edge.sourceHandle,
-    });
-    return false;
-  }
+  // Validate known handle sides when both handles are explicitly provided.
+  // Mixed-axis pairs are allowed.
+  if (edge.sourceHandle && edge.targetHandle) {
+    const isSourceKnown = getHandleSide(edge.sourceHandle) !== null;
+    const isTargetKnown = getHandleSide(edge.targetHandle) !== null;
 
-  if (edge.targetHandle && !TARGET_HANDLES.has(edge.targetHandle)) {
-    console.warn(`❌ Invalid edge ${edge.id}: targetHandle must be "top" or "left"`, {
-      targetHandle: edge.targetHandle,
-    });
-    return false;
+    if (!isSourceKnown || !isTargetKnown) {
+      console.warn(`❌ Invalid edge ${edge.id}: source/target handles are not recognized`, {
+        sourceHandle: edge.sourceHandle,
+        targetHandle: edge.targetHandle,
+      });
+      return false;
+    }
   }
 
   return true;
@@ -111,3 +106,4 @@ export function sanitizeWorkflow(workflow: WorkflowJSON): WorkflowJSON {
   // This function can be enhanced later to validate connections directly
   return workflow;
 }
+

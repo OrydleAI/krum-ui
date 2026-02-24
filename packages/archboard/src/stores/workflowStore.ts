@@ -17,6 +17,11 @@ import { getNodeDimensions } from '../utils/nodeDimensions';
 import { GRID_SIZE } from '../utils/grid';
 import { GROUP_PADDING } from '../constants/canvas';
 import { debugLog } from '../utils/debugLog';
+import {
+  inferEdgeTypeFromHandleIds,
+  normalizeSourceHandleId,
+  normalizeTargetHandleId,
+} from '../utils/edgeHandles';
 
 interface HistoryState {
   nodes: AppNode[];
@@ -65,6 +70,7 @@ interface WorkflowState {
   
   // Dragging state for history tracking
   wasDragging: boolean;
+  pendingEdgeLabelEditId: string | null;
   
   // Actions
   setNodes: (nodes: AppNode[]) => void;
@@ -84,6 +90,7 @@ interface WorkflowState {
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
   onConnect: (connection: Connection) => void;
+  setPendingEdgeLabelEditId: (edgeId: string | null) => void;
   
   // Grouping actions
   groupSelectedNodes: () => void;
@@ -485,6 +492,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   
   // Dragging state for history tracking
   wasDragging: false,
+  pendingEdgeLabelEditId: null,
   
   // Context menu state
   contextMenu: {
@@ -699,9 +707,19 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   
   onConnect: (connection: Connection) => {
     const state = get();
+    const normalizedSourceHandle = normalizeSourceHandleId(connection.sourceHandle) || connection.sourceHandle;
+    const normalizedTargetHandle = normalizeTargetHandleId(connection.targetHandle) || connection.targetHandle;
+    const resolvedEdgeType =
+      (connection as Connection & { type?: string }).type === 'TB'
+        ? 'TB'
+        : (connection as Connection & { type?: string }).type === 'LR'
+          ? 'LR'
+          : inferEdgeTypeFromHandleIds(normalizedSourceHandle, normalizedTargetHandle);
     
     const newEdge: Edge = {
       ...connection,
+      sourceHandle: normalizedSourceHandle,
+      targetHandle: normalizedTargetHandle,
       id: `edge-${Date.now()}`,
       type: (connection as Connection & { type?: string }).type || 'default',
       animated: false,
@@ -710,13 +728,20 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
         type: MarkerType.ArrowClosed,
         color: '#d4d4d8',
       },
+      data: { edgeType: resolvedEdgeType },
     };
     
     const nextEdges = rfAddEdge(newEdge, state.edges);
-    set({ edges: nextEdges, isDirty: true });
+    const wasAdded = nextEdges.length > state.edges.length;
+    set({
+      edges: nextEdges,
+      isDirty: true,
+      pendingEdgeLabelEditId: wasAdded ? newEdge.id : state.pendingEdgeLabelEditId,
+    });
     // EXCEPTION: Store-managed history for edge connection (see History Convention above)
     get().saveToHistory();
   },
+  setPendingEdgeLabelEditId: (edgeId: string | null) => set({ pendingEdgeLabelEditId: edgeId }),
 
   // Context menu actions
   openMenu: (type, position, id) => set({
@@ -761,6 +786,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       target: newNodeId,
       sourceHandle: 'bottom',
       targetHandle: 'top',
+      data: { edgeType: 'TB' },
     };
 
     addNode(newNode);

@@ -7,9 +7,11 @@ import type {
   WorkflowNode,
   WorkflowPosition,
 } from "../types/workflow";
+import { inferEdgeTypeFromHandleIds } from "./edgeHandles";
 
 const DEFAULT_ZOOM = 1;
 const DEFAULT_PAN: WorkflowPosition = { x: 0, y: 0 };
+const EDGE_LABEL_MAX_LENGTH = 60;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -20,6 +22,17 @@ function toNumber(value: unknown, fallback: number): number {
     return value;
   }
   return fallback;
+}
+
+function normalizeEdgeLabel(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.slice(0, EDGE_LABEL_MAX_LENGTH);
 }
 
 function normalizePosition(value: unknown, fallback: WorkflowPosition = DEFAULT_PAN): WorkflowPosition {
@@ -68,8 +81,8 @@ function normalizeWorkflowNode(value: unknown): WorkflowNode | null {
 
 function normalizeConnectionEntry(
   entry: unknown,
-  defaultType: "LR" | "TB",
-  index: number
+  index: number,
+  fallbackHandles?: { sourceHandle: string; targetHandle: string }
 ): ConnectionEntry | null {
   if (!isObject(entry)) {
     return null;
@@ -80,23 +93,39 @@ function normalizeConnectionEntry(
     return null;
   }
 
-  const edgeType =
-    entry.type === "LR" || entry.type === "TB" ? entry.type : defaultType;
+  const legacyTypeFallback =
+    entry.type === "TB"
+      ? { sourceHandle: "bottom", targetHandle: "top" }
+      : entry.type === "LR"
+        ? { sourceHandle: "right", targetHandle: "left" }
+        : undefined;
+  const resolvedFallback = fallbackHandles ?? legacyTypeFallback;
 
   const normalized: ConnectionEntry = {
     "dest-node": dest,
-    type: edgeType,
     index:
       typeof entry.index === "number" && Number.isFinite(entry.index) && entry.index >= 0
         ? entry.index
         : index,
   };
 
-  if (typeof entry.sourceHandle === "string" && entry.sourceHandle.length > 0) {
-    normalized.sourceHandle = entry.sourceHandle;
+  const sourceHandle =
+    typeof entry.sourceHandle === "string" && entry.sourceHandle.length > 0
+      ? entry.sourceHandle
+      : resolvedFallback?.sourceHandle;
+  if (sourceHandle) {
+    normalized.sourceHandle = sourceHandle;
   }
-  if (typeof entry.targetHandle === "string" && entry.targetHandle.length > 0) {
-    normalized.targetHandle = entry.targetHandle;
+  const targetHandle =
+    typeof entry.targetHandle === "string" && entry.targetHandle.length > 0
+      ? entry.targetHandle
+      : resolvedFallback?.targetHandle;
+  if (targetHandle) {
+    normalized.targetHandle = targetHandle;
+  }
+  const label = normalizeEdgeLabel(entry.label);
+  if (label) {
+    normalized.label = label;
   }
 
   return normalized;
@@ -110,32 +139,47 @@ function normalizeConnectionsMap(value: unknown): ConnectionsMap {
   const normalized: ConnectionsMap = {};
 
   for (const [source, rawBucket] of Object.entries(value)) {
-    if (!isObject(rawBucket)) {
-      continue;
-    }
+    const entries: ConnectionEntry[] = [];
+    let nextIndex = 0;
 
-    const bucket: ConnectionsMap[string] = {};
+    // New format: sourceId -> ConnectionEntry[]
+    if (Array.isArray(rawBucket)) {
+      rawBucket.forEach((entry, index) => {
+        const normalizedEntry = normalizeConnectionEntry(entry, index);
+        if (normalizedEntry) {
+          entries.push(normalizedEntry);
+        }
+      });
+    } else if (isObject(rawBucket)) {
+      // Legacy format: sourceId -> { LR?: ConnectionEntry[]; TB?: ConnectionEntry[] }
+      if (Array.isArray(rawBucket.LR)) {
+        rawBucket.LR.forEach((entry, index) => {
+          const normalizedEntry = normalizeConnectionEntry(entry, nextIndex + index, {
+            sourceHandle: "right",
+            targetHandle: "left",
+          });
+          if (normalizedEntry) {
+            entries.push(normalizedEntry);
+          }
+        });
+        nextIndex = entries.length;
+      }
 
-    if (Array.isArray(rawBucket.LR)) {
-      const lr = rawBucket.LR.map((entry, index) =>
-        normalizeConnectionEntry(entry, "LR", index)
-      ).filter((entry): entry is ConnectionEntry => entry !== null);
-      if (lr.length > 0) {
-        bucket.LR = lr;
+      if (Array.isArray(rawBucket.TB)) {
+        rawBucket.TB.forEach((entry, index) => {
+          const normalizedEntry = normalizeConnectionEntry(entry, nextIndex + index, {
+            sourceHandle: "bottom",
+            targetHandle: "top",
+          });
+          if (normalizedEntry) {
+            entries.push(normalizedEntry);
+          }
+        });
       }
     }
 
-    if (Array.isArray(rawBucket.TB)) {
-      const tb = rawBucket.TB.map((entry, index) =>
-        normalizeConnectionEntry(entry, "TB", index)
-      ).filter((entry): entry is ConnectionEntry => entry !== null);
-      if (tb.length > 0) {
-        bucket.TB = tb;
-      }
-    }
-
-    if (bucket.LR || bucket.TB) {
-      normalized[source] = bucket;
+    if (entries.length > 0) {
+      normalized[source] = entries;
     }
   }
 
@@ -171,12 +215,10 @@ function normalizeLegacyEdges(value: unknown): WorkflowConnection[] {
     }
 
     if (!edgeType) {
-      const isVertical =
-        rawEdge.sourceHandle === "top" ||
-        rawEdge.sourceHandle === "bottom" ||
-        rawEdge.targetHandle === "top" ||
-        rawEdge.targetHandle === "bottom";
-      edgeType = isVertical ? "TB" : "LR";
+      edgeType = inferEdgeTypeFromHandleIds(
+        typeof rawEdge.sourceHandle === "string" ? rawEdge.sourceHandle : undefined,
+        typeof rawEdge.targetHandle === "string" ? rawEdge.targetHandle : undefined
+      );
     }
 
     const edge: WorkflowConnection = {
@@ -192,6 +234,10 @@ function normalizeLegacyEdges(value: unknown): WorkflowConnection[] {
     if (typeof rawEdge.targetHandle === "string") {
       edge.targetHandle = rawEdge.targetHandle;
     }
+    const label = normalizeEdgeLabel(rawEdge.label) ?? (isObject(rawEdge.data) ? normalizeEdgeLabel(rawEdge.data.label) : undefined);
+    if (label) {
+      edge.label = label;
+    }
 
     normalized.push(edge);
   });
@@ -204,27 +250,29 @@ function legacyEdgesToConnectionsMap(edges: WorkflowConnection[]): ConnectionsMa
   const seen = new Set<string>();
 
   edges.forEach((edge) => {
-    const key = `${edge.source}|${edge.target}|${edge.type}|${edge.sourceHandle || ""}|${
-      edge.targetHandle || ""
-    }`;
+    const key = `${edge.source}|${edge.target}`;
     if (seen.has(key)) {
       return;
     }
     seen.add(key);
 
     if (!map[edge.source]) {
-      map[edge.source] = {};
-    }
-    if (!map[edge.source][edge.type]) {
-      map[edge.source][edge.type] = [];
+      map[edge.source] = [];
     }
 
-    map[edge.source][edge.type]!.push({
+    const fallbackHandles =
+      edge.type === "TB"
+        ? { sourceHandle: "bottom", targetHandle: "top" }
+        : edge.type === "LR"
+          ? { sourceHandle: "right", targetHandle: "left" }
+          : undefined;
+
+    map[edge.source].push({
       "dest-node": edge.target,
-      type: edge.type,
-      index: map[edge.source][edge.type]!.length,
-      sourceHandle: edge.sourceHandle,
-      targetHandle: edge.targetHandle,
+      index: map[edge.source].length,
+      sourceHandle: edge.sourceHandle || fallbackHandles?.sourceHandle,
+      targetHandle: edge.targetHandle || fallbackHandles?.targetHandle,
+      label: normalizeEdgeLabel(edge.label),
     });
   });
 
@@ -297,6 +345,10 @@ function normalizeHiddenEdgeConnection(value: unknown, index: number): WorkflowC
   }
   if (typeof value.targetHandle === "string") {
     connection.targetHandle = value.targetHandle;
+  }
+  const label = normalizeEdgeLabel(value.label);
+  if (label) {
+    connection.label = label;
   }
 
   return connection;
