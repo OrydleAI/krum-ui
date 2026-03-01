@@ -3,7 +3,7 @@ import type {
   ConnectionEntry,
   StickyNote,
   WorkflowConnection,
-  WorkflowJSON,
+  LegacyWorkflowJSON,
   WorkflowNode,
   WorkflowPosition,
 } from "../types/workflow";
@@ -376,12 +376,12 @@ function normalizeHiddenEdges(value: unknown): Record<string, WorkflowConnection
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-function normalizeMeta(value: unknown): WorkflowJSON["meta"] {
+function normalizeMeta(value: unknown): LegacyWorkflowJSON["meta"] {
   const meta = isObject(value) ? value : {};
   const canvas = isObject(meta.canvas) ? meta.canvas : {};
   const pan = isObject(canvas.pan) ? canvas.pan : {};
 
-  const normalizedMeta: WorkflowJSON["meta"] = {
+  const normalizedMeta: LegacyWorkflowJSON["meta"] = {
     canvas: {
       zoom: toNumber(canvas.zoom, DEFAULT_ZOOM),
       pan: {
@@ -401,7 +401,7 @@ function normalizeMeta(value: unknown): WorkflowJSON["meta"] {
   return normalizedMeta;
 }
 
-export const EMPTY_WORKFLOW_JSON: WorkflowJSON = {
+export const EMPTY_WORKFLOW_JSON: LegacyWorkflowJSON = {
   nodes: [],
   connections: {},
   stickyNotes: [],
@@ -413,7 +413,7 @@ export const EMPTY_WORKFLOW_JSON: WorkflowJSON = {
   },
 };
 
-export function normalizeWorkflowJSON(input: unknown): WorkflowJSON {
+export function normalizeWorkflowJSON(input: unknown): LegacyWorkflowJSON {
   const raw = isObject(input) ? input : {};
 
   const nodes = Array.isArray(raw.nodes)
@@ -436,7 +436,7 @@ export function normalizeWorkflowJSON(input: unknown): WorkflowJSON {
         .filter((note): note is StickyNote => note !== null)
     : [];
 
-  const normalized: WorkflowJSON = {
+  const normalized: LegacyWorkflowJSON = {
     nodes,
     connections,
     stickyNotes,

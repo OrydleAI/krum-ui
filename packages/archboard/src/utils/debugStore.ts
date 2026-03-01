@@ -8,7 +8,7 @@
  */
 
 import { useWorkflowStore } from '../stores/workflowStore';
-import type { WorkflowJSON } from '../types/workflow';
+import type { LegacyWorkflowJSON } from '../types/workflow';
 
 export const debugStore = {
   /**
@@ -171,7 +171,7 @@ export const debugStore = {
   /**
    * Export current store state as JSON (for debugging)
    */
-  exportStoreState: (): WorkflowJSON => {
+  exportStoreState: (): LegacyWorkflowJSON => {
     return useWorkflowStore.getState().exportWorkflow();
   },
 

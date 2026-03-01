@@ -5,6 +5,11 @@ export interface WorkflowPosition {
   y: number;
 }
 
+export interface WorkflowLayoutEntry extends WorkflowPosition {
+  width?: number;
+  height?: number;
+}
+
 export interface StickyNote {
   id: string;
   position: WorkflowPosition;
@@ -110,7 +115,7 @@ export interface WorkflowCanvasMeta {
   pan: WorkflowPosition;
 }
 
-export interface WorkflowJSON {
+export interface LegacyWorkflowJSON {
   nodes: WorkflowNode[];
   connections: ConnectionsMap;
   stickyNotes: StickyNote[];
@@ -156,4 +161,102 @@ export interface ClipboardData {
   nodes: WorkflowNode[];
   connections: ConnectionsMap;
   stickyNotes: StickyNote[];
+}
+
+// ============================================================================
+// Model-View Types
+// ============================================================================
+
+/**
+ * Canonical model node — global, never mutated by view changes (collapse/expand).
+ * Position is NOT stored here — it lives in ViewDefinition.layout.
+ */
+export interface ModelNode {
+  id: string;
+  type: WorkflowNodeType;
+  data: WorkflowNodeData;
+  parentId?: string;
+  /** For group nodes: intrinsic dimensions (width/height) */
+  style?: Record<string, unknown>;
+}
+
+/**
+ * Source or destination endpoint of a model edge.
+ */
+export interface EdgeEndpoint {
+  nodeId: string;
+  handle?: string; // "right" | "left" | "top" | "bottom" — optional for default handles
+}
+
+/**
+ * Canonical model edge — global identity, never mutated by view changes.
+ * No tunnel edge rewriting — proxy edges are computed at render time.
+ */
+export interface ModelEdge {
+  id: string;
+  name?: string;
+  source: EdgeEndpoint;
+  dest: EdgeEndpoint;
+  direction?: 'outgoing' | 'bidirectional' | 'none';
+}
+
+/**
+ * Sticky note in the model — identity + content only, no position.
+ * Position lives in ViewDefinition.layout (keyed by sticky note ID).
+ */
+export interface ModelStickyNote {
+  id: string;
+  text: string;
+  color?: string;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * Per-view definition: layout positions, group collapse state, canvas meta.
+ * Multiple views can reference the same model nodes/edges.
+ */
+export interface ViewDefinition {
+  id: string;
+  name: string;
+  /** Which model nodes this view includes */
+  nodeIds: string[];
+  /** Which model edges this view includes */
+  edgeIds: string[];
+  /** nodeId/stickyNoteId → position in this view */
+  layout: Record<string, WorkflowLayoutEntry>;
+  /** groupId → collapse state in this view */
+  groupState: Record<string, { collapsed: boolean }>;
+  /** Optional: scope to a specific node's subtree (null = whole canvas) */
+  scopeNodeId?: string | null;
+  meta: {
+    canvas: WorkflowCanvasMeta;
+    lastPrompt?: string;
+    lastPromptAt?: string;
+  };
+}
+
+/**
+ * Workflow JSON — global model + views.
+ * All nodes and edges always exist in the model.
+ * Views control visibility, positions, and collapse state.
+ */
+export interface WorkflowJSON {
+  version: 2;
+  nodes: Record<string, ModelNode>;
+  edges: Record<string, ModelEdge>;
+  stickyNotes: Record<string, ModelStickyNote>;
+  views: Record<string, ViewDefinition>;
+  activeViewId: string;
+}
+
+/**
+ * Model clipboard data — model nodes + edges with relative positions.
+ */
+export interface ModelClipboardData {
+  nodes: Record<string, ModelNode>;
+  edges: Record<string, ModelEdge>;
+  stickyNotes: Record<string, ModelStickyNote>;
+  /** Relative positions for pasting with offset */
+  layout: Record<string, WorkflowLayoutEntry>;
 }

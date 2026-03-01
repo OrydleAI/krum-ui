@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WorkflowJSON } from '../../types/workflow';
+import type { LegacyWorkflowJSON } from '../../types/workflow';
 import { createWorkflowActions } from './workflowActions';
 
 function createHarness() {
@@ -33,7 +33,7 @@ describe('workflowActions reverse edge direction support', () => {
 
     const { actions, getState } = createHarness();
 
-    const workflow: WorkflowJSON = {
+    const workflow: LegacyWorkflowJSON = {
       nodes: [
         { id: 'a', type: 'default', position: { x: 0, y: 0 }, data: { label: 'A' } },
         { id: 'b', type: 'default', position: { x: 200, y: 0 }, data: { label: 'B' } },

@@ -114,7 +114,7 @@ function renderHeaderIcon(icon: string | undefined): React.JSX.Element | null {
 }
 
 export function TerminalSystemNode({ data, id, selected }: NodeProps) {
-  const { setNodes } = useReactFlow();
+  const { getNode } = useReactFlow();
   const { updateNode, saveToHistory } = useWorkflowStore();
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -139,45 +139,38 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
   const handleClasses = HANDLE_BASE_CLASSES;
 
   const handleResizeStart = useCallback(() => {
-    setNodes((nodes) =>
-      nodes.map((n) => (n.id === id ? { ...n, draggable: false } : n))
-    );
-  }, [id, setNodes]);
+    updateNode(id, { draggable: false });
+  }, [id, updateNode]);
 
   const handleResizeEnd = useCallback(() => {
-    setNodes((nodes) =>
-      nodes.map((n) => (n.id === id ? { ...n, draggable: true } : n))
-    );
-  }, [id, setNodes]);
+    updateNode(id, { draggable: true });
+    saveToHistory();
+  }, [id, saveToHistory, updateNode]);
 
   const handleResize = useCallback(
     (_: unknown, params: { width: number; height: number; x: number; y: number; direction?: number[] }) => {
+      const currentNode = getNode(id);
+      if (!currentNode) {
+        return;
+      }
       const newWidth = Math.max(MIN_WIDTH, params.width);
       const newHeight = Math.max(MIN_HEIGHT, params.height);
       const shouldMoveX = params.direction?.[0] === -1;
       const shouldMoveY = params.direction?.[1] === -1;
 
-      setNodes((nodes) =>
-        nodes.map((n) => {
-          if (n.id !== id) return n;
-
-          return {
-            ...n,
-            position: {
-              x: shouldMoveX ? params.x : n.position.x,
-              y: shouldMoveY ? params.y : n.position.y,
-            },
-            style: {
-              ...n.style,
-              width: newWidth,
-              height: newHeight,
-            },
-            data: { ...n.data, width: newWidth, height: newHeight },
-          };
-        })
-      );
+      updateNode(id, {
+        position: {
+          x: shouldMoveX ? params.x : currentNode.position.x,
+          y: shouldMoveY ? params.y : currentNode.position.y,
+        },
+        style: {
+          width: newWidth,
+          height: newHeight,
+        },
+        data: { ...nodeData, width: newWidth, height: newHeight },
+      });
     },
-    [id, setNodes]
+    [getNode, id, nodeData, updateNode]
   );
 
   const startEditing = useCallback((event: React.MouseEvent) => {

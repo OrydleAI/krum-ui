@@ -1,0 +1,691 @@
+/**
+ * Model Store — canonical data store.
+ *
+ * This is the SINGLE SOURCE OF TRUTH for all archboard data.
+ * All nodes and edges always exist here, regardless of view state.
+ * Collapse/expand is a view-only operation — model is never mutated.
+ *
+ * Position data lives in the active view's layout, not in the model.
+ * Group dimensions (width/height) live in the model (intrinsic property).
+ */
+
+import { create } from 'zustand';
+import type {
+  ModelNode,
+  ModelEdge,
+  ModelStickyNote,
+  ViewDefinition,
+  WorkflowJSON,
+  WorkflowNodeType,
+  WorkflowLayoutEntry,
+  WorkflowPosition,
+  WorkflowNodeData,
+} from '../types/workflow';
+import { createEmptyWorkflow } from '../utils/modelMigration';
+import {
+  expandGroupBoundaries,
+  shrinkGroupBoundaries,
+} from './viewDerived';
+
+// ============================================================================
+// Constants
+// ============================================================================
+const DEFAULT_VIEW_ID = 'view_default';
+
+// ============================================================================
+// State Interface
+// ============================================================================
+
+export interface ModelStoreState {
+  // === Canonical model (never changes on view switch) ===
+  nodes: Record<string, ModelNode>;
+  edges: Record<string, ModelEdge>;
+  stickyNotes: Record<string, ModelStickyNote>;
+
+  // === Views ===
+  views: Record<string, ViewDefinition>;
+  activeViewId: string;
+
+  // === Model mutations ===
+  addModelNode: (node: ModelNode, position: WorkflowPosition) => void;
+  removeModelNode: (id: string) => void;
+  updateModelNode: (id: string, updates: Partial<ModelNode>) => void;
+  updateModelNodeData: (id: string, data: Partial<WorkflowNodeData>) => void;
+  addModelEdge: (edge: ModelEdge) => void;
+  removeModelEdge: (id: string) => void;
+  updateModelEdge: (id: string, updates: Partial<ModelEdge>) => void;
+
+  // === Sticky note mutations ===
+  addModelStickyNote: (note: ModelStickyNote, position: WorkflowPosition) => void;
+  removeModelStickyNote: (id: string) => void;
+  updateModelStickyNote: (id: string, updates: Partial<ModelStickyNote>) => void;
+
+  // === View mutations ===
+  updateNodePosition: (nodeId: string, position: WorkflowLayoutEntry) => void;
+  updateNodePositions: (positions: Record<string, WorkflowLayoutEntry>) => void;
+  updateGroupCollapse: (groupId: string, collapsed: boolean) => void;
+  updateViewMeta: (meta: Partial<ViewDefinition['meta']>) => void;
+  updateViewCanvas: (canvas: Partial<ViewDefinition['meta']['canvas']>) => void;
+
+  // === Group model mutations (hierarchy only — no position changes) ===
+  setNodeParent: (nodeId: string, parentId: string | undefined) => void;
+  updateGroupStyle: (groupId: string, style: Record<string, unknown>) => void;
+
+  // === Drag & boundary actions ===
+  /**
+   * Apply position changes during drag.
+   * Updates view.layout + expands group boundaries as needed.
+   */
+  applyDragPositions: (
+    changes: Array<{ nodeId: string; position: WorkflowPosition }>
+  ) => void;
+  /**
+   * Finalize drag (drop event).
+   * Shrinks group boundaries + returns true if changes were made (caller can trigger history).
+   */
+  applyDropShrink: (droppedNodeIds: string[]) => boolean;
+  /**
+   * Handle collapsed group drag: moves expanded-position by delta.
+   * Children's relative positions remain stable for when the group re-expands.
+   */
+  applyCollapsedGroupDrag: (
+    groupId: string,
+    delta: WorkflowPosition
+  ) => void;
+
+  // === Import/export ===
+  importData: (data: WorkflowJSON) => void;
+  exportData: () => WorkflowJSON;
+  resetModel: () => void;
+
+  // === Helpers ===
+  getActiveView: () => ViewDefinition;
+  getNodePosition: (nodeId: string) => WorkflowPosition | undefined;
+  isGroupCollapsed: (groupId: string) => boolean;
+  getDescendants: (nodeId: string) => string[];
+  getAncestors: (nodeId: string) => string[];
+}
+
+// ============================================================================
+// Store
+// ============================================================================
+
+const emptyWorkflow = createEmptyWorkflow();
+
+function ensureViewDefinition(
+  view: Partial<ViewDefinition> | undefined,
+  allNodeIds: string[],
+  allEdgeIds: string[]
+): ViewDefinition {
+  const defaultView = emptyWorkflow.views[DEFAULT_VIEW_ID];
+  const layout = view?.layout && typeof view.layout === 'object' ? view.layout : {};
+  const groupState = view?.groupState && typeof view.groupState === 'object' ? view.groupState : {};
+  const nodeIdsFromLayout = Object.keys(layout).filter((id) => allNodeIds.includes(id));
+
+  return {
+    id: view?.id || defaultView.id,
+    name: view?.name || defaultView.name,
+    nodeIds: Array.isArray(view?.nodeIds) ? view!.nodeIds : nodeIdsFromLayout,
+    edgeIds: Array.isArray(view?.edgeIds) ? view!.edgeIds : allEdgeIds,
+    layout,
+    groupState,
+    scopeNodeId: view?.scopeNodeId ?? null,
+    meta: {
+      canvas: {
+        zoom: view?.meta?.canvas?.zoom ?? defaultView.meta.canvas.zoom,
+        pan: {
+          x: view?.meta?.canvas?.pan?.x ?? defaultView.meta.canvas.pan.x,
+          y: view?.meta?.canvas?.pan?.y ?? defaultView.meta.canvas.pan.y,
+        },
+      },
+      ...(view?.meta?.lastPrompt ? { lastPrompt: view.meta.lastPrompt } : {}),
+      ...(view?.meta?.lastPromptAt ? { lastPromptAt: view.meta.lastPromptAt } : {}),
+    },
+  };
+}
+
+export const useModelStore = create<ModelStoreState>((set, get) => ({
+  // --- Initial state ---
+  nodes: { ...emptyWorkflow.nodes },
+  edges: { ...emptyWorkflow.edges },
+  stickyNotes: { ...emptyWorkflow.stickyNotes },
+  views: { ...emptyWorkflow.views },
+  activeViewId: emptyWorkflow.activeViewId,
+
+  // ========================================================================
+  // Model Node Mutations
+  // ========================================================================
+
+  addModelNode: (node, position) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      const nodeIds = Array.isArray(view.nodeIds) ? view.nodeIds : [];
+
+      return {
+        nodes: { ...state.nodes, [node.id]: node },
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            nodeIds: nodeIds.includes(node.id) ? nodeIds : [...nodeIds, node.id],
+            layout: { ...view.layout, [node.id]: position },
+          },
+        },
+      };
+    }),
+
+  removeModelNode: (id) =>
+    set((state) => {
+      const { [id]: _removed, ...remainingNodes } = state.nodes;
+      const view = state.views[state.activeViewId];
+      if (!view) return { nodes: remainingNodes };
+
+      // Also remove edges referencing this node
+      const remainingEdges: Record<string, ModelEdge> = {};
+      const removedEdgeIds = new Set<string>();
+      for (const [edgeId, edge] of Object.entries(state.edges)) {
+        if (edge.source.nodeId === id || edge.dest.nodeId === id) {
+          removedEdgeIds.add(edgeId);
+        } else {
+          remainingEdges[edgeId] = edge;
+        }
+      }
+
+      const { [id]: _layoutRemoved, ...remainingLayout } = view.layout;
+      const { [id]: _gsRemoved, ...remainingGroupState } = view.groupState;
+      const nodeIds = Array.isArray(view.nodeIds) ? view.nodeIds : [];
+      const edgeIds = Array.isArray(view.edgeIds) ? view.edgeIds : [];
+
+      return {
+        nodes: remainingNodes,
+        edges: remainingEdges,
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            nodeIds: nodeIds.filter((nid) => nid !== id),
+            edgeIds: edgeIds.filter((eid) => !removedEdgeIds.has(eid)),
+            layout: remainingLayout,
+            groupState: remainingGroupState,
+          },
+        },
+      };
+    }),
+
+  updateModelNode: (id, updates) =>
+    set((state) => {
+      const existing = state.nodes[id];
+      if (!existing) return state;
+      return {
+        nodes: { ...state.nodes, [id]: { ...existing, ...updates, id } },
+      };
+    }),
+
+  updateModelNodeData: (id, data) =>
+    set((state) => {
+      const existing = state.nodes[id];
+      if (!existing) return state;
+      return {
+        nodes: {
+          ...state.nodes,
+          [id]: { ...existing, data: { ...existing.data, ...data } },
+        },
+      };
+    }),
+
+  // ========================================================================
+  // Model Edge Mutations
+  // ========================================================================
+
+  addModelEdge: (edge) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      const edgeIds = Array.isArray(view.edgeIds) ? view.edgeIds : [];
+
+      return {
+        edges: { ...state.edges, [edge.id]: edge },
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            edgeIds: edgeIds.includes(edge.id) ? edgeIds : [...edgeIds, edge.id],
+          },
+        },
+      };
+    }),
+
+  removeModelEdge: (id) =>
+    set((state) => {
+      const { [id]: _removed, ...remainingEdges } = state.edges;
+      const view = state.views[state.activeViewId];
+      if (!view) return { edges: remainingEdges };
+
+      return {
+        edges: remainingEdges,
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            edgeIds: (Array.isArray(view.edgeIds) ? view.edgeIds : []).filter((eid) => eid !== id),
+          },
+        },
+      };
+    }),
+
+  updateModelEdge: (id, updates) =>
+    set((state) => {
+      const existing = state.edges[id];
+      if (!existing) return state;
+      return {
+        edges: { ...state.edges, [id]: { ...existing, ...updates, id } },
+      };
+    }),
+
+  // ========================================================================
+  // Sticky Note Mutations
+  // ========================================================================
+
+  addModelStickyNote: (note, position) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      const nodeIds = Array.isArray(view.nodeIds) ? view.nodeIds : [];
+
+      return {
+        stickyNotes: { ...state.stickyNotes, [note.id]: note },
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            nodeIds: nodeIds.includes(note.id) ? nodeIds : [...nodeIds, note.id],
+            layout: { ...view.layout, [note.id]: position },
+          },
+        },
+      };
+    }),
+
+  removeModelStickyNote: (id) =>
+    set((state) => {
+      const { [id]: _removed, ...remaining } = state.stickyNotes;
+      const view = state.views[state.activeViewId];
+      if (!view) return { stickyNotes: remaining };
+
+      const { [id]: _layoutRemoved, ...remainingLayout } = view.layout;
+      return {
+        stickyNotes: remaining,
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            nodeIds: (Array.isArray(view.nodeIds) ? view.nodeIds : []).filter((nid) => nid !== id),
+            layout: remainingLayout,
+          },
+        },
+      };
+    }),
+
+  updateModelStickyNote: (id, updates) =>
+    set((state) => {
+      const existing = state.stickyNotes[id];
+      if (!existing) return state;
+      return {
+        stickyNotes: { ...state.stickyNotes, [id]: { ...existing, ...updates, id } },
+      };
+    }),
+
+  // ========================================================================
+  // View Mutations
+  // ========================================================================
+
+  updateNodePosition: (nodeId, position) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            layout: { ...view.layout, [nodeId]: position },
+          },
+        },
+      };
+    }),
+
+  updateNodePositions: (positions) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            layout: { ...view.layout, ...positions },
+          },
+        },
+      };
+    }),
+
+  updateGroupCollapse: (groupId, collapsed) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            groupState: {
+              ...view.groupState,
+              [groupId]: { collapsed },
+            },
+          },
+        },
+      };
+    }),
+
+  updateViewMeta: (meta) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            meta: { ...view.meta, ...meta },
+          },
+        },
+      };
+    }),
+
+  updateViewCanvas: (canvas) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            meta: {
+              ...view.meta,
+              canvas: { ...view.meta.canvas, ...canvas },
+            },
+          },
+        },
+      };
+    }),
+
+  // ========================================================================
+  // Group Model Mutations (hierarchy changes — no position changes)
+  // ========================================================================
+
+  setNodeParent: (nodeId, parentId) =>
+    set((state) => {
+      const existing = state.nodes[nodeId];
+      if (!existing) return state;
+
+      const updated: ModelNode = { ...existing };
+      if (parentId) {
+        updated.parentId = parentId;
+      } else {
+        delete updated.parentId;
+      }
+      return {
+        nodes: { ...state.nodes, [nodeId]: updated },
+      };
+    }),
+
+  updateGroupStyle: (groupId, style) =>
+    set((state) => {
+      const existing = state.nodes[groupId];
+      if (!existing) return state;
+      return {
+        nodes: {
+          ...state.nodes,
+          [groupId]: {
+            ...existing,
+            style: { ...(existing.style || {}), ...style },
+          },
+        },
+      };
+    }),
+
+  // ========================================================================
+  // Drag & Boundary Actions
+  // ========================================================================
+
+  applyDragPositions: (changes) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+
+      // Start with requested position updates
+      const newLayout = { ...view.layout };
+      for (const { nodeId, position } of changes) {
+        newLayout[nodeId] = position;
+      }
+
+      // Compute boundary expansion
+      const expansion = expandGroupBoundaries(changes, state.nodes, newLayout);
+
+      // Merge layout and style updates
+      for (const [id, pos] of Object.entries(expansion.layoutUpdates)) {
+        newLayout[id] = pos;
+      }
+
+      // Update model node styles for group dimension changes
+      let updatedNodes = state.nodes;
+      if (Object.keys(expansion.styleUpdates).length > 0) {
+        updatedNodes = { ...state.nodes };
+        for (const [id, style] of Object.entries(expansion.styleUpdates)) {
+          if (updatedNodes[id]) {
+            updatedNodes[id] = { ...updatedNodes[id], style };
+          }
+        }
+      }
+
+      return {
+        nodes: updatedNodes,
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            layout: newLayout,
+          },
+        },
+      };
+    }),
+
+  applyDropShrink: (droppedNodeIds) => {
+    const state = get();
+    const view = state.views[state.activeViewId];
+    if (!view) return false;
+
+    const shrink = shrinkGroupBoundaries(droppedNodeIds, state.nodes, view.layout);
+
+    const hasLayoutChanges = Object.keys(shrink.layoutUpdates).length > 0;
+    const hasStyleChanges = Object.keys(shrink.styleUpdates).length > 0;
+    if (!hasLayoutChanges && !hasStyleChanges) return false;
+
+    const newLayout = { ...view.layout, ...shrink.layoutUpdates };
+
+    let updatedNodes = state.nodes;
+    if (hasStyleChanges) {
+      updatedNodes = { ...state.nodes };
+      for (const [id, style] of Object.entries(shrink.styleUpdates)) {
+        if (updatedNodes[id]) {
+          updatedNodes[id] = { ...updatedNodes[id], style };
+        }
+      }
+    }
+
+    set({
+      nodes: updatedNodes,
+      views: {
+        ...state.views,
+        [state.activeViewId]: {
+          ...view,
+          layout: newLayout,
+        },
+      },
+    });
+    return true;
+  },
+
+  applyCollapsedGroupDrag: (groupId, delta) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+
+      const currentPos = view.layout[groupId] ?? { x: 0, y: 0 };
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            layout: {
+              ...view.layout,
+              [groupId]: {
+                x: currentPos.x + delta.x,
+                y: currentPos.y + delta.y,
+              },
+            },
+          },
+        },
+      };
+    }),
+
+  // ========================================================================
+  // Import/Export
+  // ========================================================================
+
+  importData: (data) =>
+    set(() => {
+      const nodes = { ...data.nodes };
+      const edges = { ...data.edges };
+      const stickyNotes = { ...data.stickyNotes };
+      const allNodeIds = [...Object.keys(nodes), ...Object.keys(stickyNotes)];
+      const allEdgeIds = Object.keys(edges);
+
+      const rawViews = data.views && typeof data.views === 'object' ? data.views : {};
+      const normalizedViews: Record<string, ViewDefinition> = {};
+      for (const [viewId, rawView] of Object.entries(rawViews)) {
+        normalizedViews[viewId] = ensureViewDefinition(
+          { ...(rawView as Partial<ViewDefinition>), id: viewId },
+          allNodeIds,
+          allEdgeIds
+        );
+      }
+
+      if (Object.keys(normalizedViews).length === 0) {
+        normalizedViews[DEFAULT_VIEW_ID] = ensureViewDefinition(undefined, allNodeIds, allEdgeIds);
+      }
+
+      const activeViewId =
+        typeof data.activeViewId === 'string' && normalizedViews[data.activeViewId]
+          ? data.activeViewId
+          : Object.keys(normalizedViews)[0];
+
+      return {
+        nodes,
+        edges,
+        stickyNotes,
+        views: normalizedViews,
+        activeViewId,
+      };
+    }),
+
+  exportData: (): WorkflowJSON => {
+    const state = get();
+    return {
+      version: 2,
+      nodes: { ...state.nodes },
+      edges: { ...state.edges },
+      stickyNotes: { ...state.stickyNotes },
+      views: { ...state.views },
+      activeViewId: state.activeViewId,
+    };
+  },
+
+  resetModel: () =>
+    set(() => {
+      const empty = createEmptyWorkflow();
+      return {
+        nodes: { ...empty.nodes },
+        edges: { ...empty.edges },
+        stickyNotes: { ...empty.stickyNotes },
+        views: { ...empty.views },
+        activeViewId: empty.activeViewId,
+      };
+    }),
+
+  // ========================================================================
+  // Helpers (read-only)
+  // ========================================================================
+
+  getActiveView: () => {
+    const state = get();
+    return state.views[state.activeViewId];
+  },
+
+  getNodePosition: (nodeId) => {
+    const state = get();
+    const view = state.views[state.activeViewId];
+    return view?.layout[nodeId];
+  },
+
+  isGroupCollapsed: (groupId) => {
+    const state = get();
+    const view = state.views[state.activeViewId];
+    return view?.groupState[groupId]?.collapsed ?? false;
+  },
+
+  /**
+   * Get all descendant node IDs (children, grandchildren, etc.).
+   * Includes cycle guard.
+   */
+  getDescendants: (nodeId) => {
+    const state = get();
+    const descendants: string[] = [];
+    const visited = new Set<string>();
+
+    const collect = (parentId: string) => {
+      if (visited.has(parentId)) return;
+      visited.add(parentId);
+      for (const [id, node] of Object.entries(state.nodes)) {
+        if (node.parentId === parentId && !visited.has(id)) {
+          descendants.push(id);
+          collect(id);
+        }
+      }
+    };
+
+    collect(nodeId);
+    return descendants;
+  },
+
+  /**
+   * Get all ancestor node IDs (parent, grandparent, etc.).
+   * Includes cycle guard.
+   */
+  getAncestors: (nodeId) => {
+    const state = get();
+    const ancestors: string[] = [];
+    const visited = new Set<string>();
+    let currentId: string | undefined = state.nodes[nodeId]?.parentId;
+
+    while (currentId) {
+      if (visited.has(currentId)) break;
+      visited.add(currentId);
+      ancestors.push(currentId);
+      currentId = state.nodes[currentId]?.parentId;
+    }
+
+    return ancestors;
+  },
+}));

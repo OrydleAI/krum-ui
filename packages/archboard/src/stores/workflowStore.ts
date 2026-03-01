@@ -2,17 +2,26 @@ import { create } from 'zustand';
 import type { Node, Edge, Viewport, NodeChange, EdgeChange, Connection } from '@xyflow/react';
 import { applyNodeChanges, applyEdgeChanges, addEdge as rfAddEdge, MarkerType } from '@xyflow/react';
 import type { 
-  WorkflowJSON, 
+  LegacyWorkflowJSON, 
+  WorkflowJSON,
   ClipboardData,
   StickyNote,
   AppNode,
-  AppEdge
+  AppEdge,
+  WorkflowNodeType,
+  ModelNode,
+  ModelEdge,
+  WorkflowLayoutEntry,
+  WorkflowPosition,
 } from '../types/workflow';
 import { createClipboardActions } from './modules/clipboardActions';
 import { createGroupActions } from './modules/groupActions';
 import { createStickyNoteActions } from './modules/stickyNoteActions';
 import { createHistoryActions } from './modules/historyActions';
 import { createWorkflowActions } from './modules/workflowActions';
+import { useModelStore } from './modelStore';
+import { deriveReactFlowNodes, deriveReactFlowEdges } from './viewDerived';
+import { detectVersion, migrateV1ToV2 } from '../utils/modelMigration';
 import { getNodeDimensions } from '../utils/nodeDimensions';
 import { GRID_SIZE } from '../utils/grid';
 import { GROUP_PADDING } from '../constants/canvas';
@@ -151,9 +160,9 @@ interface WorkflowState {
 
   // Workflow import/export
   exportToJSON: () => WorkflowJSON;
-  importFromJSON: (json: WorkflowJSON) => void;
-  importWorkflow: (workflow: WorkflowJSON) => void;
-  exportWorkflow: () => WorkflowJSON;
+  importFromJSON: (json: WorkflowJSON | LegacyWorkflowJSON) => void;
+  importWorkflow: (workflow: LegacyWorkflowJSON) => void;
+  exportWorkflow: () => LegacyWorkflowJSON;
   resetWorkflow: () => void;
   
   // Helper functions
@@ -174,6 +183,10 @@ interface WorkflowState {
   markDirty: () => void;
   markClean: () => void;
   
+  // Model sync — re-derive nodes/edges from model store
+  rederiveFromModel: () => void;
+  syncPositionsToModel: () => void;
+  
   // UI preference actions
   setShowNodeTypes: (show: boolean) => void;
   toggleShowNodeTypes: () => void;
@@ -181,7 +194,105 @@ interface WorkflowState {
 
 const initialViewport: Viewport = { x: 0, y: 0, zoom: 1 };
 
+// ============================================================================
+// Model Conversion Helpers
+// ============================================================================
+
+/** Convert a ReactFlow AppNode to a ModelNode. */
+function appNodeToModelNode(node: AppNode): ModelNode {
+  const modelData = { ...node.data };
+  delete modelData.width;
+  delete modelData.height;
+
+  const modelNode: ModelNode = {
+    id: node.id,
+    type: node.type as WorkflowNodeType,
+    data: modelData,
+  };
+  if (node.parentId) {
+    modelNode.parentId = node.parentId;
+  }
+  if (node.type === 'group' && node.style) {
+    modelNode.style = { ...node.style } as Record<string, unknown>;
+  }
+  return modelNode;
+}
+
+/** Convert a ReactFlow AppEdge to a ModelEdge. */
+function appEdgeToModelEdge(edge: AppEdge): ModelEdge {
+  return {
+    id: edge.id,
+    source: { nodeId: edge.source, handle: edge.sourceHandle || undefined },
+    dest: { nodeId: edge.target, handle: edge.targetHandle || undefined },
+    name: (edge.data?.label as string) || (edge.label as string) || '',
+  };
+}
+
+/**
+ * Resolve the model layout position for a ReactFlow node.
+ * For collapsed groups, keep the expanded/original position in model layout.
+ */
+function getNodeLayoutPosition(node: AppNode): WorkflowLayoutEntry {
+  const originalPosition = node.data?.originalPosition as WorkflowPosition | undefined;
+  const isCollapsedGroup =
+    node.type === 'custom' &&
+    node.data?.isCollapsed === true &&
+    node.data?.originalType === 'group' &&
+    originalPosition;
+
+  const layoutEntry: WorkflowLayoutEntry = isCollapsedGroup
+    ? { x: originalPosition.x, y: originalPosition.y }
+    : { x: node.position.x, y: node.position.y };
+
+  if (!isCollapsedGroup) {
+    if (node.type === 'sticky-note') {
+      const stickyWidth = typeof node.data?.width === 'number' ? node.data.width : undefined;
+      const stickyHeight = typeof node.data?.height === 'number' ? node.data.height : undefined;
+      if (typeof stickyWidth === 'number') {
+        layoutEntry.width = stickyWidth;
+      }
+      if (typeof stickyHeight === 'number') {
+        layoutEntry.height = stickyHeight;
+      }
+    } else {
+      const styleWidth = typeof node.style?.width === 'number' ? node.style.width : undefined;
+      const styleHeight = typeof node.style?.height === 'number' ? node.style.height : undefined;
+      const dataWidth = typeof node.data?.width === 'number' ? node.data.width : undefined;
+      const dataHeight = typeof node.data?.height === 'number' ? node.data.height : undefined;
+      const width = styleWidth ?? dataWidth;
+      const height = styleHeight ?? dataHeight;
+      if (typeof width === 'number') {
+        layoutEntry.width = width;
+      }
+      if (typeof height === 'number') {
+        layoutEntry.height = height;
+      }
+    }
+  }
+
+  return layoutEntry;
+}
+
+/** Sync ALL current node positions and group styles to modelStore. */
+function syncAllPositionsToModelStore(nodes: AppNode[]): void {
+  const ms = useModelStore.getState();
+  const positions: Record<string, WorkflowLayoutEntry> = {};
+  for (const node of nodes) {
+    positions[node.id] = getNodeLayoutPosition(node);
+  }
+  ms.updateNodePositions(positions);
+
+  // Also sync group dimension styles
+  for (const node of nodes) {
+    if (node.type === 'group' && node.style) {
+      ms.updateGroupStyle(node.id, node.style as Record<string, unknown>);
+    }
+  }
+}
+
+// ============================================================================
 // Boundary expansion/shrink constants
+// ============================================================================
 // MIN_PADDING: Minimum distance from group edge to any child node (enforced on all 4 sides)
 const MIN_PADDING = GROUP_PADDING;
 const SHRINK_THRESHOLD_MULTIPLIER = 1; // Shrink when difference > 1 grid step
@@ -520,10 +631,15 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   setNodes: (nodes) => set({ nodes, isDirty: true }),
   setEdges: (edges) => set({ edges, isDirty: true }),
   setViewport: (viewport) => set({ viewport }),
-  addNode: (node) => set((state) => ({ nodes: [...state.nodes, node], isDirty: true })),
-  removeNode: (id) => set((state) => {
+  addNode: (node) => {
+    set((state) => ({ nodes: [...state.nodes, node], isDirty: true }));
+    // Sync to model store
+    useModelStore.getState().addModelNode(appNodeToModelNode(node), node.position);
+  },
+  removeNode: (id) => {
+    const state = get();
     const nodeToRemove = state.nodes.find((n) => n.id === id);
-    if (!nodeToRemove) return state;
+    if (!nodeToRemove) return;
 
     // Helper to get absolute position of a node by traversing parent chain
     const getAbsolutePosition = (node: Node): { x: number; y: number } => {
@@ -548,54 +664,90 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       
       if (childNodes.length > 0) {
         // Update direct child nodes to remove their parent reference and convert to absolute positions
-        // Grandchildren and deeper descendants keep their relative parent references
         const updatedNodes = state.nodes.map((node) => {
           if (node.parentId === id) {
-            // Only direct children get unparented - calculate their absolute position
             const absolutePos = getAbsolutePosition(node);
-            
             return {
               ...node,
-              parentId: undefined, // Remove parent reference
-              position: absolutePos, // Set absolute position
-              extent: undefined // Remove extent constraint
+              parentId: undefined,
+              position: absolutePos,
+              extent: undefined
             };
           }
           return node;
-        }).filter((n) => n.id !== id); // Remove the group node itself
+        }).filter((n) => n.id !== id);
         
-        return { 
-          nodes: updatedNodes, 
-          isDirty: true 
-        };
+        set({ nodes: updatedNodes, isDirty: true });
+        
+        // Sync to model: reparent children and remove node
+        const ms = useModelStore.getState();
+        childNodes.forEach((child) => {
+          const absolutePos = getAbsolutePosition(child);
+          ms.setNodeParent(child.id, undefined);
+          ms.updateNodePosition(child.id, absolutePos);
+        });
+        ms.removeModelNode(id);
+        return;
       }
     }
     
-    // For non-group nodes or groups with no children, just remove the node
-    return { 
-      nodes: state.nodes.filter((n) => n.id !== id), 
-      isDirty: true 
-    };
-  }),
-  updateNode: (id, updates) =>
+    // For non-group nodes or groups with no children
+    set({ nodes: state.nodes.filter((n) => n.id !== id), isDirty: true });
+    useModelStore.getState().removeModelNode(id);
+  },
+  updateNode: (id, updates) => {
     set((state) => ({
       nodes: state.nodes.map((n) => (n.id === id ? { ...n, ...updates } : n)),
       isDirty: true,
-    })),
-  addEdge: (edge) => set((state) => {
+    }));
+    // Sync relevant updates to model
+    const node = get().nodes.find((n) => n.id === id);
+    if (node) {
+      const ms = useModelStore.getState();
+      // Push data and style changes
+      if (updates.data) {
+        const sanitizedData = { ...updates.data };
+        delete sanitizedData.width;
+        delete sanitizedData.height;
+        if (Object.keys(sanitizedData).length > 0) {
+          ms.updateModelNodeData(id, sanitizedData);
+        }
+      }
+      if (node.type === 'group' && updates.style) {
+        ms.updateGroupStyle(id, updates.style as Record<string, unknown>);
+      }
+      if ('parentId' in updates) {
+        ms.setNodeParent(id, updates.parentId as string | undefined);
+      }
+      const hasDimensionUpdate =
+        !!updates.style ||
+        (typeof updates.data?.width === 'number') ||
+        (typeof updates.data?.height === 'number');
+      if (updates.position || hasDimensionUpdate) {
+        ms.updateNodePosition(id, getNodeLayoutPosition(node));
+      }
+    }
+  },
+  addEdge: (edge) => {
+    const state = get();
     // ⚠️ CRITICAL: Prevent duplicate edges (same source→target combination)
     const isDuplicate = state.edges.some(e => e.source === edge.source && e.target === edge.target);
     if (isDuplicate) {
       console.warn(`⚠️ Skipping duplicate edge: ${edge.source} → ${edge.target}`);
-      return state;
+      return;
     }
-    return { edges: [...state.edges, edge], isDirty: true };
-  }),
-  removeEdge: (id) => set((state) => ({ edges: state.edges.filter((e) => e.id !== id), isDirty: true })),
-  forceRemoveEdge: (id) => set((state) => ({ 
-    edges: state.edges.filter((e) => e.id !== id), 
-    isDirty: true 
-  })),
+    set({ edges: [...state.edges, edge], isDirty: true });
+    // Sync to model store
+    useModelStore.getState().addModelEdge(appEdgeToModelEdge(edge));
+  },
+  removeEdge: (id) => {
+    set((state) => ({ edges: state.edges.filter((e) => e.id !== id), isDirty: true }));
+    useModelStore.getState().removeModelEdge(id);
+  },
+  forceRemoveEdge: (id) => {
+    set((state) => ({ edges: state.edges.filter((e) => e.id !== id), isDirty: true }));
+    useModelStore.getState().removeModelEdge(id);
+  },
   setSelectedNodes: (ids) => set({ selectedNodes: ids }),
   setSelectedEdges: (ids) => set({ selectedEdges: ids }),
   setSelectedStickyNotes: (ids) => set({ selectedStickyNotes: ids }),
@@ -613,7 +765,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       id: string; 
       position?: { x: number; y: number }; 
       dragging?: boolean 
-    } => change.type === 'position' && 'dragging' in change);
+    } => change.type === 'position');
     
     const draggingChanges = positionChanges.filter(change => change.dragging === true);
     const droppedChanges = positionChanges.filter(change => change.dragging === false);
@@ -624,6 +776,8 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     if (draggingChanges.length > 0) {
       nextNodes = expandGroupBoundariesInline(nextNodes, draggingChanges);
       set({ nodes: nextNodes, isDirty: true, wasDragging: true });
+      // Sync positions + boundary changes to model store
+      syncAllPositionsToModelStore(nextNodes);
       return;
     }
     
@@ -666,12 +820,55 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       }
       
       set({ nodes: nextNodes, isDirty: true, wasDragging: false });
+      // Sync positions + boundary changes to model store
+      syncAllPositionsToModelStore(nextNodes);
       // EXCEPTION: Store-managed history for drag-end (see History Convention above)
       // Saves history only once on drop (dragging: true → false transition)
       get().saveToHistory();
       return;
     }
     
+    if (positionChanges.length > 0) {
+      // Handle collapsed-group position updates even when ReactFlow emits
+      // only a terminal position event (no dragging=true phase).
+      for (const change of positionChanges) {
+        if (!change.position) continue;
+
+        const nodeIndex = nextNodes.findIndex((node) => node.id === change.id);
+        if (nodeIndex === -1) continue;
+
+        const node = nextNodes[nodeIndex];
+        const oldNode = state.nodes.find((existingNode) => existingNode.id === node.id);
+
+        if (
+          node.data?.isCollapsed &&
+          node.data?.originalType === 'group' &&
+          node.data?.originalPosition &&
+          oldNode
+        ) {
+          const deltaX = change.position.x - oldNode.position.x;
+          const deltaY = change.position.y - oldNode.position.y;
+          const currentOriginalPos = node.data.originalPosition as { x: number; y: number };
+
+          nextNodes[nodeIndex] = {
+            ...node,
+            data: {
+              ...node.data,
+              originalPosition: {
+                x: currentOriginalPos.x + deltaX,
+                y: currentOriginalPos.y + deltaY,
+              },
+            },
+          };
+        }
+      }
+
+      set({ nodes: nextNodes, isDirty: true, wasDragging: false });
+      syncAllPositionsToModelStore(nextNodes);
+      get().saveToHistory();
+      return;
+    }
+
     // For all other changes (selection, remove, etc.)
     set({ nodes: nextNodes, isDirty: true });
     
@@ -738,6 +935,10 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       isDirty: true,
       pendingEdgeLabelEditId: wasAdded ? newEdge.id : state.pendingEdgeLabelEditId,
     });
+    // Sync to model store
+    if (wasAdded) {
+      useModelStore.getState().addModelEdge(appEdgeToModelEdge(newEdge as AppEdge));
+    }
     // EXCEPTION: Store-managed history for edge connection (see History Convention above)
     get().saveToHistory();
   },
@@ -949,9 +1150,69 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   setShowNodeTypes: (show: boolean) => set({ showNodeTypes: show }),
   toggleShowNodeTypes: () => set((state) => ({ showNodeTypes: !state.showNodeTypes })),
   
-  // These are aliases for actions in createWorkflowActions
-  exportToJSON: () => get().exportWorkflow(),
-  importFromJSON: (json) => get().importWorkflow(json),
+  // Import/export methods
+  exportToJSON: (): WorkflowJSON => {
+    const state = get();
+    const modelStore = useModelStore.getState();
+    
+    // Step 1: Sync current ReactFlow positions back to model view
+    const layoutUpdates: Record<string, WorkflowLayoutEntry> = {};
+    for (const node of state.nodes) {
+      layoutUpdates[node.id] = getNodeLayoutPosition(node);
+    }
+    for (const sticky of state.stickyNotes || []) {
+      if (sticky.position) {
+        const entry: WorkflowLayoutEntry = {
+          x: sticky.position.x,
+          y: sticky.position.y,
+        };
+        if (typeof sticky.width === 'number') {
+          entry.width = sticky.width;
+        }
+        if (typeof sticky.height === 'number') {
+          entry.height = sticky.height;
+        }
+        layoutUpdates[sticky.id] = entry;
+      }
+    }
+    modelStore.updateNodePositions(layoutUpdates);
+    
+    // Step 2: Sync viewport
+    modelStore.updateViewCanvas({
+      zoom: state.viewport?.zoom ?? 1,
+      pan: { x: state.viewport?.x ?? 0, y: state.viewport?.y ?? 0 },
+    });
+    
+    // Step 3: Export from modelStore
+    return modelStore.exportData();
+  },
+  
+  importFromJSON: (json: WorkflowJSON | LegacyWorkflowJSON) => {
+    const version = detectVersion(json);
+    const data = version === 2 ? (json as WorkflowJSON) : migrateV1ToV2(json as LegacyWorkflowJSON);
+    
+    // Import into modelStore (source of truth)
+    useModelStore.getState().importData(data);
+
+    // Hydrate from model+view derivation.
+    const activeView = data.views[data.activeViewId];
+    if (activeView) {
+      set({
+        viewport: {
+          x: activeView.meta.canvas.pan.x,
+          y: activeView.meta.canvas.pan.y,
+          zoom: activeView.meta.canvas.zoom,
+        },
+        hiddenNodes: {},
+        hiddenEdges: {},
+        selectedNodes: [],
+        selectedEdges: [],
+        selectedStickyNotes: [],
+        isDirty: true,
+      });
+    }
+    get().rederiveFromModel();
+  },
   
   // Utility
   markDirty: () => set(() => ({
@@ -962,6 +1223,42 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     isDirty: false,
     lastSaved: Date.now()
   })),
+
+  // ========================================================================
+  // Model Sync Actions
+  // ========================================================================
+
+  /**
+   * Re-derive nodes/edges from modelStore into workflowStore.
+   * Call after any modelStore mutation that changes the graph structure
+   * or view state (collapse/expand, import, etc.).
+   */
+  rederiveFromModel: () => {
+    const ms = useModelStore.getState();
+    const view = ms.views[ms.activeViewId];
+    if (!view) return;
+    const nodes = deriveReactFlowNodes(ms.nodes, ms.stickyNotes, view);
+    const edges = deriveReactFlowEdges(ms.nodes, ms.edges, view);
+    // Also rebuild stickyNotes from model
+    const stickyNotes: StickyNote[] = Object.entries(ms.stickyNotes).map(([id, note]) => ({
+      id,
+      text: note.text,
+      color: note.color,
+      width: note.width,
+      height: note.height,
+      position: view.layout[id] ?? { x: 0, y: 0 },
+    }));
+    set({ nodes, edges, stickyNotes, isDirty: true });
+  },
+
+  /**
+   * Sync current node positions and group styles from workflowStore
+   * into modelStore. Call after boundary expansion/shrink or any
+   * operation that modifies node positions outside of modelStore.
+   */
+  syncPositionsToModel: () => {
+    syncAllPositionsToModelStore(get().nodes);
+  },
 }));
 
 // Expose store on window for debugging (development only)

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { sanitizeEdges, sanitizeWorkflow } from './edgeValidation';
 import type { Edge } from '@xyflow/react';
-import type { AppNode, WorkflowJSON } from '../types/workflow';
+import type { AppNode, LegacyWorkflowJSON } from '../types/workflow';
 
 // ---------------------------------------------------------------------------
 // Helpers — tiny node/edge factory functions
@@ -173,7 +173,7 @@ describe('edgeValidation', () => {
     // -------------------------------------------------------------------------
     describe('sanitizeWorkflow', () => {
         it('should return the workflow unchanged (current implementation is pass-through)', () => {
-            const workflow: WorkflowJSON = {
+            const workflow: LegacyWorkflowJSON = {
                 nodes: [],
                 connections: {},
                 stickyNotes: [],

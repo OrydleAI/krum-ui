@@ -2,7 +2,7 @@ import type { Edge, Viewport } from '@xyflow/react';
 import type { AppNode } from '../../types/workflow';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { MarkerType } from '@xyflow/react';
-import type { WorkflowJSON, ConnectionsMap, WorkflowNode, WorkflowConnection } from '../../types/workflow';
+import type { LegacyWorkflowJSON, ConnectionsMap, WorkflowNode, WorkflowConnection } from '../../types/workflow';
 import { sanitizeEdges } from '../../utils/edgeValidation';
 import {
   inferEdgeTypeFromHandleIds,
@@ -10,6 +10,7 @@ import {
   normalizeTargetHandleId,
   toConnectionMapHandleId,
 } from '../../utils/edgeHandles';
+import { useModelStore } from '../modelStore';
 import { GRID_SIZE } from '../../utils/grid';
 import { normalizeWorkflowJSON } from '../../utils/workflowNormalization';
 import {
@@ -338,8 +339,8 @@ const connectionsMapToEdges = (connectionsMap: ConnectionsMap, nodes: AppNode[])
 
 export interface WorkflowActionsInterface {
   // Workflow actions
-  importWorkflow: (workflow: WorkflowJSON) => void;
-  exportWorkflow: () => WorkflowJSON;
+  importWorkflow: (workflow: LegacyWorkflowJSON) => void;
+  exportWorkflow: () => LegacyWorkflowJSON;
   resetWorkflow: () => void;
   
   // Helper functions
@@ -350,7 +351,7 @@ export interface WorkflowActionsInterface {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterface => ({
   // Workflow actions
-  importWorkflow: (workflow: WorkflowJSON) => set(() => {
+  importWorkflow: (workflow: LegacyWorkflowJSON) => set(() => {
     const normalizedWorkflow = normalizeWorkflowJSON(workflow);
     console.log('ðŸ“¥ Importing workflow:', {
       nodeCount: normalizedWorkflow.nodes.length,
@@ -559,7 +560,7 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
     };
   }),
   
-  exportWorkflow: (): WorkflowJSON => {
+  exportWorkflow: (): LegacyWorkflowJSON => {
     const state = get();
     
     // Debug logging for edge export verification
@@ -595,7 +596,7 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
     const edgeDetails = state.edges.map((e: Edge) => `${e.source}â†’${e.target}`).join(', ');
     console.log(`ðŸ“Š Export snapshot: {edgeCount: ${state.edges.length}, edges: [${edgeDetails}]}`);
     
-    const result: WorkflowJSON = {
+    const result: LegacyWorkflowJSON = {
       nodes: state.nodes.map(convertToWorkflowNode),
       connections: connectionsMap,
       stickyNotes: state.stickyNotes,
@@ -624,22 +625,25 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
     return result;
   },
   
-  resetWorkflow: () => set(() => ({
-    nodes: [],
-    edges: [],
-    viewport: { x: 0, y: 0, zoom: 1 },
-    stickyNotes: [],
-    selectedNodes: [],
-    selectedEdges: [],
-    // Reset group state
-    hiddenNodes: {},
-    hiddenEdges: {},
-    history: [],
-    historyIndex: -1,
-    clipboard: null,
-    isDirty: false,
-    pendingEdgeLabelEditId: null,
-  })),
+  resetWorkflow: () => {
+    useModelStore.getState().resetModel();
+    set(() => ({
+      nodes: [],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      stickyNotes: [],
+      selectedNodes: [],
+      selectedEdges: [],
+      // Reset group state
+      hiddenNodes: {},
+      hiddenEdges: {},
+      history: [],
+      historyIndex: -1,
+      clipboard: null,
+      isDirty: false,
+      pendingEdgeLabelEditId: null,
+    }));
+  },
   
   // Helper functions
   getNodeByLabel: (label: string) => {

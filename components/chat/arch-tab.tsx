@@ -5,8 +5,7 @@ import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 
 import {
   ArchWorkflowCanvas,
-  EMPTY_ARCH_WORKFLOW_JSON,
-  normalizeArchWorkflowJSON,
+  createEmptyArchWorkflowJSON,
   type ArchWorkflowCanvasRef,
   type ArchWorkflowJSON,
   useArchWorkflowStore,
@@ -63,9 +62,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
 
       if (cachedEntry) {
         currentVersionRef.current = cachedEntry.version;
-        setWorkflowToImport(
-          normalizeArchWorkflowJSON(cachedEntry.workflow ?? EMPTY_ARCH_WORKFLOW_JSON)
-        );
+        setWorkflowToImport(cachedEntry.workflow ?? createEmptyArchWorkflowJSON());
         setIsLoading(false);
       } else {
         setIsLoading(true);
@@ -84,9 +81,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
         return;
       }
 
-      const workflow = normalizeArchWorkflowJSON(
-        result.data.arch_canvas_data ?? EMPTY_ARCH_WORKFLOW_JSON
-      );
+      const workflow = result.data.arch_canvas_data ?? createEmptyArchWorkflowJSON();
       const fetchedVersion = result.data.arch_canvas_version;
 
       setProjectCache(projectId, {
@@ -173,9 +168,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
         if (result.success) {
           currentVersionRef.current = result.data.arch_canvas_version;
           setProjectCache(projectId, {
-            workflow: normalizeArchWorkflowJSON(
-              result.data.arch_canvas_data ?? EMPTY_ARCH_WORKFLOW_JSON
-            ),
+            workflow: result.data.arch_canvas_data ?? createEmptyArchWorkflowJSON(),
             version: result.data.arch_canvas_version,
             updatedAt: result.data.updated_at,
             lastSyncedAt: Date.now(),

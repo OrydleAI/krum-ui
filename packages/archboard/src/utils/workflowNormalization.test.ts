@@ -3,7 +3,7 @@ import {
     normalizeWorkflowJSON,
     EMPTY_WORKFLOW_JSON,
 } from './workflowNormalization';
-import type { WorkflowJSON } from '../types/workflow';
+import type { LegacyWorkflowJSON } from '../types/workflow';
 
 describe('workflowNormalization', () => {
     // ---------------------------------------------------------------------------
@@ -544,7 +544,7 @@ describe('workflowNormalization', () => {
         // ---- Round-trip stability -----------------------------------------------
         describe('round-trip stability', () => {
             it('normalising an already-normalised workflow should produce an identical result', () => {
-                const validWorkflow: WorkflowJSON = {
+                const validWorkflow: LegacyWorkflowJSON = {
                     nodes: [
                         { id: 'a', type: 'system', position: { x: 10, y: 20 }, data: { label: 'A' } },
                         { id: 'b', type: 'container', position: { x: 100, y: 200 }, data: { label: 'B' } },

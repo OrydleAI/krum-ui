@@ -39,8 +39,25 @@ vi.mock("@krum/archboard", () => {
 
     return {
         ArchWorkflowCanvas,
-        EMPTY_ARCH_WORKFLOW_JSON: { nodes: [], connections: {}, stickyNotes: [], meta: {} },
-        normalizeArchWorkflowJSON: vi.fn((w: any) => w ?? { nodes: [], connections: {}, stickyNotes: [], meta: {} }),
+        createEmptyArchWorkflowJSON: vi.fn(() => ({
+            version: 2,
+            nodes: {},
+            edges: {},
+            stickyNotes: {},
+            views: {
+                view_default: {
+                    id: "view_default",
+                    name: "Main View",
+                    nodeIds: [],
+                    edgeIds: [],
+                    layout: {},
+                    groupState: {},
+                    scopeNodeId: null,
+                    meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+                },
+            },
+            activeViewId: "view_default",
+        })),
         useArchWorkflowStore,
     };
 });
@@ -109,7 +126,27 @@ const FAKE_ARCH_RESULT = {
     success: true as const,
     data: {
         project_id: 1,
-        arch_canvas_data: { nodes: [{ id: "n1" }], connections: {}, stickyNotes: [], meta: {} } as any,
+        arch_canvas_data: {
+            version: 2,
+            nodes: {
+                n1: { id: "n1", type: "workflow", data: { label: "n1" } },
+            },
+            edges: {},
+            stickyNotes: {},
+            views: {
+                view_default: {
+                    id: "view_default",
+                    name: "Main View",
+                    nodeIds: ["n1"],
+                    edgeIds: [],
+                    layout: { n1: { x: 0, y: 0 } },
+                    groupState: {},
+                    scopeNodeId: null,
+                    meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+                },
+            },
+            activeViewId: "view_default",
+        } as any,
         arch_canvas_version: 1,
         updated_at: "2026-01-01T00:00:00Z",
     },
@@ -227,7 +264,25 @@ describe("ArchTab", () => {
             // Pre-populate cache — component shows canvas immediately from cache
             resetCacheState({
                 5: {
-                    workflow: { nodes: [], connections: {}, stickyNotes: [], meta: {} },
+                    workflow: {
+                        version: 2,
+                        nodes: {},
+                        edges: {},
+                        stickyNotes: {},
+                        views: {
+                            view_default: {
+                                id: "view_default",
+                                name: "Main View",
+                                nodeIds: [],
+                                edgeIds: [],
+                                layout: {},
+                                groupState: {},
+                                scopeNodeId: null,
+                                meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+                            },
+                        },
+                        activeViewId: "view_default",
+                    },
                     version: 2,
                     updatedAt: "2026-01-01T00:00:00Z",
                     lastSyncedAt: Date.now(),

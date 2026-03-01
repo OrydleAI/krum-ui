@@ -8,7 +8,7 @@ import { createNodeAttachmentActions } from './groupActions/nodeAttachment';
 export type { GroupActionsInterface } from './groupActions/types';
 
 export const createGroupActions = (set: any, get: any): GroupActionsInterface => ({
-  ...createGroupLifecycleActions(set),
+  ...createGroupLifecycleActions(set, get),
   ...createGroupCollapseActions(set, get),
   ...createNodeAttachmentActions(set,get),
   ...createGroupBoundaryActions(set),

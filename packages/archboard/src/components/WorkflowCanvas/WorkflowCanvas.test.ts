@@ -44,12 +44,16 @@ describe("@krum/archboard public API", () => {
             expect(EMPTY_ARCH_WORKFLOW_JSON).not.toBeNull();
         });
 
-        it("has a nodes array", () => {
-            expect(Array.isArray((EMPTY_ARCH_WORKFLOW_JSON as any).nodes)).toBe(true);
+        it("has a v2 version field", () => {
+            expect((EMPTY_ARCH_WORKFLOW_JSON as any).version).toBe(2);
         });
 
-        it("has a connections object", () => {
-            expect(typeof (EMPTY_ARCH_WORKFLOW_JSON as any).connections).toBe("object");
+        it("has a nodes record", () => {
+            expect(typeof (EMPTY_ARCH_WORKFLOW_JSON as any).nodes).toBe("object");
+        });
+
+        it("has an edges record", () => {
+            expect(typeof (EMPTY_ARCH_WORKFLOW_JSON as any).edges).toBe("object");
         });
     });
 
@@ -61,33 +65,49 @@ describe("@krum/archboard public API", () => {
         it("returns safe defaults for null input", () => {
             const result = normalizeArchWorkflowJSON(null as any);
             expect(result).toBeDefined();
-            expect(Array.isArray(result.nodes)).toBe(true);
+            expect(result.version).toBe(2);
+            expect(typeof result.nodes).toBe("object");
         });
 
         it("returns safe defaults for undefined input", () => {
             const result = normalizeArchWorkflowJSON(undefined as any);
             expect(result).toBeDefined();
-            expect(Array.isArray(result.nodes)).toBe(true);
+            expect(result.version).toBe(2);
+            expect(typeof result.nodes).toBe("object");
         });
 
         it("normalizes a well-formed workflow without losing nodes", () => {
             const input = {
-                nodes: [
-                    { id: "n1", type: "system", position: { x: 0, y: 0 }, data: { label: "API" } },
-                ],
-                connections: {},
-                stickyNotes: [],
-                meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+                version: 2,
+                nodes: {
+                    n1: { id: "n1", type: "workflow", data: { label: "API" } },
+                },
+                edges: {},
+                stickyNotes: {},
+                views: {
+                    view_default: {
+                        id: "view_default",
+                        name: "Main View",
+                        nodeIds: ["n1"],
+                        edgeIds: [],
+                        layout: { n1: { x: 0, y: 0 } },
+                        groupState: {},
+                        scopeNodeId: null,
+                        meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+                    },
+                },
+                activeViewId: "view_default",
             };
             const result = normalizeArchWorkflowJSON(input as any);
-            expect(result.nodes).toHaveLength(1);
-            expect(result.nodes[0].id).toBe("n1");
+            expect(Object.keys(result.nodes)).toHaveLength(1);
+            expect(result.nodes.n1.id).toBe("n1");
         });
 
         it("normalizes an empty-object workflow to safe defaults", () => {
             const result = normalizeArchWorkflowJSON({} as any);
-            expect(Array.isArray(result.nodes)).toBe(true);
-            expect(typeof result.connections).toBe("object");
+            expect(result.version).toBe(2);
+            expect(typeof result.nodes).toBe("object");
+            expect(typeof result.edges).toBe("object");
         });
     });
 });
