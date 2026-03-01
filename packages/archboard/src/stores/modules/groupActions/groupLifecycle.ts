@@ -2,6 +2,7 @@ import type { Node } from '@xyflow/react';
 import { GROUP_PADDING } from '../../../constants/canvas';
 import type { WorkflowStateForGroups } from './types';
 import { getAbsolutePosition, getNodeSize, sortNodesByHierarchy } from './utils';
+import { useModelStore } from '../../modelStore';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createGroupLifecycleActions = (set: any, get?: any) => ({
@@ -103,11 +104,45 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
 
     // CRITICAL FIX: Update boundaries after grouping
     if (newGroupId && get) {
+      const model = useModelStore.getState();
+      const groupedState = get();
+      const groupNode = groupedState.nodes.find((node: Node) => node.id === newGroupId);
+
+      if (groupNode) {
+        model.addModelNode(
+          {
+            id: groupNode.id,
+            type: 'group',
+            data: { ...(groupNode.data || {}) },
+            ...(groupNode.style ? { style: { ...(groupNode.style as Record<string, unknown>) } } : {}),
+          },
+          groupNode.position
+        );
+        if (groupNode.style) {
+          model.updateGroupStyle(groupNode.id, groupNode.style as Record<string, unknown>);
+        }
+
+        groupedState.nodes.forEach((node: Node) => {
+          if (node.parentId === newGroupId) {
+            model.setNodeParent(node.id, newGroupId);
+            model.updateNodePosition(node.id, node.position);
+          }
+        });
+      }
+
       get().updateGroupBoundary(newGroupId);
+      get().syncPositionsToModel();
     }
   },
 
-  ungroupNode: (groupId: string) =>
+  ungroupNode: (groupId: string) => {
+    const beforeState = get?.();
+    const previousGroupChildren = beforeState
+      ? beforeState.nodes
+          .filter((node: Node) => node.parentId === groupId)
+          .map((node: Node) => node.id)
+      : [];
+
     set((state: WorkflowStateForGroups) => {
       const groupNode = state.nodes.find((node: Node) => node.id === groupId && node.type === 'group');
       if (!groupNode) return state;
@@ -151,5 +186,19 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
         selectedNodes: childNodes.map((node: Node) => node.id),
         isDirty: true,
       };
-    }),
+    });
+
+    if (get) {
+      const model = useModelStore.getState();
+      const currentState = get();
+      model.removeModelNode(groupId);
+      previousGroupChildren.forEach((childId: string) => {
+        const child = currentState.nodes.find((node: Node) => node.id === childId);
+        if (!child) return;
+        model.setNodeParent(childId, child.parentId || undefined);
+        model.updateNodePosition(childId, child.position);
+      });
+      get().syncPositionsToModel();
+    }
+  },
 });

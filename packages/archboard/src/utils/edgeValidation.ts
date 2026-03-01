@@ -1,5 +1,5 @@
 import type { Edge } from '@xyflow/react';
-import type { WorkflowJSON, AppNode } from '../types/workflow';
+import type { LegacyWorkflowJSON, AppNode } from '../types/workflow';
 import { getHandleSide, KNOWN_HANDLE_IDS } from './edgeHandles';
 
 /**
@@ -100,7 +100,7 @@ export function sanitizeEdges(edges: Edge[], nodes: AppNode[]): Edge[] {
  * @param workflow - The workflow JSON to validate
  * @returns Sanitized workflow with only valid edges
  */
-export function sanitizeWorkflow(workflow: WorkflowJSON): WorkflowJSON {
+export function sanitizeWorkflow(workflow: LegacyWorkflowJSON): LegacyWorkflowJSON {
   // For now, return workflow as-is since validation happens after
   // ConnectionsMap -> Edges conversion in workflowActions.ts
   // This function can be enhanced later to validate connections directly

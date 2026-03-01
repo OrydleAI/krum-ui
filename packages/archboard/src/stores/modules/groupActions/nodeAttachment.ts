@@ -1,10 +1,11 @@
 import type { Node } from '@xyflow/react';
 import type { WorkflowStateForGroups } from './types';
 import { getAbsolutePosition } from './utils';
+import { useModelStore } from '../../modelStore';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createNodeAttachmentActions = (set: any, get?: any) => ({
-  detachNodeFromGroup: (nodeId: string) =>
+  detachNodeFromGroup: (nodeId: string) => {
     set((state: WorkflowStateForGroups) => {
       const node = state.nodes.find((n: Node) => n.id === nodeId);
       if (!node || !node.parentId) return state;
@@ -34,7 +35,19 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
         nodes: updatedNodes,
         isDirty: true,
       };
-    }),
+    });
+
+    if (get) {
+      const currentState = get();
+      const detachedNode = currentState.nodes.find((node: Node) => node.id === nodeId);
+      if (detachedNode) {
+        const model = useModelStore.getState();
+        model.setNodeParent(nodeId, undefined);
+        model.updateNodePosition(nodeId, detachedNode.position);
+      }
+      get().syncPositionsToModel();
+    }
+  },
 
   attachNodeToGroup: (nodeId: string, groupId: string) => {
     set((state: WorkflowStateForGroups) => {
@@ -93,7 +106,15 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
 
     // CRITICAL FIX: Update boundaries after attaching
     if (get) {
+      const currentState = get();
+      const attachedNode = currentState.nodes.find((node: Node) => node.id === nodeId);
+      if (attachedNode) {
+        const model = useModelStore.getState();
+        model.setNodeParent(nodeId, groupId);
+        model.updateNodePosition(nodeId, attachedNode.position);
+      }
       get().updateGroupBoundary(groupId);
+      get().syncPositionsToModel();
     }
   },
 });

@@ -18,7 +18,12 @@ function createHarness() {
     state = { ...state, ...partial };
   };
 
-  const get = () => state;
+  const get = () => ({
+    ...state,
+    addNode: (node: any) => { state = { ...state, nodes: [...state.nodes, node] }; },
+    addEdge: (edge: any) => { state = { ...state, edges: [...state.edges, edge] }; },
+    addStickyNote: (note: any) => { state = { ...state, stickyNotes: [...state.stickyNotes, note] }; },
+  });
   const actions = createClipboardActions(set, get);
   return {
     actions,

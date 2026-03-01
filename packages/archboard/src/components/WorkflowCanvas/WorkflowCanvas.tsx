@@ -25,6 +25,7 @@ import {
 import { Download, Expand, Minimize2, Workflow } from 'lucide-react';
 import type { Edge, Node, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import { useModelStore } from '../../stores/modelStore';
 import { useSmartAutosave } from '../../utils/smartAutosave';
 import { autoLayoutNodes, getHierarchicalLayout, lockGroupChildrenPositions } from '../../utils/layout';
 import { EdgeContextProvider } from './EdgeContext';
@@ -155,8 +156,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       addEdge: addStoreEdge,
       forceRemoveEdge,
       saveToHistory,
-      exportWorkflow,
-      importWorkflow,
+      exportToJSON,
+      importFromJSON,
       isDirty,
       markClean,
       openMenu,
@@ -272,7 +273,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Smart autosave with debouncing and local-first approach
-    const autosave = useSmartAutosave(exportWorkflow, isDirty, {
+    const autosave = useSmartAutosave(exportToJSON, isDirty, {
       projectId: projectId || 'default',
       onSave: async (workflow) => {
         if (onSave) {
@@ -299,7 +300,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     }, [isPaletteOpen]);
 
     const handleDownloadWorkflowJson = useCallback(() => {
-      const workflow = exportWorkflow();
+      const workflow = exportToJSON();
       const json = JSON.stringify(workflow, null, 2);
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -313,7 +314,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
-    }, [exportWorkflow, projectId]);
+    }, [exportToJSON, projectId]);
     // Use connection validation hook
     const { validateConnection } = useConnectionValidation();
 
@@ -481,6 +482,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       );
 
       if (didUpdate) {
+        useModelStore.getState().updateModelEdge(edgeId, { name: normalized });
         saveToHistory();
       }
     }, [edges, saveToHistory, setStoreEdges]);
@@ -701,7 +703,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       actions: {
         addNode,
         saveToHistory,
-        exportWorkflow,
+        exportWorkflow: exportToJSON,
         markClean,
         onSave,
         autoLayout,
@@ -733,7 +735,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         });
       },
       importWorkflow: (workflow: WorkflowJSON) => {
-        importWorkflow(workflow);
+        importFromJSON(workflow);
         
         // Apply viewport AFTER import - the store now has the correct viewport
         // Use requestAnimationFrame to ensure React has processed the state update
@@ -747,10 +749,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         });
       },
       exportWorkflow: () => {
-        return exportWorkflow();
+        return exportToJSON();
       },
       forceSaveNow: autosave?.forceSaveNow,
-    }), [importWorkflow, exportWorkflow, autosave]);
+    }), [importFromJSON, exportToJSON, autosave]);
 
     const onInit = useCallback((instance: ReactFlowInstance<AppNode, AppEdge>) => {
       reactFlowInstance.current = instance;

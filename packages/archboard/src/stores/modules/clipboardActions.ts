@@ -1,6 +1,7 @@
 import type { Node, Edge } from '@xyflow/react';
 import { MarkerType } from '@xyflow/react';
 import type { StickyNote, ClipboardData, ConnectionsMap } from '../../types/workflow';
+import { useModelStore } from '../modelStore';
 import {
   inferEdgeTypeFromHandleIds,
   normalizeSourceHandleId,
@@ -19,6 +20,21 @@ interface ClipboardState {
   selectedStickyNotes: string[];
   clipboard: ClipboardData | null;
   isDirty: boolean;
+}
+
+function buildEdgeSignature(edge: Pick<Edge, 'source' | 'target' | 'sourceHandle' | 'targetHandle'>): string {
+  return `${edge.source}|${edge.target}|${edge.sourceHandle || ''}|${edge.targetHandle || ''}`;
+}
+
+function createUniqueId(prefix: string, existingIds: Set<string>): string {
+  let counter = 0;
+  let candidate = `${prefix}_${Date.now()}`;
+  while (existingIds.has(candidate)) {
+    counter += 1;
+    candidate = `${prefix}_${Date.now()}_${counter}`;
+  }
+  existingIds.add(candidate);
+  return candidate;
 }
 
 function normalizeEdgeLabel(value: unknown): string | undefined {
@@ -187,8 +203,9 @@ export const createClipboardActions = (set: any, get: any) => ({
   },
   
   // Paste clipboard contents
-  paste: (position?: { x: number; y: number }) => set((state: ClipboardState) => {
-    if (!state.clipboard) return {};
+  paste: (position?: { x: number; y: number }) => {
+    const state: ClipboardState = get();
+    if (!state.clipboard) return;
     
     const offset = position || { x: 75, y: 75 };
     const idMap = new Map<string, string>();
@@ -197,8 +214,13 @@ export const createClipboardActions = (set: any, get: any) => ({
     const newStickyNotes: StickyNote[] = [];
 
     // Create new nodes with new IDs and potentially new labels
+    const existingNodeIds = new Set(state.nodes.map((node) => node.id));
+    const existingEdgeIds = new Set(state.edges.map((edge) => edge.id));
+    const existingStickyIds = new Set(state.stickyNotes.map((note) => note.id));
+    const existingEdgeSignatures = new Set(state.edges.map((edge) => buildEdgeSignature(edge)));
+
     state.clipboard.nodes.forEach((node, index) => {
-      const newId = `${node.id}_copy_${Date.now()}_${index}`;
+      const newId = createUniqueId(`${node.id}_copy_${index}`, existingNodeIds);
       const baseLabel = node.data?.label as string;
       
       // Generate unique label for the new node (with space to match creation format)
@@ -263,7 +285,7 @@ export const createClipboardActions = (set: any, get: any) => ({
         const fallbackTarget = edgeType === 'TB' ? 'top' : 'left';
 
         const newEdge: Edge = {
-          id: `edge_${Date.now()}_${Math.random()}`,
+          id: createUniqueId('edge_copy', existingEdgeIds),
           source: newSourceNode.id,
           target: newTargetNode.id,
           sourceHandle: normalizeSourceHandleId(connection.sourceHandle) || fallbackSource,
@@ -277,14 +299,18 @@ export const createClipboardActions = (set: any, get: any) => ({
             ...(label ? { label } : {}),
           }
         };
-        newEdges.push(newEdge);
+        const signature = buildEdgeSignature(newEdge);
+        if (!existingEdgeSignatures.has(signature)) {
+          existingEdgeSignatures.add(signature);
+          newEdges.push(newEdge);
+        }
       });
     });
 
     // Create new sticky notes with new IDs
     state.clipboard.stickyNotes.forEach((note, index) => {
       const newStickyNote: StickyNote = {
-        id: `sticky_${Date.now()}_${index}`,
+        id: createUniqueId(`sticky_${index}`, existingStickyIds),
         position: {
           x: Math.round(note.position.x + offset.x),
           y: Math.round(note.position.y + offset.y)
@@ -298,22 +324,31 @@ export const createClipboardActions = (set: any, get: any) => ({
       newStickyNotes.push(newStickyNote);
     });
     
-    return {
-      nodes: [...state.nodes, ...newNodes],
-      edges: [...state.edges, ...newEdges],
-      stickyNotes: [...state.stickyNotes, ...newStickyNotes],
-      isDirty: true
-    };
-  }),
+    const actions = get();
+    newNodes.forEach((node) => actions.addNode(node));
+    newEdges.forEach((edge) => actions.addEdge(edge));
+    newStickyNotes.forEach((note) => actions.addStickyNote(note));
+    set({
+      selectedNodes: newNodes.map((node) => node.id),
+      selectedEdges: [],
+      selectedStickyNotes: newStickyNotes.map((note) => note.id),
+      isDirty: true,
+    });
+  },
 
   // Duplicate selected items
-  duplicate: () => set((state: ClipboardState) => {
+  duplicate: () => {
+    const state: ClipboardState = get();
     const offset = { x: 10, y: 10 };
     const idMap = new Map<string, string>();
     const labelMap = new Map<string, string>();
     const newNodes: Node[] = [];
     const newEdges: Edge[] = [];
     const newStickyNotes: StickyNote[] = [];
+    const existingNodeIds = new Set(state.nodes.map((node) => node.id));
+    const existingEdgeIds = new Set(state.edges.map((edge) => edge.id));
+    const existingStickyIds = new Set(state.stickyNotes.map((note) => note.id));
+    const existingEdgeSignatures = new Set(state.edges.map((edge) => buildEdgeSignature(edge)));
     
     // Duplicate selected nodes
     const selectedNodes = state.nodes.filter(node => 
@@ -321,7 +356,7 @@ export const createClipboardActions = (set: any, get: any) => ({
     );
     
     selectedNodes.forEach((node, index) => {
-      const newId = `${node.id}_dup_${Date.now()}_${index}`;
+      const newId = createUniqueId(`${node.id}_dup_${index}`, existingNodeIds);
       const baseLabel = node.data?.label as string;
       
       // Generate unique label for the duplicated node (with space to match creation format)
@@ -373,7 +408,7 @@ export const createClipboardActions = (set: any, get: any) => ({
       
       if (newSourceNode && newTargetNode) {
         const newEdge: Edge = {
-          id: `edge_dup_${Date.now()}_${index}`,
+          id: createUniqueId(`edge_dup_${index}`, existingEdgeIds),
           source: newSourceNode.id,
           target: newTargetNode.id,
           sourceHandle: edge.sourceHandle,
@@ -385,7 +420,11 @@ export const createClipboardActions = (set: any, get: any) => ({
           data: edge.data ? { ...edge.data, label: normalizeEdgeLabel(edge.data.label) } : undefined,
         };
         
-        newEdges.push(newEdge);
+        const signature = buildEdgeSignature(newEdge);
+        if (!existingEdgeSignatures.has(signature)) {
+          existingEdgeSignatures.add(signature);
+          newEdges.push(newEdge);
+        }
       }
     });
 
@@ -396,7 +435,7 @@ export const createClipboardActions = (set: any, get: any) => ({
     
     selectedStickyNotes.forEach((note, index) => {
       const newStickyNote: StickyNote = {
-        id: `sticky_dup_${Date.now()}_${index}`,
+        id: createUniqueId(`sticky_dup_${index}`, existingStickyIds),
         position: {
           x: Math.round(note.position.x + offset.x),
           y: Math.round(note.position.y + offset.y)
@@ -414,19 +453,21 @@ export const createClipboardActions = (set: any, get: any) => ({
     const newSelectedNodes = newNodes.map(node => node.id);
     const newSelectedStickyNotes = newStickyNotes.map(note => note.id);
     
-    return {
-      nodes: [...state.nodes, ...newNodes],
-      edges: [...state.edges, ...newEdges],
-      stickyNotes: [...state.stickyNotes, ...newStickyNotes],
+    const actions = get();
+    newNodes.forEach((node) => actions.addNode(node));
+    newEdges.forEach((edge) => actions.addEdge(edge));
+    newStickyNotes.forEach((note) => actions.addStickyNote(note));
+    set({
       selectedNodes: newSelectedNodes,
       selectedEdges: [],
       selectedStickyNotes: newSelectedStickyNotes,
-      isDirty: true
-    };
-  }),
+      isDirty: true,
+    });
+  },
   
   // Delete selected items
-  delete: () => set((state: ClipboardState) => {
+  delete: () => {
+    const state: ClipboardState = get();
     // Remove selected nodes and their edges
     const remainingNodes = state.nodes.filter(node => 
       !state.selectedNodes.includes(node.id)
@@ -449,8 +490,22 @@ export const createClipboardActions = (set: any, get: any) => ({
     const remainingStickyNotes = state.stickyNotes.filter((note: StickyNote) =>
       !state.selectedStickyNotes.includes(note.id)
     );
+
+    const remainingNodeIds = new Set(remainingNodes.map((node) => node.id));
+    const removedEdgeIds = state.edges
+      .filter((edge) => !remainingEdges.some((remainingEdge) => remainingEdge.id === edge.id))
+      .map((edge) => edge.id);
+
+    const model = useModelStore.getState();
+    removedEdgeIds.forEach((edgeId) => model.removeModelEdge(edgeId));
+    state.selectedNodes.forEach((nodeId) => {
+      if (!remainingNodeIds.has(nodeId)) {
+        model.removeModelNode(nodeId);
+      }
+    });
+    state.selectedStickyNotes.forEach((stickyId) => model.removeModelStickyNote(stickyId));
     
-    return {
+    set({
       nodes: remainingNodes,
       edges: remainingEdges,
       stickyNotes: remainingStickyNotes,
@@ -458,6 +513,6 @@ export const createClipboardActions = (set: any, get: any) => ({
       selectedEdges: [],
       selectedStickyNotes: [],
       isDirty: true
-    };
-  })
+    });
+  }
 });
