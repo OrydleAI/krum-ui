@@ -72,12 +72,6 @@ function workflowNodeToModelNode(node: WorkflowNode): ModelNode {
     modelNode.parentId = node.parentId;
   }
 
-  // Preserve group style (width/height)
-  const style = (node as unknown as Record<string, unknown>).style;
-  if (style && typeof style === 'object') {
-    modelNode.style = { ...(style as Record<string, unknown>) };
-  }
-
   // For collapsed groups in legacy format, restore the original type in the model.
   // Legacy swaps group→custom on collapse; current format keeps type as 'group' always.
   if (
@@ -181,6 +175,11 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
   // Process visible nodes
   for (const node of v1.nodes) {
     const modelNode = workflowNodeToModelNode(node);
+    const rawStyle = (node as unknown as Record<string, unknown>).style as
+      | Record<string, unknown>
+      | undefined;
+    const styleWidth = typeof rawStyle?.width === 'number' ? rawStyle.width : undefined;
+    const styleHeight = typeof rawStyle?.height === 'number' ? rawStyle.height : undefined;
     modelNodes[modelNode.id] = modelNode;
     allNodeIds.push(modelNode.id);
 
@@ -200,21 +199,21 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
         x: expandedPosition.x,
         y: expandedPosition.y,
       };
-      if (typeof modelNode.style?.width === 'number') {
-        entry.width = modelNode.style.width;
+      if (typeof styleWidth === 'number') {
+        entry.width = styleWidth;
       }
-      if (typeof modelNode.style?.height === 'number') {
-        entry.height = modelNode.style.height;
+      if (typeof styleHeight === 'number') {
+        entry.height = styleHeight;
       }
       layout[modelNode.id] = entry;
       groupState[modelNode.id] = { collapsed: true };
     } else {
       const entry: WorkflowLayoutEntry = { x: node.position.x, y: node.position.y };
-      if (typeof modelNode.style?.width === 'number') {
-        entry.width = modelNode.style.width;
+      if (typeof styleWidth === 'number') {
+        entry.width = styleWidth;
       }
-      if (typeof modelNode.style?.height === 'number') {
-        entry.height = modelNode.style.height;
+      if (typeof styleHeight === 'number') {
+        entry.height = styleHeight;
       }
       layout[modelNode.id] = entry;
       if (node.data?.isCollapsed) {
@@ -229,14 +228,19 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
       for (const node of hiddenNodeList) {
         if (modelNodes[node.id]) continue; // skip duplicates
         const modelNode = workflowNodeToModelNode(node);
+        const rawStyle = (node as unknown as Record<string, unknown>).style as
+          | Record<string, unknown>
+          | undefined;
+        const styleWidth = typeof rawStyle?.width === 'number' ? rawStyle.width : undefined;
+        const styleHeight = typeof rawStyle?.height === 'number' ? rawStyle.height : undefined;
         modelNodes[modelNode.id] = modelNode;
         allNodeIds.push(modelNode.id);
         const entry: WorkflowLayoutEntry = { x: node.position.x, y: node.position.y };
-        if (typeof modelNode.style?.width === 'number') {
-          entry.width = modelNode.style.width;
+        if (typeof styleWidth === 'number') {
+          entry.width = styleWidth;
         }
-        if (typeof modelNode.style?.height === 'number') {
-          entry.height = modelNode.style.height;
+        if (typeof styleHeight === 'number') {
+          entry.height = styleHeight;
         }
         layout[modelNode.id] = entry;
       }
@@ -300,13 +304,13 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
  */
 function modelNodeToWorkflowNode(
   node: ModelNode,
-  position: WorkflowPosition,
+  layoutEntry: WorkflowLayoutEntry,
   collapsed: boolean
 ): WorkflowNode {
   const workflowNode: WorkflowNode = {
     id: node.id,
     type: collapsed && node.type === 'group' ? 'custom' : node.type,
-    position,
+    position: { x: layoutEntry.x, y: layoutEntry.y },
     data: {
       ...node.data,
       ...(collapsed && node.type === 'group' ? { originalType: 'group', isCollapsed: true } : {}),
@@ -317,8 +321,11 @@ function modelNodeToWorkflowNode(
     workflowNode.parentId = node.parentId;
   }
 
-  if (node.style) {
-    (workflowNode as unknown as Record<string, unknown>).style = node.style;
+  if (typeof layoutEntry.width === 'number' || typeof layoutEntry.height === 'number') {
+    (workflowNode as unknown as Record<string, unknown>).style = {
+      ...(typeof layoutEntry.width === 'number' ? { width: layoutEntry.width } : {}),
+      ...(typeof layoutEntry.height === 'number' ? { height: layoutEntry.height } : {}),
+    };
   }
 
   return workflowNode;
@@ -367,7 +374,7 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
   const hiddenNodes: Record<string, WorkflowNode[]> = {};
 
   for (const [nodeId, modelNode] of Object.entries(v2.nodes)) {
-    const position = activeView.layout[nodeId] ?? { x: 0, y: 0 };
+    const layoutEntry = activeView.layout[nodeId] ?? { x: 0, y: 0 };
     const isCollapsed = collapsedGroupIds.has(nodeId);
 
     if (hiddenNodeIds.has(nodeId)) {
@@ -382,10 +389,10 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
       }
       if (parentId) {
         if (!hiddenNodes[parentId]) hiddenNodes[parentId] = [];
-        hiddenNodes[parentId].push(modelNodeToWorkflowNode(modelNode, position, false));
+        hiddenNodes[parentId].push(modelNodeToWorkflowNode(modelNode, layoutEntry, false));
       }
     } else {
-      visibleNodes.push(modelNodeToWorkflowNode(modelNode, position, isCollapsed));
+      visibleNodes.push(modelNodeToWorkflowNode(modelNode, layoutEntry, isCollapsed));
     }
   }
 

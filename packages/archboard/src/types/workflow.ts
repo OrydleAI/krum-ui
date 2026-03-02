@@ -176,8 +176,6 @@ export interface ModelNode {
   type: WorkflowNodeType;
   data: WorkflowNodeData;
   parentId?: string;
-  /** For group nodes: intrinsic dimensions (width/height) */
-  style?: Record<string, unknown>;
 }
 
 /**

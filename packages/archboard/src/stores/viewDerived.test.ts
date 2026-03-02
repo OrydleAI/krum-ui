@@ -26,7 +26,7 @@ function makeView(overrides: Partial<ViewDefinition> = {}): ViewDefinition {
 describe('viewDerived', () => {
   it('creates a proxy edge when destination node is inside a collapsed group', () => {
     const nodes: Record<string, ModelNode> = {
-      group1: { id: 'group1', type: 'group', data: { label: 'Group 1' }, style: { width: 300, height: 200 } },
+      group1: { id: 'group1', type: 'group', data: { label: 'Group 1' } },
       in1: { id: 'in1', type: 'default', data: { label: 'Inside' }, parentId: 'group1' },
       out1: { id: 'out1', type: 'default', data: { label: 'Outside' } },
     };
@@ -91,7 +91,6 @@ describe('viewDerived', () => {
         id: 'group1',
         type: 'group',
         data: { label: 'Group 1' },
-        style: { width: 300, height: 200 },
       },
       in1: { id: 'in1', type: 'default', data: { label: 'Inside' }, parentId: 'group1' },
       out1: { id: 'out1', type: 'default', data: { label: 'Outside' } },
@@ -124,7 +123,6 @@ describe('viewDerived', () => {
         id: 'group1',
         type: 'group',
         data: { label: 'Group 1' },
-        style: { width: 300, height: 200 },
       },
       child1: {
         id: 'child1',
@@ -135,7 +133,7 @@ describe('viewDerived', () => {
     };
 
     const layout: Record<string, WorkflowPosition> = {
-      group1: { x: 100, y: 100 },
+      group1: { x: 100, y: 100, width: 300, height: 200 },
       child1: { x: 40, y: 30 },
     };
 
@@ -145,8 +143,8 @@ describe('viewDerived', () => {
       layout
     );
 
-    expect(result.styleUpdates.group1).toBeDefined();
-    expect((result.styleUpdates.group1.width as number) > 300).toBe(true);
+    expect(result.layoutUpdates.group1).toBeDefined();
+    expect((result.layoutUpdates.group1.width as number) > 300).toBe(true);
   });
 
   it('shrinks group boundaries after drop when there is excess space', () => {
@@ -155,7 +153,6 @@ describe('viewDerived', () => {
         id: 'group1',
         type: 'group',
         data: { label: 'Group 1' },
-        style: { width: 600, height: 400 },
       },
       child1: {
         id: 'child1',
@@ -166,13 +163,13 @@ describe('viewDerived', () => {
     };
 
     const layout: Record<string, WorkflowPosition> = {
-      group1: { x: 100, y: 100 },
+      group1: { x: 100, y: 100, width: 600, height: 400 },
       child1: { x: 40, y: 30 },
     };
 
     const result = shrinkGroupBoundaries(['child1'], nodes, layout);
 
-    expect(result.styleUpdates.group1).toBeDefined();
-    expect((result.styleUpdates.group1.width as number) < 600).toBe(true);
+    expect(result.layoutUpdates.group1).toBeDefined();
+    expect((result.layoutUpdates.group1.width as number) < 600).toBe(true);
   });
 });

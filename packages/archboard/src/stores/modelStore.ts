@@ -5,8 +5,7 @@
  * All nodes and edges always exist here, regardless of view state.
  * Collapse/expand is a view-only operation — model is never mutated.
  *
- * Position data lives in the active view's layout, not in the model.
- * Group dimensions (width/height) live in the model (intrinsic property).
+ * Position and dimensions live in the active view's layout, not in the model.
  */
 
 import { create } from 'zustand';
@@ -31,6 +30,26 @@ import {
 // Constants
 // ============================================================================
 const DEFAULT_VIEW_ID = 'view_default';
+
+function mergeLayoutEntry(
+  existing: WorkflowLayoutEntry | undefined,
+  incoming: WorkflowLayoutEntry
+): WorkflowLayoutEntry {
+  return {
+    x: incoming.x,
+    y: incoming.y,
+    ...(typeof incoming.width === 'number'
+      ? { width: incoming.width }
+      : typeof existing?.width === 'number'
+        ? { width: existing.width }
+        : {}),
+    ...(typeof incoming.height === 'number'
+      ? { height: incoming.height }
+      : typeof existing?.height === 'number'
+        ? { height: existing.height }
+        : {}),
+  };
+}
 
 // ============================================================================
 // State Interface
@@ -343,12 +362,13 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[state.activeViewId];
       if (!view) return state;
+      const existing = view.layout[nodeId];
       return {
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            layout: { ...view.layout, [nodeId]: position },
+            layout: { ...view.layout, [nodeId]: mergeLayoutEntry(existing, position) },
           },
         },
       };
@@ -358,12 +378,16 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[state.activeViewId];
       if (!view) return state;
+      const mergedPositions: Record<string, WorkflowLayoutEntry> = {};
+      for (const [nodeId, position] of Object.entries(positions)) {
+        mergedPositions[nodeId] = mergeLayoutEntry(view.layout[nodeId], position);
+      }
       return {
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            layout: { ...view.layout, ...positions },
+            layout: { ...view.layout, ...mergedPositions },
           },
         },
       };
@@ -442,14 +466,25 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
 
   updateGroupStyle: (groupId, style) =>
     set((state) => {
-      const existing = state.nodes[groupId];
-      if (!existing) return state;
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      if (!state.nodes[groupId]) return state;
+      const current = view.layout[groupId] ?? { x: 0, y: 0 };
+      const width = typeof style.width === 'number' ? style.width : current.width;
+      const height = typeof style.height === 'number' ? style.height : current.height;
       return {
-        nodes: {
-          ...state.nodes,
-          [groupId]: {
-            ...existing,
-            style: { ...(existing.style || {}), ...style },
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            layout: {
+              ...view.layout,
+              [groupId]: {
+                ...current,
+                ...(typeof width === 'number' ? { width } : {}),
+                ...(typeof height === 'number' ? { height } : {}),
+              },
+            },
           },
         },
       };
@@ -467,30 +502,18 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       // Start with requested position updates
       const newLayout = { ...view.layout };
       for (const { nodeId, position } of changes) {
-        newLayout[nodeId] = position;
+        newLayout[nodeId] = mergeLayoutEntry(newLayout[nodeId], position);
       }
 
       // Compute boundary expansion
       const expansion = expandGroupBoundaries(changes, state.nodes, newLayout);
 
-      // Merge layout and style updates
+      // Merge layout updates (positions + dimensions)
       for (const [id, pos] of Object.entries(expansion.layoutUpdates)) {
-        newLayout[id] = pos;
-      }
-
-      // Update model node styles for group dimension changes
-      let updatedNodes = state.nodes;
-      if (Object.keys(expansion.styleUpdates).length > 0) {
-        updatedNodes = { ...state.nodes };
-        for (const [id, style] of Object.entries(expansion.styleUpdates)) {
-          if (updatedNodes[id]) {
-            updatedNodes[id] = { ...updatedNodes[id], style };
-          }
-        }
+        newLayout[id] = mergeLayoutEntry(newLayout[id], pos);
       }
 
       return {
-        nodes: updatedNodes,
         views: {
           ...state.views,
           [state.activeViewId]: {
@@ -509,23 +532,14 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     const shrink = shrinkGroupBoundaries(droppedNodeIds, state.nodes, view.layout);
 
     const hasLayoutChanges = Object.keys(shrink.layoutUpdates).length > 0;
-    const hasStyleChanges = Object.keys(shrink.styleUpdates).length > 0;
-    if (!hasLayoutChanges && !hasStyleChanges) return false;
+    if (!hasLayoutChanges) return false;
 
-    const newLayout = { ...view.layout, ...shrink.layoutUpdates };
-
-    let updatedNodes = state.nodes;
-    if (hasStyleChanges) {
-      updatedNodes = { ...state.nodes };
-      for (const [id, style] of Object.entries(shrink.styleUpdates)) {
-        if (updatedNodes[id]) {
-          updatedNodes[id] = { ...updatedNodes[id], style };
-        }
-      }
+    const newLayout = { ...view.layout };
+    for (const [id, pos] of Object.entries(shrink.layoutUpdates)) {
+      newLayout[id] = mergeLayoutEntry(newLayout[id], pos);
     }
 
     set({
-      nodes: updatedNodes,
       views: {
         ...state.views,
         [state.activeViewId]: {
@@ -550,10 +564,10 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
             ...view,
             layout: {
               ...view.layout,
-              [groupId]: {
+              [groupId]: mergeLayoutEntry(currentPos, {
                 x: currentPos.x + delta.x,
                 y: currentPos.y + delta.y,
-              },
+              }),
             },
           },
         },

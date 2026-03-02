@@ -114,7 +114,6 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
             id: groupNode.id,
             type: 'group',
             data: { ...(groupNode.data || {}) },
-            ...(groupNode.style ? { style: { ...(groupNode.style as Record<string, unknown>) } } : {}),
           },
           groupNode.position
         );

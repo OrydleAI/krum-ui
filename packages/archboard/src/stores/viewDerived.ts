@@ -149,11 +149,9 @@ export function deriveReactFlowNodes(
       // Render collapsed group as 'custom' type with centered position
       const expandedWidth =
         (typeof layoutEntry.width === 'number' ? layoutEntry.width : undefined) ??
-        (modelNode.style?.width as number) ??
         DEFAULT_GROUP_WIDTH;
       const expandedHeight =
         (typeof layoutEntry.height === 'number' ? layoutEntry.height : undefined) ??
-        (modelNode.style?.height as number) ??
         DEFAULT_GROUP_HEIGHT;
       const collapsedX = position.x + (expandedWidth - COLLAPSED_NODE_WIDTH) / 2;
       const collapsedY = position.y + (expandedHeight - COLLAPSED_NODE_HEIGHT) / 2;
@@ -173,17 +171,19 @@ export function deriveReactFlowNodes(
           },
         },
         parentId: modelNode.parentId,
-        ...(modelNode.style
-          ? {
-              style: {
-                width: COLLAPSED_NODE_WIDTH,
-                height: COLLAPSED_NODE_HEIGHT,
-              },
-            }
-          : {}),
+        style: {
+          width: COLLAPSED_NODE_WIDTH,
+          height: COLLAPSED_NODE_HEIGHT,
+        },
       });
     } else {
-      const nodeStyle = modelNode.style ? { ...modelNode.style } : {};
+      const nodeStyle: Record<string, unknown> = {};
+      if (modelNode.type === 'group') {
+        nodeStyle.width =
+          typeof layoutEntry.width === 'number' ? layoutEntry.width : DEFAULT_GROUP_WIDTH;
+        nodeStyle.height =
+          typeof layoutEntry.height === 'number' ? layoutEntry.height : DEFAULT_GROUP_HEIGHT;
+      }
       if (typeof layoutEntry.width === 'number') {
         nodeStyle.width = layoutEntry.width;
       }
@@ -390,13 +390,20 @@ export function deriveReactFlowData(
 
 /**
  * Get the dimensions of a model node.
- * Groups use style width/height. Other nodes use defaults.
+ * Group dimensions are view-owned (layout width/height).
  */
-export function getModelNodeDimensions(node: ModelNode): { width: number; height: number } {
+export function getModelNodeDimensions(
+  node: ModelNode,
+  layoutEntry?: WorkflowLayoutEntry
+): { width: number; height: number } {
   if (node.type === 'group') {
     return {
-      width: (node.style?.width as number) ?? DEFAULT_GROUP_WIDTH,
-      height: (node.style?.height as number) ?? DEFAULT_GROUP_HEIGHT,
+      width:
+        (typeof layoutEntry?.width === 'number' ? layoutEntry.width : undefined) ??
+        DEFAULT_GROUP_WIDTH,
+      height:
+        (typeof layoutEntry?.height === 'number' ? layoutEntry.height : undefined) ??
+        DEFAULT_GROUP_HEIGHT,
     };
   }
   if (node.type === 'sticky-note') {
@@ -406,25 +413,23 @@ export function getModelNodeDimensions(node: ModelNode): { width: number; height
     };
   }
   return {
-    width: (node.style?.width as number) ?? DEFAULT_NODE_WIDTH,
-    height: (node.style?.height as number) ?? DEFAULT_NODE_HEIGHT,
+    width: (node.data?.width as number) ?? DEFAULT_NODE_WIDTH,
+    height: (node.data?.height as number) ?? DEFAULT_NODE_HEIGHT,
   };
 }
 
 /**
  * Result of a boundary computation. Contains updated layout positions
- * and updated group styles (width/height).
+ * including updated group dimensions (width/height).
  */
 export interface BoundaryResult {
-  /** Updated layout positions (only entries that changed) */
-  layoutUpdates: Record<string, WorkflowPosition>;
-  /** Updated group styles (only entries that changed) */
-  styleUpdates: Record<string, Record<string, unknown>>;
+  /** Updated layout entries (only entries that changed) */
+  layoutUpdates: Record<string, WorkflowLayoutEntry>;
 }
 
 /**
  * Expand a single group's boundaries to accommodate a child at the given position.
- * Returns layout/style deltas for the group and its children.
+ * Returns layout deltas for the group and its children.
  *
  * Pure function - does not mutate any input.
  */
@@ -437,13 +442,17 @@ export function computeGroupExpansion(
   modelNodes: Record<string, ModelNode>,
   layout: Record<string, WorkflowLayoutEntry>
 ): BoundaryResult {
-  const result: BoundaryResult = { layoutUpdates: {}, styleUpdates: {} };
+  const result: BoundaryResult = { layoutUpdates: {} };
 
   const groupNode = modelNodes[groupId];
   if (!groupNode) return result;
 
-  const groupWidth = (groupNode.style?.width as number) ?? DEFAULT_GROUP_WIDTH;
-  const groupHeight = (groupNode.style?.height as number) ?? DEFAULT_GROUP_HEIGHT;
+  const groupLayout = layout[groupId];
+  const groupWidth =
+    (typeof groupLayout?.width === 'number' ? groupLayout.width : undefined) ?? DEFAULT_GROUP_WIDTH;
+  const groupHeight =
+    (typeof groupLayout?.height === 'number' ? groupLayout.height : undefined) ??
+    DEFAULT_GROUP_HEIGHT;
 
   const childRight = childRelX + childWidth;
   const childBottom = childRelY + childHeight;
@@ -475,6 +484,8 @@ export function computeGroupExpansion(
         result.layoutUpdates[nodeId] = {
           x: childPos.x + gridExpansion,
           y: childPos.y,
+          ...(typeof childPos.width === 'number' ? { width: childPos.width } : {}),
+          ...(typeof childPos.height === 'number' ? { height: childPos.height } : {}),
         };
       }
     }
@@ -494,6 +505,8 @@ export function computeGroupExpansion(
         result.layoutUpdates[nodeId] = {
           x: childPos.x,
           y: childPos.y + gridExpansion,
+          ...(typeof childPos.width === 'number' ? { width: childPos.width } : {}),
+          ...(typeof childPos.height === 'number' ? { height: childPos.height } : {}),
         };
       }
     }
@@ -505,9 +518,6 @@ export function computeGroupExpansion(
     result.layoutUpdates[groupId] = {
       x: groupPos.x + posAdj.x,
       y: groupPos.y + posAdj.y,
-    };
-    result.styleUpdates[groupId] = {
-      ...(groupNode.style ?? {}),
       width: newWidth,
       height: newHeight,
     };
@@ -520,37 +530,31 @@ export function computeGroupExpansion(
  * Expand group boundaries for a set of position changes (drag events).
  * Walks up the full ancestor chain for each changed node.
  *
- * Returns combined layout and style updates.
+ * Returns combined layout updates.
  */
 export function expandGroupBoundaries(
   changedPositions: Array<{ nodeId: string; position: WorkflowPosition }>,
   modelNodes: Record<string, ModelNode>,
   layout: Record<string, WorkflowLayoutEntry>
 ): BoundaryResult {
-  const combined: BoundaryResult = { layoutUpdates: {}, styleUpdates: {} };
+  const combined: BoundaryResult = { layoutUpdates: {} };
 
-  // Work with a mutable copy of layout + model styles so chained expansions see updates
+  // Work with a mutable copy of layout so chained expansions see updates
   const workingLayout = { ...layout };
-  const workingStyles: Record<string, Record<string, unknown>> = {};
 
   for (const { nodeId, position } of changedPositions) {
     const movingNode = modelNodes[nodeId];
     if (!movingNode?.parentId) continue;
 
     // Get the moving node's dimensions
-    const { width: nodeWidth, height: nodeHeight } = getModelNodeDimensions(movingNode);
+    const { width: nodeWidth, height: nodeHeight } = getModelNodeDimensions(
+      movingNode,
+      workingLayout[nodeId]
+    );
 
     // Level 0: immediate parent
     const immediateParentId = movingNode.parentId;
     if (!modelNodes[immediateParentId]) continue;
-
-    // Create a temporary updated model to pick up style changes from previous expansions
-    const tempModel = { ...modelNodes };
-    for (const [id, style] of Object.entries(workingStyles)) {
-      if (tempModel[id]) {
-        tempModel[id] = { ...tempModel[id], style };
-      }
-    }
 
     const expansion = computeGroupExpansion(
       immediateParentId,
@@ -558,15 +562,13 @@ export function expandGroupBoundaries(
       position.y,
       nodeWidth,
       nodeHeight,
-      tempModel,
+      modelNodes,
       workingLayout
     );
 
     // Merge into working state
     Object.assign(workingLayout, expansion.layoutUpdates);
-    Object.assign(workingStyles, expansion.styleUpdates);
     Object.assign(combined.layoutUpdates, expansion.layoutUpdates);
-    Object.assign(combined.styleUpdates, expansion.styleUpdates);
 
     // Walk up ancestor chain
     let childGroupId = immediateParentId;
@@ -582,18 +584,10 @@ export function expandGroupBoundaries(
 
       if (!modelNodes[ancestorId]) break;
 
-      // Update temp model with accumulated style changes
-      for (const [id, style] of Object.entries(workingStyles)) {
-        if (tempModel[id]) {
-          tempModel[id] = { ...tempModel[id], style };
-        }
-      }
-
       const childGroupPos = workingLayout[childGroupId] ?? { x: 0, y: 0 };
       const childGroupDims = getModelNodeDimensions(
-        workingStyles[childGroupId]
-          ? { ...tempModel[childGroupId], style: workingStyles[childGroupId] }
-          : tempModel[childGroupId]
+        modelNodes[childGroupId],
+        childGroupPos
       );
 
       const ancestorExpansion = computeGroupExpansion(
@@ -602,14 +596,12 @@ export function expandGroupBoundaries(
         childGroupPos.y,
         childGroupDims.width,
         childGroupDims.height,
-        tempModel,
+        modelNodes,
         workingLayout
       );
 
       Object.assign(workingLayout, ancestorExpansion.layoutUpdates);
-      Object.assign(workingStyles, ancestorExpansion.styleUpdates);
       Object.assign(combined.layoutUpdates, ancestorExpansion.layoutUpdates);
-      Object.assign(combined.styleUpdates, ancestorExpansion.styleUpdates);
 
       childGroupId = ancestorId;
     }
@@ -641,7 +633,7 @@ function getAbsoluteGroupOrigin(
 
 /**
  * Refit a single group around its children (shrink).
- * Returns layout/style deltas if the group should shrink.
+ * Returns layout deltas if the group should shrink.
  * Pure function - does not mutate inputs.
  */
 export function computeGroupShrink(
@@ -649,7 +641,7 @@ export function computeGroupShrink(
   modelNodes: Record<string, ModelNode>,
   layout: Record<string, WorkflowLayoutEntry>
 ): BoundaryResult {
-  const result: BoundaryResult = { layoutUpdates: {}, styleUpdates: {} };
+  const result: BoundaryResult = { layoutUpdates: {} };
 
   const groupNode = modelNodes[groupId];
   if (!groupNode) return result;
@@ -661,8 +653,8 @@ export function computeGroupShrink(
   const groupOrigin = getAbsoluteGroupOrigin(groupId, modelNodes, layout);
 
   const childBounds = children.map(([childId, child]) => {
-    const { width, height } = getModelNodeDimensions(child);
     const childPos = layout[childId] ?? { x: 0, y: 0 };
+    const { width, height } = getModelNodeDimensions(child, childPos);
     const absoluteX = groupOrigin.x + childPos.x;
     const absoluteY = groupOrigin.y + childPos.y;
     return { id: childId, absoluteX, absoluteY, width, height };
@@ -681,8 +673,12 @@ export function computeGroupShrink(
   const gridAlignedWidth = Math.ceil(requiredWidth / GRID_SIZE) * GRID_SIZE;
   const gridAlignedHeight = Math.ceil(requiredHeight / GRID_SIZE) * GRID_SIZE;
 
-  const currentWidth = (groupNode.style?.width as number) ?? DEFAULT_GROUP_WIDTH;
-  const currentHeight = (groupNode.style?.height as number) ?? DEFAULT_GROUP_HEIGHT;
+  const groupLayout = layout[groupId];
+  const currentWidth =
+    (typeof groupLayout?.width === 'number' ? groupLayout.width : undefined) ?? DEFAULT_GROUP_WIDTH;
+  const currentHeight =
+    (typeof groupLayout?.height === 'number' ? groupLayout.height : undefined) ??
+    DEFAULT_GROUP_HEIGHT;
 
   const shrinkThreshold = GRID_SIZE * SHRINK_THRESHOLD_MULTIPLIER;
   const shouldShrinkWidth = gridAlignedWidth < currentWidth - shrinkThreshold && gridAlignedWidth >= requiredWidth;
@@ -702,9 +698,9 @@ export function computeGroupShrink(
     finalGroupY = newGroupY - parentOrigin.y;
   }
 
-  result.layoutUpdates[groupId] = { x: finalGroupX, y: finalGroupY };
-  result.styleUpdates[groupId] = {
-    ...(groupNode.style ?? {}),
+  result.layoutUpdates[groupId] = {
+    x: finalGroupX,
+    y: finalGroupY,
     width: finalWidth,
     height: finalHeight,
   };
@@ -724,14 +720,14 @@ export function computeGroupShrink(
  * Shrink group boundaries after a drop event.
  * Walks up the full ancestor chain for each affected group.
  *
- * Returns combined layout and style updates.
+ * Returns combined layout updates.
  */
 export function shrinkGroupBoundaries(
   droppedNodeIds: string[],
   modelNodes: Record<string, ModelNode>,
   layout: Record<string, WorkflowLayoutEntry>
 ): BoundaryResult {
-  const combined: BoundaryResult = { layoutUpdates: {}, styleUpdates: {} };
+  const combined: BoundaryResult = { layoutUpdates: {} };
 
   // Collect immediate parent group IDs of dropped nodes
   const affectedGroupIds = new Set<string>();
@@ -744,22 +740,11 @@ export function shrinkGroupBoundaries(
 
   // Work with mutable copies
   const workingLayout = { ...layout };
-  const workingStyles: Record<string, Record<string, unknown>> = {};
 
   for (const groupId of affectedGroupIds) {
-    // Create temp model with accumulated style updates
-    const tempModel = { ...modelNodes };
-    for (const [id, style] of Object.entries(workingStyles)) {
-      if (tempModel[id]) {
-        tempModel[id] = { ...tempModel[id], style };
-      }
-    }
-
-    const shrinkResult = computeGroupShrink(groupId, tempModel, workingLayout);
+    const shrinkResult = computeGroupShrink(groupId, modelNodes, workingLayout);
     Object.assign(workingLayout, shrinkResult.layoutUpdates);
-    Object.assign(workingStyles, shrinkResult.styleUpdates);
     Object.assign(combined.layoutUpdates, shrinkResult.layoutUpdates);
-    Object.assign(combined.styleUpdates, shrinkResult.styleUpdates);
 
     // Walk up ancestor chain
     let currentId = groupId;
@@ -775,18 +760,9 @@ export function shrinkGroupBoundaries(
 
       if (!modelNodes[ancestorId] || modelNodes[ancestorId].type !== 'group') break;
 
-      // Update temp model with accumulated style updates
-      for (const [id, style] of Object.entries(workingStyles)) {
-        if (tempModel[id]) {
-          tempModel[id] = { ...tempModel[id], style };
-        }
-      }
-
-      const ancestorShrink = computeGroupShrink(ancestorId, tempModel, workingLayout);
+      const ancestorShrink = computeGroupShrink(ancestorId, modelNodes, workingLayout);
       Object.assign(workingLayout, ancestorShrink.layoutUpdates);
-      Object.assign(workingStyles, ancestorShrink.styleUpdates);
       Object.assign(combined.layoutUpdates, ancestorShrink.layoutUpdates);
-      Object.assign(combined.styleUpdates, ancestorShrink.styleUpdates);
 
       currentId = ancestorId;
     }

@@ -212,9 +212,6 @@ function appNodeToModelNode(node: AppNode): ModelNode {
   if (node.parentId) {
     modelNode.parentId = node.parentId;
   }
-  if (node.type === 'group' && node.style) {
-    modelNode.style = { ...node.style } as Record<string, unknown>;
-  }
   return modelNode;
 }
 
@@ -273,7 +270,7 @@ function getNodeLayoutPosition(node: AppNode): WorkflowLayoutEntry {
   return layoutEntry;
 }
 
-/** Sync ALL current node positions and group styles to modelStore. */
+/** Sync ALL current node positions (including dimensions in layout) to modelStore. */
 function syncAllPositionsToModelStore(nodes: AppNode[]): void {
   const ms = useModelStore.getState();
   const positions: Record<string, WorkflowLayoutEntry> = {};
@@ -281,13 +278,6 @@ function syncAllPositionsToModelStore(nodes: AppNode[]): void {
     positions[node.id] = getNodeLayoutPosition(node);
   }
   ms.updateNodePositions(positions);
-
-  // Also sync group dimension styles
-  for (const node of nodes) {
-    if (node.type === 'group' && node.style) {
-      ms.updateGroupStyle(node.id, node.style as Record<string, unknown>);
-    }
-  }
 }
 
 // ============================================================================
@@ -769,6 +759,16 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     
     const draggingChanges = positionChanges.filter(change => change.dragging === true);
     const droppedChanges = positionChanges.filter(change => change.dragging === false);
+
+    const dimensionChanges = changes.filter(
+      (
+        change
+      ): change is NodeChange & {
+        type: 'dimensions';
+        id: string;
+        resizing?: boolean;
+      } => change.type === 'dimensions'
+    );
     
     // Handle group boundary expansion during dragging.
     // expandGroupBoundariesInline now walks the full ancestor chain atomically,
@@ -866,6 +866,41 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       set({ nodes: nextNodes, isDirty: true, wasDragging: false });
       syncAllPositionsToModelStore(nextNodes);
       get().saveToHistory();
+      return;
+    }
+
+    // Handle node resize: boundary rules should behave like drag/drop.
+    if (dimensionChanges.length > 0) {
+      const resizedNodeIds = new Set(dimensionChanges.map((change) => change.id));
+      const resizedNodes = nextNodes.filter((node) => resizedNodeIds.has(node.id));
+      const boundaryCandidates = resizedNodes.filter((node) => !!node.parentId);
+      const syntheticPositionChanges = boundaryCandidates.map((node) => ({
+        id: node.id,
+        position: { x: node.position.x, y: node.position.y },
+      }));
+      const isResizing = dimensionChanges.some((change) => change.resizing === true);
+
+      if (syntheticPositionChanges.length > 0) {
+        // While resizing, only expand to keep interaction smooth.
+        nextNodes = expandGroupBoundariesInline(
+          nextNodes,
+          syntheticPositionChanges.map((change) => ({ ...change, dragging: true }))
+        );
+
+        // On resize end, run shrink pass as well.
+        if (!isResizing) {
+          nextNodes = shrinkGroupBoundariesInline(
+            nextNodes,
+            syntheticPositionChanges.map((change) => ({ ...change, dragging: false }))
+          );
+        }
+      }
+
+      set({ nodes: nextNodes, isDirty: true, wasDragging: false });
+      syncAllPositionsToModelStore(nextNodes);
+      if (!isResizing) {
+        get().saveToHistory();
+      }
       return;
     }
 
