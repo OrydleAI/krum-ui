@@ -215,6 +215,33 @@ function appNodeToModelNode(node: AppNode): ModelNode {
   return modelNode;
 }
 
+/** Convert a ReactFlow sticky-note node to legacy StickyNote shape. */
+function appNodeToStickyNote(node: AppNode): StickyNote {
+  const text = typeof node.data?.text === 'string' ? node.data.text : '';
+  const color = typeof node.data?.color === 'string' ? node.data.color : undefined;
+  const width =
+    typeof node.data?.width === 'number'
+      ? node.data.width
+      : typeof node.style?.width === 'number'
+        ? node.style.width
+        : undefined;
+  const height =
+    typeof node.data?.height === 'number'
+      ? node.data.height
+      : typeof node.style?.height === 'number'
+        ? node.style.height
+        : undefined;
+
+  return {
+    id: node.id,
+    position: { x: node.position.x, y: node.position.y },
+    text,
+    ...(typeof color === 'string' ? { color } : {}),
+    ...(typeof width === 'number' ? { width } : {}),
+    ...(typeof height === 'number' ? { height } : {}),
+  };
+}
+
 /** Convert a ReactFlow AppEdge to a ModelEdge. */
 function appEdgeToModelEdge(edge: AppEdge): ModelEdge {
   return {
@@ -622,6 +649,24 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   setEdges: (edges) => set({ edges, isDirty: true }),
   setViewport: (viewport) => set({ viewport }),
   addNode: (node) => {
+    if (node.type === 'sticky-note') {
+      const stickyNote = appNodeToStickyNote(node);
+      set((state) => ({
+        nodes: [...state.nodes, node],
+        stickyNotes: [...state.stickyNotes.filter((n) => n.id !== stickyNote.id), stickyNote],
+        isDirty: true,
+      }));
+      useModelStore.getState().addModelStickyNote(
+        {
+          id: stickyNote.id,
+          text: stickyNote.text,
+          ...(typeof stickyNote.color === 'string' ? { color: stickyNote.color } : {}),
+        },
+        getNodeLayoutPosition(node)
+      );
+      return;
+    }
+
     set((state) => ({ nodes: [...state.nodes, node], isDirty: true }));
     // Sync to model store
     useModelStore.getState().addModelNode(appNodeToModelNode(node), node.position);
@@ -630,6 +675,16 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     const state = get();
     const nodeToRemove = state.nodes.find((n) => n.id === id);
     if (!nodeToRemove) return;
+
+    if (nodeToRemove.type === 'sticky-note') {
+      set({
+        nodes: state.nodes.filter((n) => n.id !== id),
+        stickyNotes: state.stickyNotes.filter((n) => n.id !== id),
+        isDirty: true,
+      });
+      useModelStore.getState().removeModelStickyNote(id);
+      return;
+    }
 
     // Helper to get absolute position of a node by traversing parent chain
     const getAbsolutePosition = (node: Node): { x: number; y: number } => {
@@ -686,14 +741,37 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     useModelStore.getState().removeModelNode(id);
   },
   updateNode: (id, updates) => {
-    set((state) => ({
-      nodes: state.nodes.map((n) => (n.id === id ? { ...n, ...updates } : n)),
-      isDirty: true,
-    }));
+    set((state) => {
+      const nextNodes = state.nodes.map((n) => (n.id === id ? { ...n, ...updates } : n));
+      const updatedNode = nextNodes.find((n) => n.id === id);
+      let nextStickyNotes = state.stickyNotes;
+
+      if (updatedNode?.type === 'sticky-note') {
+        const stickyNote = appNodeToStickyNote(updatedNode);
+        const alreadyTracked = state.stickyNotes.some((note) => note.id === id);
+        nextStickyNotes = alreadyTracked
+          ? state.stickyNotes.map((note) => (note.id === id ? stickyNote : note))
+          : [...state.stickyNotes, stickyNote];
+      }
+
+      return {
+        nodes: nextNodes,
+        stickyNotes: nextStickyNotes,
+        isDirty: true,
+      };
+    });
     // Sync relevant updates to model
     const node = get().nodes.find((n) => n.id === id);
     if (node) {
       const ms = useModelStore.getState();
+      if (node.type === 'sticky-note') {
+        ms.updateModelStickyNote(id, {
+          text: typeof node.data?.text === 'string' ? node.data.text : '',
+          ...(typeof node.data?.color === 'string' ? { color: node.data.color } : {}),
+        });
+        ms.updateNodePosition(id, getNodeLayoutPosition(node));
+        return;
+      }
       // Push data and style changes
       if (updates.data) {
         const sanitizedData = { ...updates.data };
@@ -1272,17 +1350,20 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     const ms = useModelStore.getState();
     const view = ms.views[ms.activeViewId];
     if (!view) return;
-    const nodes = deriveReactFlowNodes(ms.nodes, ms.stickyNotes, view);
+    const nodes = deriveReactFlowNodes(ms.nodes, view);
     const edges = deriveReactFlowEdges(ms.nodes, ms.edges, view);
-    // Also rebuild stickyNotes from model
-    const stickyNotes: StickyNote[] = Object.entries(ms.stickyNotes).map(([id, note]) => ({
-      id,
-      text: note.text,
-      color: note.color,
-      width: note.width,
-      height: note.height,
-      position: view.layout[id] ?? { x: 0, y: 0 },
-    }));
+    // Rebuild sticky notes from active view payload.
+    const stickyNotes: StickyNote[] = Object.entries(view.stickyNotes ?? {}).map(([id, note]) => {
+      const layoutEntry = view.layout[id] ?? { x: 0, y: 0 };
+      return {
+        id,
+        text: note.text,
+        color: note.color,
+        position: { x: layoutEntry.x, y: layoutEntry.y },
+        ...(typeof layoutEntry.width === 'number' ? { width: layoutEntry.width } : {}),
+        ...(typeof layoutEntry.height === 'number' ? { height: layoutEntry.height } : {}),
+      };
+    });
     set({ nodes, edges, stickyNotes, isDirty: true });
   },
 

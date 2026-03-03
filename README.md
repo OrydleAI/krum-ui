@@ -104,7 +104,7 @@ ArchBoard is integrated into `Krum-ui` as an internal workspace package and expo
   - `arch_canvas_version` (`INTEGER`)
 - Save uses optimistic concurrency with `base_version`.
 - Conflict behavior is `409 version_conflict` with exactly one client retry.
-- Payload is v2-native: `version`, `nodes`, `edges`, `stickyNotes`, `views`, `activeViewId`.
+- Payload is v2-native: `version`, `nodes`, `edges`, `views`, `activeViewId` (sticky notes are persisted per-view at `views.<viewId>.stickyNotes`).
 - Edge labels are persisted in `arch_canvas_data.edges.<edgeId>.name` (optional, trimmed, max 60 chars).
 - View-specific layout and collapsed group state are persisted in `arch_canvas_data.views.<viewId>.layout` and `arch_canvas_data.views.<viewId>.groupState`.
 - Edge direction is preserved by handles per axis (LR supports `right->left`, `left->right`, `right->right`, and `left->left`; TB supports `bottom->top` and `top->bottom`).
