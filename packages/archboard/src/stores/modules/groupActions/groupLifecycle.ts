@@ -10,15 +10,17 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
     let newGroupId: string | null = null;
     
     set((state: WorkflowStateForGroups) => {
-      const selectedNodes = state.nodes.filter((node: Node) =>
-        state.selectedNodes.includes(node.id)
+      // Sticky notes are pure annotations — exclude them from group formation.
+      // They remain where they are; only workflow nodes join the new group.
+      const eligibleNodes = state.nodes.filter((node: Node) =>
+        state.selectedNodes.includes(node.id) && node.type !== 'sticky-note'
       );
 
-      if (selectedNodes.length < 2) {
+      if (eligibleNodes.length < 2) {
         return state;
       }
 
-      const positions = selectedNodes.map((node: Node) => {
+      const positions = eligibleNodes.map((node: Node) => {
         const { width, height } = getNodeSize(node);
         const absolutePos = getAbsolutePosition(node, state.nodes);
 
@@ -56,10 +58,12 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
         },
       };
 
+      const eligibleNodeIds = new Set(eligibleNodes.map((n: Node) => n.id));
+
       const isDescendantOfSelectedNode = (node: Node): boolean => {
         let currentParentId = node.parentId;
         while (currentParentId) {
-          if (state.selectedNodes.includes(currentParentId)) {
+          if (eligibleNodeIds.has(currentParentId)) {
             return true;
           }
           const parentNode = state.nodes.find((n: Node) => n.id === currentParentId);
@@ -73,7 +77,8 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
           return node;
         }
 
-        if (state.selectedNodes.includes(node.id)) {
+        // Only re-parent eligible workflow nodes — sticky notes are excluded
+        if (eligibleNodeIds.has(node.id)) {
           const absolutePos = getAbsolutePosition(node, state.nodes);
 
           return {

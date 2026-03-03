@@ -211,7 +211,7 @@ export function deriveReactFlowNodes(
     }
   }
 
-  // Add sticky notes as nodes
+  // Add sticky notes as non-connectable annotation nodes
   for (const [noteId, note] of Object.entries(view.stickyNotes ?? {})) {
     const layoutEntry = view.layout[noteId] ?? { x: 0, y: 0 };
     const position = { x: layoutEntry.x, y: layoutEntry.y };
@@ -219,6 +219,7 @@ export function deriveReactFlowNodes(
       id: noteId,
       type: 'sticky-note' as WorkflowNodeType,
       position,
+      connectable: false,   // sticky notes are annotations — no edges allowed
       data: {
         label: '',
         text: note.text,

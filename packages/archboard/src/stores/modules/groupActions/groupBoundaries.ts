@@ -15,7 +15,7 @@ export const createGroupBoundaryActions = (set: any) => ({
       const group = state.nodes.find((n: Node) => n.id === groupId && n.type === 'group');
       if (!group) return state;
 
-      const childNodes = state.nodes.filter((n: Node) => n.parentId === groupId);
+      const childNodes = state.nodes.filter((n: Node) => n.parentId === groupId && n.type !== 'sticky-note');
       if (childNodes.length === 0) return state;
 
       const childBounds = childNodes.map((node: Node) => {
@@ -115,7 +115,7 @@ export const createGroupBoundaryActions = (set: any) => ({
         const parentGroup = updatedNodes.find((n: Node) => n.id === parentGroupId);
         if (!parentGroup) continue;
 
-        const childNodes = updatedNodes.filter((n: Node) => n.parentId === parentGroupId);
+        const childNodes = updatedNodes.filter((n: Node) => n.parentId === parentGroupId && n.type !== 'sticky-note');
         if (childNodes.length === 0) continue;
 
         const childBounds = childNodes.map((node: Node) => {
