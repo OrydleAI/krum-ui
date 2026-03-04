@@ -7,6 +7,7 @@
 import { Plus } from 'lucide-react';
 import { useModelStore } from '../../stores/modelStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import { resolveVisibleSets } from '../../stores/viewDerived';
 import { renderHeaderIcon } from '../../utils/nodeIcons';
 import type { StatusType } from '../../types/workflow';
 import {
@@ -24,11 +25,17 @@ export interface NodeSidePanelProps {
 
 export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
   const nodes = useModelStore((s) => s.nodes);
+  const edges = useModelStore((s) => s.edges);
   const views = useModelStore((s) => s.views);
+  const activeViewId = useModelStore((s) => s.activeViewId);
+  const nodeToChildView = useModelStore((s) => s.nodeToChildView);
+  const viewConfig = useModelStore((s) => s.viewConfig);
   const updateModelNodeData = useModelStore((s) => s.updateModelNodeData);
+  const setActiveView = useModelStore((s) => s.setActiveView);
 
   const markDirty = useWorkflowStore((s) => s.markDirty);
   const saveToHistory = useWorkflowStore((s) => s.saveToHistory);
+  const rederiveFromModel = useWorkflowStore((s) => s.rederiveFromModel);
 
   const node = nodes[nodeId];
   const data = node?.data;
@@ -48,10 +55,42 @@ export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
   const parentNode = node.parentId ? nodes[node.parentId] : undefined;
   const parentLabel = parentNode?.data.label ?? null;
 
-  // Diagrams count: views where this node appears
-  const diagramCount = Object.values(views).filter((v) =>
-    Array.isArray(v.nodeIds) && v.nodeIds.includes(nodeId)
-  ).length;
+  // Belongs to: based on active view's scopeNodeId
+  const activeView = views[activeViewId];
+  const scopeNodeId = activeView?.scopeNodeId ?? null;
+  let belongsToContent: React.ReactNode;
+  if (scopeNodeId === nodeId) {
+    belongsToContent = <span className="text-sm text-slate-400 italic">This view's scope</span>;
+  } else if (scopeNodeId) {
+    const scopeNode = nodes[scopeNodeId];
+    const scopeLabel = scopeNode?.data.label ?? scopeNodeId;
+    const scopeC4Type = scopeNode?.data.c4Type ?? (scopeNode?.data.registryType as string | undefined);
+    const scopeIcon = scopeC4Type ? renderHeaderIcon(scopeC4Type) : null;
+    belongsToContent = (
+      <span className="inline-flex items-center gap-1.5 text-sm text-slate-300">
+        {scopeIcon && <span className="text-slate-400 shrink-0">{scopeIcon}</span>}
+        {scopeLabel}
+      </span>
+    );
+  } else {
+    belongsToContent = <span className="text-sm text-slate-500">Context</span>;
+  }
+
+  // Contains: look up child view via nodeToChildView, count its resolved visible nodes
+  const childViewId = nodeToChildView[nodeId];
+  let containsCount = 0;
+  if (childViewId) {
+    const childView = views[childViewId];
+    if (childView) {
+      containsCount = resolveVisibleSets(nodes, edges, childView, viewConfig).nodeIds.size;
+    }
+  }
+
+  // Diagrams: all views this node appears in (via resolveVisibleSets for accuracy)
+  const nodeViews = Object.values(views).filter((v) => {
+    const { nodeIds } = resolveVisibleSets(nodes, edges, v, viewConfig);
+    return nodeIds.has(nodeId);
+  });
 
   const scope = data.scope ?? 'internal';
   const status = (data.status ?? 'future') as StatusType;
@@ -143,9 +182,9 @@ export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
         )}
       </FieldRow>
 
-      {/* Belongs to (Phase 9 placeholder) */}
+      {/* Belongs to — active view's scope */}
       <FieldRow label="Belongs to">
-        <span className="text-sm text-slate-500">—</span>
+        {belongsToContent}
       </FieldRow>
 
       {/* Status — cycling pill badge */}
@@ -153,9 +192,18 @@ export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
         <StatusBadge value={status} onChange={setStatus} />
       </FieldRow>
 
-      {/* Contains (Phase 9 placeholder) */}
+      {/* Contains — child view node count */}
       <FieldRow label="Contains">
-        <span className="text-sm text-slate-500">0 objects</span>
+        {childViewId ? (
+          <button
+            onClick={() => { setActiveView(childViewId); rederiveFromModel(); }}
+            className="text-sm text-slate-300 hover:text-slate-100 transition-colors"
+          >
+            {containsCount} {containsCount === 1 ? 'object' : 'objects'} →
+          </button>
+        ) : (
+          <span className="text-sm text-slate-500">0 objects</span>
+        )}
       </FieldRow>
 
       {/* In groups */}
@@ -170,15 +218,27 @@ export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
         )}
       </FieldRow>
 
-      {/* Diagrams */}
+      {/* Diagrams — navigable list of views this node appears in */}
       <FieldRow label="Diagrams">
-        <span className="text-sm text-slate-400">
-          In{' '}
-          <span className="text-slate-200 font-medium">
-            {diagramCount} diagram{diagramCount !== 1 ? 's' : ''}
-          </span>{' '}
-          →
-        </span>
+        {nodeViews.length === 0 ? (
+          <span className="text-sm text-slate-500">Not in any diagram</span>
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            {nodeViews.map((v) => (
+              <button
+                key={v.id}
+                onClick={() => { setActiveView(v.id); rederiveFromModel(); }}
+                className={`text-sm text-left transition-colors ${
+                  v.id === activeViewId
+                    ? 'text-slate-200 font-medium'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {v.name}
+              </button>
+            ))}
+          </div>
+        )}
       </FieldRow>
 
       <FieldDivider />

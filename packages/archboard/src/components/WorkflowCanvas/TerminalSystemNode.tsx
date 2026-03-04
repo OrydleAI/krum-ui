@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NodeResizer, Position, useReactFlow } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
+import { ZoomIn } from 'lucide-react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { useModelStore } from '../../stores/modelStore';
 import { MagneticHandle } from './MagneticHandle';

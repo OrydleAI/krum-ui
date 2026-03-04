@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { useModelStore } from '../../stores/modelStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import { resolveVisibleSets } from '../../stores/viewDerived';
 import { renderHeaderIcon } from '../../utils/nodeIcons';
 import type { StatusType, ModelEdge } from '../../types/workflow';
 import {
@@ -38,10 +39,14 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
   const nodes = useModelStore((s) => s.nodes);
   const edges = useModelStore((s) => s.edges);
   const views = useModelStore((s) => s.views);
+  const activeViewId = useModelStore((s) => s.activeViewId);
+  const viewConfig = useModelStore((s) => s.viewConfig);
   const updateModelEdge = useModelStore((s) => s.updateModelEdge);
+  const setActiveView = useModelStore((s) => s.setActiveView);
 
   const markDirty = useWorkflowStore((s) => s.markDirty);
   const saveToHistory = useWorkflowStore((s) => s.saveToHistory);
+  const rederiveFromModel = useWorkflowStore((s) => s.rederiveFromModel);
 
   const edge = edges[edgeId];
 
@@ -63,10 +68,11 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
   const technologies = Array.isArray(edge.technologies) ? edge.technologies : [];
   const links = Array.isArray(edge.links) ? edge.links : [];
 
-  // Diagrams count: views where this edge appears
-  const diagramCount = Object.values(views).filter(
-    (v) => Array.isArray(v.edgeIds) && v.edgeIds.includes(edgeId)
-  ).length;
+  // Diagrams: all views this edge appears in (via resolveVisibleSets for accuracy)
+  const edgeViews = Object.values(views).filter((v) => {
+    const { edgeIds } = resolveVisibleSets(nodes, edges, v, viewConfig);
+    return edgeIds.has(edgeId);
+  });
 
   // ── Mutators ──
 
@@ -169,15 +175,27 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
         </div>
       </FieldRow>
 
-      {/* Diagrams */}
+      {/* Diagrams — navigable list of views this edge appears in */}
       <FieldRow label="Diagrams">
-        <span className="text-sm text-slate-400">
-          In{' '}
-          <span className="text-slate-200 font-medium">
-            {diagramCount} diagram{diagramCount !== 1 ? 's' : ''}
-          </span>{' '}
-          →
-        </span>
+        {edgeViews.length === 0 ? (
+          <span className="text-sm text-slate-500">Not in any diagram</span>
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            {edgeViews.map((v) => (
+              <button
+                key={v.id}
+                onClick={() => { setActiveView(v.id); rederiveFromModel(); }}
+                className={`text-sm text-left transition-colors ${
+                  v.id === activeViewId
+                    ? 'text-slate-200 font-medium'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {v.name}
+              </button>
+            ))}
+          </div>
+        )}
       </FieldRow>
 
       <FieldDivider />
