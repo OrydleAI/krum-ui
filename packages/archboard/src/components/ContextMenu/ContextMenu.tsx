@@ -67,9 +67,9 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
   const hasSelectedStickyNotes = selectedNodes.some(node => node.type === 'sticky-note');
   const hasSelectedRegularNodes = selectedNodes.some(node => node.type !== 'sticky-note');
 
-  // Check grouping conditions - require at least 2 nodes to group
-  const hasGroupableNodes = selectedNodes.length >= 2;
-  const canGroup = hasGroupableNodes;
+  // Check grouping conditions - require at least 2 non-sticky-note nodes to group
+  const groupableNodes = selectedNodes.filter(node => node.type !== 'sticky-note');
+  const canGroup = groupableNodes.length >= 2;
 
   // Check if selected nodes are grouped (have a parentId) or are group nodes themselves
   const hasGroupedNodes = selectedNodes.some(node =>
