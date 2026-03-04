@@ -1,5 +1,5 @@
 import type { Node } from '@xyflow/react';
-import { GROUP_PADDING } from '../../../constants/canvas';
+import { GROUP_PADDING, GROUP_TOP_CLEARANCE } from '../../../constants/canvas';
 import type { WorkflowStateForGroups } from './types';
 import { getAbsolutePosition, getNodeSize, sortNodesByHierarchy } from './utils';
 import { useModelStore } from '../../modelStore';
@@ -14,7 +14,7 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
         state.selectedNodes.includes(node.id)
       );
 
-      if (selectedNodes.length < 2) {
+      if (selectedNodes.length < 1) {
         return state;
       }
 
@@ -36,19 +36,27 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
       const maxY = Math.max(...positions.map((p: any) => p.y + p.height));
 
       const groupX = minX - GROUP_PADDING;
-      const groupY = minY - GROUP_PADDING;
+      const groupY = minY - GROUP_PADDING - GROUP_TOP_CLEARANCE;
       const groupWidth = maxX - minX + GROUP_PADDING * 2;
-      const groupHeight = maxY - minY + GROUP_PADDING * 2;
+      const groupHeight = maxY - minY + GROUP_PADDING * 2 + GROUP_TOP_CLEARANCE;
 
       const groupId = `group_${Date.now()}`;
       newGroupId = groupId; // Capture for later use
-      
+
+      // Read the active view's scopeNodeId so new groups in scoped (app/component)
+      // views get a C4 semantic parent. This is stored in data.c4ParentId and is
+      // separate from `parentId` (visual ReactFlow group nesting).
+      const ms = useModelStore.getState();
+      const activeView = ms.views[ms.activeViewId];
+      const scopeNodeId = activeView?.scopeNodeId ?? null;
+
       const groupNode: Node = {
         id: groupId,
         type: 'group',
         position: { x: groupX, y: groupY },
         data: {
           label: `Group ${state.nodes.filter((n: Node) => n.type === 'group').length + 1}`,
+          ...(scopeNodeId ? { c4ParentId: scopeNodeId } : {}),
         },
         style: {
           width: groupWidth,

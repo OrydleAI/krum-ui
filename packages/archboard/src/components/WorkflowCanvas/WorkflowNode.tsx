@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
-import { Position } from '@xyflow/react';
+import { Cog, FileCode2, Globe, Group, Package, User, ZoomOut } from 'lucide-react';
+import { NodeResizer, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { getNodeType } from '../../utils/nodeRegistry';
@@ -99,7 +99,7 @@ function renderNodeIcon(iconKey: string | undefined): React.JSX.Element | null {
 }
 
 const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: WorkflowNodeProps) {
-  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory } = useWorkflowStore();
+  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goBackView } = useWorkflowStore();
   const [isEditing, setIsEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(data.label);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -133,7 +133,9 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
     if (!dom) return;
 
     const BORDER = 4;
-    const TOP = 10;
+    // TOP covers the label area (top: 6px + ~20px icon/text height + 10px buffer = ~36px).
+    // Clicks in this zone are NOT swallowed so the label remains clickable/double-clickable.
+    const TOP = 36;
 
     const isInterior = (e: MouseEvent) => {
       const rect = dom.getBoundingClientRect();
@@ -350,7 +352,10 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
 
   // Group node (non-collapsed)
   // Selection zone enforcement is handled at the canvas level (WorkflowCanvas onNodeClick).
+  // Groups have NO connection handles — they are containers, not connectable nodes.
   if (isGroup) {
+    const isScopeGroup = data.isScopeGroup === true;
+
     return (
       <div
         style={{
@@ -362,18 +367,23 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         role="group"
         aria-label={`${data.label} group${data.description ? `: ${data.description}` : ''}`}
         aria-selected={selected}
+        {...(isScopeGroup ? { 'data-scope-group': 'true' } : {})}
       >
-        {/* Group label — re-enable pointer events so label is clickable/editable */}
+        <NodeResizer
+          isVisible={selected}
+          minWidth={120}
+          minHeight={80}
+        />
+        {/* Group label — absolutely pinned to top-left; re-enable pointer events so label is clickable/editable */}
         <div
-          className={styles.nodeContent}
-          style={{ position: 'relative', pointerEvents: 'all' }}
+          style={{ position: 'absolute', top: 6, left: 10, pointerEvents: 'all', display: 'flex', alignItems: 'center', gap: 4 }}
           onClick={handleNodeClick}
         >
-          {nodeIconElement ? <span className={styles.nodeIcon} aria-hidden="true">{nodeIconElement}</span> : null}
+          {nodeIconElement ? <span className="text-slate-400" aria-hidden="true">{nodeIconElement}</span> : null}
           {isEditing ? (
             <input
               ref={inputRef}
-              className="nodrag w-full bg-transparent text-center text-sm font-semibold text-slate-200 outline-none placeholder:text-slate-400 underline underline-offset-4 decoration-slate-500/70"
+              className="nodrag bg-transparent text-left text-sm font-semibold text-slate-200 outline-none placeholder:text-slate-400 underline underline-offset-4 decoration-slate-500/70"
               value={draftLabel}
               onChange={(event) => setDraftLabel(event.target.value)}
               onBlur={commitEditing}
@@ -383,7 +393,7 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
             />
           ) : (
             <span
-              className={styles.nodeLabel}
+              className="text-sm font-semibold text-slate-200 select-none"
               onDoubleClick={startEditing}
               role="button"
               tabIndex={0}
@@ -393,62 +403,18 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
             </span>
           )}
         </div>
-        <MagneticHandle
-          type="source"
-          position={Position.Top}
-          id="top-source"
-          className={styles.handle}
-          aria-label={`Top output handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="target"
-          position={Position.Top}
-          id="top"
-          className={styles.handle}
-          aria-label={`Top input handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="source"
-          position={Position.Left}
-          id="left-source"
-          className={styles.handle}
-          aria-label={`Left output handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="target"
-          position={Position.Left}
-          id="left"
-          className={styles.handle}
-          aria-label={`Left input handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="target"
-          position={Position.Right}
-          id="right-target"
-          className={styles.handle}
-          aria-label={`Right input handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="source"
-          position={Position.Right}
-          id="right"
-          className={styles.handle}
-          aria-label={`Right output handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="target"
-          position={Position.Bottom}
-          id="bottom-target"
-          className={styles.handle}
-          aria-label={`Bottom input handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="source"
-          position={Position.Bottom}
-          id="bottom"
-          className={styles.handle}
-          aria-label={`Bottom output handle for ${data.label}`}
-        />
+        {/* Drill-out button — only on scope groups; mirrors the drill-in pattern on TerminalSystemNode */}
+        {isScopeGroup && (
+          <button
+            className="nodrag absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-slate-700/60 group/drill"
+            style={{ pointerEvents: 'all' }}
+            onClick={(e) => { e.stopPropagation(); goBackView(); }}
+            title="Drill out to parent view"
+            aria-label="Drill out to parent view"
+          >
+            <ZoomOut className="h-4 w-4 text-slate-400 transition-transform group-hover/drill:scale-110 group-hover/drill:text-cyan-400" />
+          </button>
+        )}
       </div>
     );
   }

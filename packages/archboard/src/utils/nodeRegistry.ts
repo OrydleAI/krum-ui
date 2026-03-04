@@ -1,6 +1,6 @@
 import type { NodeType } from '../types/workflow';
 
-export type CanonicalNodeType = 'system' | 'person' | 'container' | 'component';
+export type CanonicalNodeType = 'system' | 'person' | 'container' | 'component' | 'store';
 
 export interface ExtendedNodeType extends NodeType {
   preferredWidth: number;
@@ -61,6 +61,19 @@ export const DEFAULT_NODE_TYPES: ExtendedNodeType[] = [
       c4Type: 'component',
     },
   },
+  {
+    type: 'store',
+    label: 'Data Store',
+    icon: 'store',
+    color: '#0ea5e9',
+    preferredWidth: 280,
+    preferredHeight: 160,
+    data: {
+      label: 'Data Store',
+      description: 'Database or persistent storage',
+      c4Type: 'store',
+    },
+  },
 ];
 
 const nodeTypeMap = new Map(DEFAULT_NODE_TYPES.map((nodeType) => [nodeType.type, nodeType]));
@@ -103,7 +116,7 @@ export function mapLegacyTypeToCanonicalType(
 ): CanonicalNodeType {
   const type = (registryType ?? '').toLowerCase();
 
-  if (type === 'system' || type === 'person' || type === 'container' || type === 'component') {
+  if (type === 'system' || type === 'person' || type === 'container' || type === 'component' || type === 'store') {
     return type as CanonicalNodeType;
   }
 

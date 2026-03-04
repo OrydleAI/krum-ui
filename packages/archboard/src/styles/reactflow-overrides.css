@@ -29,8 +29,8 @@
   --group-border: var(--dashboard-border-strong);
   --group-bg-nested: rgba(72, 71, 71, 0.3);
   --group-border-nested: var(--dashboard-border-strong);
-  --group-border-selected: var(--dashboard-gradient-start);
-  --group-shadow-selected: 0 0 0 2px rgba(59, 130, 246, 0.3);
+  --group-border-selected: #22d3ee;
+  --group-shadow-selected: 0 0 0 2px rgba(34, 211, 238, 0.3);
 }
 
 /* Force all ReactFlow node types to have consistent styling */
@@ -88,7 +88,7 @@
   padding: 0 !important;
   z-index: 100 !important; /* Below edges, below regular nodes */
   /* Allow ReactFlow to use the style prop width/height - don't override */
-  overflow: hidden !important; /* Ensure child nodes stay within bounds */
+  /* overflow: visible so NodeResizer handles and the label are not clipped */
 }
 
 .archboard-scope .react-flow__node-group.selected {
@@ -100,6 +100,16 @@
 .archboard-scope .react-flow__node-group .react-flow__node-group {
   border-color: var(--group-border-nested) !important;
   background-color: var(--group-bg-nested) !important;
+}
+
+/* Scope group: solid grey border (same hue as regular groups, but solid not dashed).
+   Uses :has() to match the RF wrapper that contains [data-scope-group="true"]. */
+.archboard-scope .react-flow__node-group:has([data-scope-group="true"]) {
+  border: 2px solid var(--group-border) !important;
+}
+.archboard-scope .react-flow__node-group.selected:has([data-scope-group="true"]) {
+  border-color: var(--group-border-selected) !important;
+  box-shadow: var(--group-shadow-selected) !important;
 }
 
 /* Keep selection styling for edges */
@@ -224,6 +234,16 @@
 .archboard-scope .react-flow__node.connecting .react-flow__handle,
 .archboard-scope .react-flow.connecting .react-flow__handle {
   opacity: 1 !important;
+}
+
+/* Never show handles on group nodes — groups are containers, not connectable */
+.archboard-scope .react-flow__node-group .react-flow__handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.archboard-scope .react-flow__node-group .react-flow__handle::before,
+.archboard-scope .react-flow__node-group .react-flow__handle::after {
+  display: none !important;
 }
 
 /* Never show handles on sticky notes */

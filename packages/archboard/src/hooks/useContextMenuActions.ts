@@ -9,6 +9,7 @@
 import { useCallback, type RefObject } from 'react';
 import type { Edge, ReactFlowInstance } from '@xyflow/react';
 import { useWorkflowStore } from '../stores/workflowStore';
+import { useModelStore, nodeExistsInOtherViews } from '../stores/modelStore';
 import type { AppNode, AppEdge } from '../types/workflow';
 import {
   getSnappedCanvasPosition,
@@ -41,6 +42,7 @@ export interface ContextMenuActions {
 /** Dialog callbacks */
 export interface ContextMenuDialogs {
   openGroupDeleteDialog: (groupId: string, childCount: number) => void;
+  openNodeDeleteDialog: (nodeIds: string[], otherViewCount: number) => void;
   openRenameDialog: (nodeId: string, currentValue: string) => void;
   openColorPicker: (nodeIds: string[], currentColor: string, position: { x: number; y: number }) => void;
 }
@@ -77,7 +79,7 @@ export function useContextMenuActions(
   const { reactFlowInstance, isDeletingRef } = refs;
   const { setIsPaletteOpen, setContextMenuAddPosition, setAutoConnectSourceNodeId } = ui;
   const { addNode, saveToHistory, autoLayout, closeMenu } = actions;
-  const { openGroupDeleteDialog, openRenameDialog, openColorPicker } = dialogs;
+  const { openGroupDeleteDialog, openNodeDeleteDialog, openRenameDialog, openColorPicker } = dialogs;
   const { selectionClearDelayMs } = config;
 
   // Get store actions - these are stable references
@@ -98,6 +100,8 @@ export function useContextMenuActions(
     expandC4Node, 
     expandCollapsedNode,
     detachNodeFromGroup,
+    pushViewToStack,
+    rederiveFromModel,
   } = useWorkflowStore();
 
   const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
@@ -349,6 +353,34 @@ export function useContextMenuActions(
           openGroupDeleteDialog(groupWithChildren.id, childCount);
           return;
         }
+
+        // Check if any selected non-group node exists in other views
+        const { views, activeViewId } = useModelStore.getState();
+        const nonGroupSelected = selectedNodeIds.filter(id => {
+          const node = nodes.find(n => n.id === id);
+          return node && node.type !== 'group';
+        });
+        const nodesInOtherViews = nonGroupSelected.filter(id =>
+          nodeExistsInOtherViews(id, activeViewId, views)
+        );
+
+        if (nodesInOtherViews.length > 0) {
+          const otherViewCounts = new Set<string>();
+          for (const id of nodesInOtherViews) {
+            for (const [viewId, view] of Object.entries(views)) {
+              if (viewId === activeViewId) continue;
+              if (
+                view.layout[id] ||
+                (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(id))
+              ) {
+                otherViewCounts.add(viewId);
+              }
+            }
+          }
+          openNodeDeleteDialog(selectedNodeIds, otherViewCounts.size);
+          closeMenu();
+          return;
+        }
         
         // Perform delete
         isDeletingRef.current = true;
@@ -360,6 +392,19 @@ export function useContextMenuActions(
           isDeletingRef.current = false;
         }, selectionClearDelayMs);
         
+        closeMenu();
+        break;
+      }
+
+      case 'drill': {
+        const { contextMenu: cm } = useWorkflowStore.getState();
+        const nodeId = cm.id;
+        if (nodeId) {
+          const { activeViewId } = useModelStore.getState();
+          pushViewToStack(activeViewId);
+          useModelStore.getState().openChildView(nodeId);
+          rederiveFromModel();
+        }
         closeMenu();
         break;
       }
@@ -376,6 +421,7 @@ export function useContextMenuActions(
     setContextMenuAddPosition,
     setAutoConnectSourceNodeId,
     openGroupDeleteDialog,
+    openNodeDeleteDialog,
     openRenameDialog,
     openColorPicker,
     setNodes,
@@ -393,6 +439,8 @@ export function useContextMenuActions(
     collapseC4Node,
     expandC4Node,
     expandCollapsedNode,
+    pushViewToStack,
+    rederiveFromModel,
   ]);
 
   return {

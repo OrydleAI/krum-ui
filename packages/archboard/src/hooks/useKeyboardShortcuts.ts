@@ -5,6 +5,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import type { Edge, ReactFlowInstance } from '@xyflow/react';
 import { useWorkflowStore } from '../stores/workflowStore';
+import { useModelStore, nodeExistsInOtherViews, otherViewCountForNode } from '../stores/modelStore';
 import {
   getViewportCenter,
   createStickyNote,
@@ -52,6 +53,7 @@ export interface UseKeyboardShortcutsOptions {
   ui: KeyboardShortcutUI;
   config: KeyboardShortcutConfig;
   openGroupDeleteDialog: (groupId: string, childCount: number) => void;
+  openNodeDeleteDialog: (nodeIds: string[], otherViewCount: number) => void;
 }
 
 export interface UseKeyboardShortcutsReturn {
@@ -65,7 +67,7 @@ export interface UseKeyboardShortcutsReturn {
 export function useKeyboardShortcuts(
   options: UseKeyboardShortcutsOptions
 ): UseKeyboardShortcutsReturn {
-  const { refs, state, actions, ui, config, openGroupDeleteDialog } = options;
+  const { refs, state, actions, ui, config, openGroupDeleteDialog, openNodeDeleteDialog } = options;
   const { reactFlowInstance, reactFlowWrapper, isDeletingRef } = refs;
   const { nodes, edges } = state;
   const { addNode, saveToHistory, exportWorkflow, markClean, onSave, autoLayout } = actions;
@@ -91,6 +93,34 @@ export function useKeyboardShortcuts(
       openGroupDeleteDialog(groupWithChildren.id, childCount);
       return true;
     }
+
+    // Check if any selected non-group node exists in other views — show node delete dialog if so
+    const { views, activeViewId } = useModelStore.getState();
+    const nonGroupSelected = selectedNodeIds.filter(id => {
+      const node = store.nodes.find(n => n.id === id);
+      return node && node.type !== 'group';
+    });
+    const nodesInOtherViews = nonGroupSelected.filter(id =>
+      nodeExistsInOtherViews(id, activeViewId, views)
+    );
+
+    if (nodesInOtherViews.length > 0) {
+      // Count unique other views across all affected nodes
+      const otherViewCounts = new Set<string>();
+      for (const id of nodesInOtherViews) {
+        for (const [viewId, view] of Object.entries(views)) {
+          if (viewId === activeViewId) continue;
+          if (
+            view.layout[id] ||
+            (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(id))
+          ) {
+            otherViewCounts.add(viewId);
+          }
+        }
+      }
+      openNodeDeleteDialog(selectedNodeIds, otherViewCounts.size);
+      return true;
+    }
     
     // Set deletion flag and perform delete
     isDeletingRef.current = true;
@@ -103,7 +133,7 @@ export function useKeyboardShortcuts(
     }, selectionClearDelayMs);
     
     return false;
-  }, [isDeletingRef, selectionClearDelayMs, openGroupDeleteDialog, saveToHistory]);
+  }, [isDeletingRef, selectionClearDelayMs, openGroupDeleteDialog, openNodeDeleteDialog, saveToHistory]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

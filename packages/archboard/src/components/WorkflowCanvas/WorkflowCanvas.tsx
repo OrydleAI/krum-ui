@@ -22,7 +22,7 @@ import {
   Panel,
   Position,
 } from '@xyflow/react';
-import { Download, Expand, Minimize2, Workflow } from 'lucide-react';
+import { ChevronLeft, Download, Expand, Minimize2, Workflow } from 'lucide-react';
 import type { Edge, Node, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { useModelStore } from '../../stores/modelStore';
@@ -35,6 +35,7 @@ import NodePalette from './NodePalette';
 import ContextMenu from '../ContextMenu/ContextMenu';
 import { RenameDialog } from './RenameDialog';
 import { GroupDeleteDialog } from './GroupDeleteDialog';
+import { NodeDeleteDialog } from './NodeDeleteDialog';
 import ColorPicker from './ColorPicker';
 import { nodeTypes } from './nodeTypes';
 import type { WorkflowCanvasRef, WorkflowJSON, NodeType, AppNode, AppEdge, WorkflowNodeType } from '../../types/workflow';
@@ -47,6 +48,7 @@ import { useDialogState } from '../../hooks/useDialogState';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { useContextMenuActions } from '../../hooks/useContextMenuActions';
 import { getAbsolutePosition } from '../../stores/modules/groupActions/utils';
+import { getAllowedNodeTypesForView } from '../../stores/viewDerived';
 import {
   // Helper functions
   alignConnectionToDragStart,
@@ -62,6 +64,8 @@ import {
   IMPERATIVE_FIT_VIEW_PADDING,
   FIT_VIEW_MIN_ZOOM,
   FIT_VIEW_MAX_ZOOM,
+  GROUP_PADDING,
+  GROUP_TOP_CLEARANCE,
 } from '../../constants/canvas';
 
 // WorkflowNode and StickyNoteNode are now imported via nodeTypes.ts
@@ -173,6 +177,24 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       setPendingEdgeLabelEditId,
     } = useWorkflowStore();
 
+    // Navigation stack
+    const viewNavigationStack = useWorkflowStore((s) => s.viewNavigationStack);
+    const goBackView = useWorkflowStore((s) => s.goBackView);
+    const pushViewToStack = useWorkflowStore((s) => s.pushViewToStack);
+    const rederiveFromModel = useWorkflowStore((s) => s.rederiveFromModel);
+
+    // Active view kind for palette filtering
+    const activeViewKind = useModelStore((s) => {
+      const view = s.views[s.activeViewId];
+      return view?.kind ?? 'context';
+    });
+
+    // Scope node for the active view (non-null when in app/component views)
+    const activeScopeNodeId = useModelStore((s) => {
+      const view = s.views[s.activeViewId];
+      return view?.scopeNodeId ?? null;
+    });
+
     // Palette state
     const [isPaletteOpen, setIsPaletteOpen] = useState(false);
     const [mounted, setMounted] = useState(false);
@@ -184,7 +206,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     // Error message state
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-    // Dialog state (rename, group delete, color picker)
+    // Dialog state (rename, group delete, node delete, color picker)
     const {
       showRenameDialog,
       renameValue,
@@ -196,6 +218,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       groupToDelete,
       openGroupDeleteDialog,
       closeGroupDeleteDialog,
+      showNodeDeleteDialog,
+      nodeDeleteInfo,
+      openNodeDeleteDialog,
+      closeNodeDeleteDialog,
       showColorPicker,
       colorPickerNodeIds,
       colorPickerCurrentColor,
@@ -384,7 +410,46 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         });
 
         // Snap position to grid
-        const snappedPosition = snapToGrid(position);
+        let snappedPosition = snapToGrid(position);
+
+        // Auto-inside: when this child view has a scope group, clamp drop position
+        // so new nodes land inside the scope group bounds instead of outside it.
+        {
+          const ms = useModelStore.getState();
+          const av = ms.views[ms.activeViewId];
+          const scopeEntry = av?.scopeNodeId ? av.layout[av.scopeNodeId] : null;
+          if (scopeEntry && nodeType.type !== 'group') {
+            const minX = scopeEntry.x + GROUP_PADDING;
+            const minY = scopeEntry.y + GROUP_PADDING + GROUP_TOP_CLEARANCE;
+            snappedPosition = {
+              x: Math.max(snappedPosition.x, minX),
+              y: Math.max(snappedPosition.y, minY),
+            };
+          }
+        }
+
+        // Group palette item: drop an empty group at the cursor position
+        if (nodeType.type === 'group') {
+          const groupCount = nodes.filter(n => n.type === 'group').length + 1;
+          const groupNode: AppNode = {
+            id: `group_${Date.now()}`,
+            type: 'group',
+            position: snappedPosition,
+            data: {
+              label: `Group ${groupCount}`,
+              ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
+            },
+            style: { width: 480, height: 240 },
+          } as AppNode;
+          addNode(groupNode);
+          const ms = useModelStore.getState();
+          ms.addModelNode({ id: groupNode.id, type: 'group', data: { ...groupNode.data } }, snappedPosition);
+          ms.updateGroupStyle(groupNode.id, { width: 480, height: 240 });
+          saveToHistory();
+          setIsPaletteOpen(false);
+          setAutoConnectSourceNodeId(null);
+          return;
+        }
 
         const canonicalType =
           (nodeType.data?.c4Type as string) ||
@@ -400,11 +465,33 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             ...nodeType.data,
             label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
             icon: nodeType.icon,
-            c4Type: canonicalType as 'system' | 'person' | 'container' | 'component',
+            c4Type: canonicalType as 'system' | 'person' | 'container' | 'component' | 'store',
+            // In scoped views (app/component), record the C4 semantic parent so the
+            // ancestry resolver (hasAncestor) can find this node. This is separate
+            // from `parentId` which is reserved for visual ReactFlow group nesting.
+            // Upper-level types (e.g. system/person added from an app view) do NOT get
+            // c4ParentId — they are context actors, not children of the scope node.
+            ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
+              ? { c4ParentId: activeScopeNodeId }
+              : {}),
           },
         };
 
         addNode(newNode);
+
+        // Persist upper-level nodes into the view's addNodeIds override so they survive
+        // re-derivation. Primary types (container/store in app view, component in component
+        // view) are already included by buildDerivedBaseNodeSet; upper-level types are not,
+        // so we pin them explicitly — same mechanism as handleExistingNodeAdd.
+        if (!getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)) {
+          const ms = useModelStore.getState();
+          if (ms.views[ms.activeViewId]?.membership?.mode === 'derived') {
+            const existing = (ms.views[ms.activeViewId].membership as {
+              mode: 'derived'; overrides?: { addNodeIds?: string[] };
+            }).overrides?.addNodeIds ?? [];
+            ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNodeId] });
+          }
+        }
 
         // If there's an auto-connect source node, create an edge
         if (autoConnectSourceNodeId) {
@@ -430,7 +517,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         setIsPaletteOpen(false);
         setAutoConnectSourceNodeId(null);
       },
-      [addNode, autoConnectSourceNodeId, addStoreEdge, saveToHistory, setIsPaletteOpen, nodes]
+      [addNode, activeScopeNodeId, activeViewKind, autoConnectSourceNodeId, addStoreEdge, saveToHistory, setIsPaletteOpen, nodes]
     );
 
     // Handle node palette drag start
@@ -504,6 +591,29 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       const screenPosition = reactFlowInstance.current.screenToFlowPosition(position);
       const snappedPosition = snapToGrid(screenPosition);
       
+      // Group palette item via edge insertion: drop an empty group at the edge midpoint
+      if (nodeType.type === 'group') {
+        const groupCount = nodes.filter(n => n.type === 'group').length + 1;
+        const groupNode: AppNode = {
+          id: `group_${Date.now()}`,
+          type: 'group',
+          position: snappedPosition,
+          data: {
+            label: `Group ${groupCount}`,
+            ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
+          },
+          style: { width: 480, height: 240 },
+        } as AppNode;
+        addNode(groupNode);
+        const ms = useModelStore.getState();
+        ms.addModelNode({ id: groupNode.id, type: 'group', data: { ...groupNode.data } }, snappedPosition);
+        ms.updateGroupStyle(groupNode.id, { width: 480, height: 240 });
+        setInsertionEdge(null);
+        setIsPaletteOpen(false);
+        saveToHistory();
+        return;
+      }
+
       const canonicalType =
         (nodeType.data?.c4Type as string) ||
         mapLegacyTypeToCanonicalType(nodeType.type);
@@ -518,6 +628,13 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
           icon: nodeType.icon,
           c4Type: canonicalType as 'system' | 'person' | 'container' | 'component',
+          // In scoped views (app/component), record the C4 semantic parent so the
+          // ancestry resolver (hasAncestor) can find this node. This is separate
+          // from `parentId` which is reserved for visual ReactFlow group nesting.
+          // Upper-level types do NOT get c4ParentId — they are context actors, not children.
+          ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
+            ? { c4ParentId: activeScopeNodeId }
+            : {}),
         },
       };
 
@@ -559,13 +676,25 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
 
       // Update state
       addNode(newNode);
+
+      // Persist upper-level nodes into addNodeIds so they survive re-derivation
+      if (!getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)) {
+        const ms = useModelStore.getState();
+        if (ms.views[ms.activeViewId]?.membership?.mode === 'derived') {
+          const existing = (ms.views[ms.activeViewId].membership as {
+            mode: 'derived'; overrides?: { addNodeIds?: string[] };
+          }).overrides?.addNodeIds ?? [];
+          ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNode.id] });
+        }
+      }
+
       setStoreEdges([...newEdges, edgeToNewNode, edgeFromNewNode]);
       
       // Clear insertion state and close palette
       setInsertionEdge(null);
       setIsPaletteOpen(false);
       saveToHistory();
-    }, [insertionEdge, addNode, setStoreEdges, saveToHistory]);
+    }, [insertionEdge, addNode, activeScopeNodeId, activeViewKind, setStoreEdges, saveToHistory]);
 
     // Handle node addition from context menu
     const handleNodeAdditionFromContextMenu = useCallback((nodeType: NodeType) => {
@@ -575,6 +704,30 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       const canvasPosition = reactFlowInstance.current.screenToFlowPosition(contextMenuAddPosition);
       const snappedPosition = snapToGrid(canvasPosition);
       
+      // Group palette item via context menu: drop an empty group at the context menu position
+      if (nodeType.type === 'group') {
+        const groupCount = nodes.filter(n => n.type === 'group').length + 1;
+        const groupNode: AppNode = {
+          id: `group_${Date.now()}`,
+          type: 'group',
+          position: snappedPosition,
+          data: {
+            label: `Group ${groupCount}`,
+            ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
+          },
+          style: { width: 480, height: 240 },
+        } as AppNode;
+        addNode(groupNode);
+        const ms = useModelStore.getState();
+        ms.addModelNode({ id: groupNode.id, type: 'group', data: { ...groupNode.data } }, snappedPosition);
+        ms.updateGroupStyle(groupNode.id, { width: 480, height: 240 });
+        saveToHistory();
+        setContextMenuAddPosition(null);
+        setAutoConnectSourceNodeId(null);
+        setIsPaletteOpen(false);
+        return;
+      }
+
       const canonicalType =
         (nodeType.data?.c4Type as string) ||
         mapLegacyTypeToCanonicalType(nodeType.type);
@@ -589,11 +742,29 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           ...nodeType.data,
           label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
           icon: nodeType.icon,
-          c4Type: canonicalType as "system" | "person" | "container" | "component",
+          c4Type: canonicalType as "system" | "person" | "container" | "component" | "store",
+          // In scoped views (app/component), record the C4 semantic parent so the
+          // ancestry resolver (hasAncestor) can find this node. This is separate
+          // from `parentId` which is reserved for visual ReactFlow group nesting.
+          // Upper-level types do NOT get c4ParentId — they are context actors, not children.
+          ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
+            ? { c4ParentId: activeScopeNodeId }
+            : {}),
         },
       };
 
       addNode(newNode);
+
+      // Persist upper-level nodes into addNodeIds so they survive re-derivation
+      if (!getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)) {
+        const ms = useModelStore.getState();
+        if (ms.views[ms.activeViewId]?.membership?.mode === 'derived') {
+          const existing = (ms.views[ms.activeViewId].membership as {
+            mode: 'derived'; overrides?: { addNodeIds?: string[] };
+          }).overrides?.addNodeIds ?? [];
+          ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNodeId] });
+        }
+      }
 
       // If there's an auto-connect source node, create an edge
       if (autoConnectSourceNodeId) {
@@ -617,7 +788,26 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       setContextMenuAddPosition(null);
       setAutoConnectSourceNodeId(null);
       setIsPaletteOpen(false);
-    }, [contextMenuAddPosition, autoConnectSourceNodeId, addNode, addStoreEdge, saveToHistory, setContextMenuAddPosition, setAutoConnectSourceNodeId, setIsPaletteOpen, nodes]);
+    }, [contextMenuAddPosition, activeScopeNodeId, activeViewKind, autoConnectSourceNodeId, addNode, addStoreEdge, saveToHistory, setContextMenuAddPosition, setAutoConnectSourceNodeId, setIsPaletteOpen, nodes]);
+
+    // Existing-node add: show a model node that's currently hidden in this view
+    const handleExistingNodeAdd = useCallback((nodeId: string) => {
+      const ms = useModelStore.getState();
+      ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [
+        ...(ms.views[ms.activeViewId]?.membership?.mode === 'derived'
+          ? ((ms.views[ms.activeViewId].membership as { mode: 'derived'; overrides?: { addNodeIds?: string[] } }).overrides?.addNodeIds ?? [])
+          : []),
+        nodeId,
+      ]});
+      rederiveFromModel();
+    }, [rederiveFromModel]);
+
+    // Existing-node select: node is already on canvas — deselect all others and select it
+    const handleExistingNodeSelect = useCallback((nodeId: string) => {
+      reactFlowInstance.current?.setNodes((nds) =>
+        nds.map((n) => ({ ...n, selected: n.id === nodeId }))
+      );
+    }, []);
 
     // Auto-layout functionality
     const autoLayout = useCallback(() => {
@@ -716,6 +906,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         fitViewPadding: FIT_VIEW_PADDING,
       },
       openGroupDeleteDialog,
+      openNodeDeleteDialog,
     });
 
     // Imperative API
@@ -859,6 +1050,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       },
       dialogs: {
         openGroupDeleteDialog,
+        openNodeDeleteDialog,
         openRenameDialog,
         openColorPicker,
       },
@@ -948,6 +1140,29 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     const handleGroupDeleteCancel = useCallback(() => {
       closeGroupDeleteDialog();
     }, [closeGroupDeleteDialog]);
+
+    // Node deletion handlers (for nodes that exist in multiple views)
+    const handleNodeDeleteFromDiagram = useCallback(() => {
+      if (!nodeDeleteInfo) return;
+      const ms = useModelStore.getState();
+      ms.hideNodesFromActiveView(nodeDeleteInfo.nodeIds);
+      rederiveFromModel();
+      saveToHistory();
+      closeNodeDeleteDialog();
+    }, [nodeDeleteInfo, rederiveFromModel, saveToHistory, closeNodeDeleteDialog]);
+
+    const handleNodeDeleteFromModel = useCallback(() => {
+      if (!nodeDeleteInfo) return;
+      // Use the existing store.delete() path which removes selected nodes from the model.
+      // The nodes should still be selected at this point (dialog opened without deselecting).
+      useWorkflowStore.getState().delete();
+      saveToHistory();
+      closeNodeDeleteDialog();
+    }, [nodeDeleteInfo, saveToHistory, closeNodeDeleteDialog]);
+
+    const handleNodeDeleteCancel = useCallback(() => {
+      closeNodeDeleteDialog();
+    }, [closeNodeDeleteDialog]);
 
     // Color picker handler
     const handleColorSelect = useCallback((color: string) => {
@@ -1302,6 +1517,26 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 <Minimize2 className="h-3.5 w-3.5" />
               </button>
             </Controls>
+            {/* Back button — visible when there is a view navigation history */}
+            {viewNavigationStack.length > 0 && (
+              <Panel
+                position="top-left"
+                style={{ zIndex: 1005, pointerEvents: 'auto', marginLeft: 12, marginTop: 12 }}
+              >
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goBackView();
+                  }}
+                  className="react-flow__controls-button flex items-center gap-1 px-2 text-xs font-medium"
+                  title="Go back to previous view"
+                  aria-label="Go back"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Back
+                </button>
+              </Panel>
+            )}
             <Panel
               position="bottom-right"
               style={{ zIndex: 1005, pointerEvents: 'auto', marginRight: 30, marginBottom: 30 }}
@@ -1367,6 +1602,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
               onNodeSelect={insertionEdge ? handleNodeInsertionFromEdge : handleNodeAdditionFromContextMenu}
               isEdgeInsertionMode={!!insertionEdge}
               isOpen={isPaletteOpen}
+              activeViewKind={activeViewKind}
+              onExistingNodeAdd={handleExistingNodeAdd}
+              onExistingNodeSelect={handleExistingNodeSelect}
             />
           </div>
         )}
@@ -1393,6 +1631,16 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           onDeleteGroupOnly={handleGroupDeleteGroupOnly}
           onDeleteWithChildren={handleGroupDeleteWithChildren}
           onCancel={handleGroupDeleteCancel}
+        />
+
+        {/* Node Delete Dialog */}
+        <NodeDeleteDialog
+          isOpen={showNodeDeleteDialog}
+          nodeCount={nodeDeleteInfo?.nodeIds.length ?? 0}
+          otherViewCount={nodeDeleteInfo?.otherViewCount ?? 0}
+          onDeleteFromDiagram={handleNodeDeleteFromDiagram}
+          onDeleteFromModel={handleNodeDeleteFromModel}
+          onCancel={handleNodeDeleteCancel}
         />
         
         {/* Color Picker */}

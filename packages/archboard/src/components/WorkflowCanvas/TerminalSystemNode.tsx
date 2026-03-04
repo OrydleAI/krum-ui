@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NodeResizer, Position, useReactFlow } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
-import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
+import { Cog, Database, FileCode2, Globe, Group, Package, User, ZoomIn } from 'lucide-react';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import { useModelStore } from '../../stores/modelStore';
 import { MagneticHandle } from './MagneticHandle';
 
 export interface TerminalSystemNodeData extends Record<string, unknown> {
   label?: string;
   title?: string;
   subtitle?: string;
-  c4Type?: 'system' | 'person' | 'container' | 'component';
+  c4Type?: 'system' | 'person' | 'container' | 'component' | 'store';
   registryType?: string;
   c4Level?: 'context' | 'container' | 'component' | 'code';
   headerIcon?: ReactNode;
@@ -40,6 +41,7 @@ const C4_LABELS: Record<string, string> = {
   person: 'Person',
   container: 'Container',
   component: 'Component',
+  store: 'Data Store',
   context: 'System',
   code: 'Component',
 };
@@ -79,6 +81,7 @@ const SUPPORTED_ICON_KEYS = new Set([
   'person',
   'container',
   'component',
+  'store',
   'code',
   'group',
 ]);
@@ -102,6 +105,8 @@ function renderHeaderIcon(icon: string | undefined): React.JSX.Element | null {
       return <User className={iconClass} />;
     case 'container':
       return <Package className={iconClass} />;
+    case 'store':
+      return <Database className={iconClass} />;
     case 'component':
       return <Cog className={iconClass} />;
     case 'code':
@@ -115,12 +120,30 @@ function renderHeaderIcon(icon: string | undefined): React.JSX.Element | null {
 
 export function TerminalSystemNode({ data, id, selected }: NodeProps) {
   const { getNode } = useReactFlow();
-  const { updateNode, saveToHistory } = useWorkflowStore();
+  const { updateNode, saveToHistory, pushViewToStack, rederiveFromModel } = useWorkflowStore();
+  const nodeToChildView = useModelStore((s) => s.nodeToChildView);
+  const activeViewId = useModelStore((s) => s.activeViewId);
+  const openChildView = useModelStore((s) => s.openChildView);
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const nodeData = data as TerminalSystemNodeData;
+
+  // Drill-down support — only for system, container, store (not person, not group)
+  const isDrillable = (
+    nodeData.c4Type === 'system' ||
+    nodeData.c4Type === 'container' ||
+    nodeData.c4Type === 'store'
+  );
+  const hasChildView = Boolean(nodeToChildView[id]);
+
+  const handleDrill = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    pushViewToStack(activeViewId);
+    openChildView(id);
+    rederiveFromModel();
+  }, [activeViewId, id, openChildView, pushViewToStack, rederiveFromModel]);
 
   const mappedHeaderIcon = renderHeaderIcon(
     nodeData.icon ?? nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level
@@ -247,6 +270,24 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
         lineClassName="!border-cyan-400/40"
         keepAspectRatio={false}
       />
+
+      {/* Drill-down button — top-right, visible on hover or when child view exists */}
+      {isDrillable && (
+        <button
+          className={[
+            'group/drill nodrag absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded',
+            'transition-colors duration-150',
+            hasChildView
+              ? 'text-cyan-400 hover:text-cyan-300'
+              : 'text-slate-500 hover:text-slate-300',
+          ].join(' ')}
+          title={hasChildView ? 'Open diagram' : `Create ${nodeData.c4Type === 'system' ? 'app' : 'component'} diagram`}
+          aria-label={hasChildView ? 'Open diagram' : 'Create diagram'}
+          onClick={handleDrill}
+        >
+          <ZoomIn className="h-3.5 w-3.5 transition-transform duration-150 group-hover/drill:scale-125" />
+        </button>
+      )}
 
       {/* Connection Handles — MagneticHandle adds CirclePlus icon on connection drag */}
       <MagneticHandle type="source" position={Position.Top} id="top-source" className={handleClasses} aria-label="Top output handle" />

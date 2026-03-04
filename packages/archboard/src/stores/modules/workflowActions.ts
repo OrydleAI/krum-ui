@@ -627,6 +627,7 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
   
   resetWorkflow: () => {
     useModelStore.getState().resetModel();
+    useModelStore.getState().clearHistory();
     set(() => ({
       nodes: [],
       edges: [],
@@ -637,11 +638,11 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
       // Reset group state
       hiddenNodes: {},
       hiddenEdges: {},
-      history: [],
-      historyIndex: -1,
       clipboard: null,
       isDirty: false,
       pendingEdgeLabelEditId: null,
+      // Reset transient view navigation stack
+      viewNavigationStack: [],
     }));
   },
   

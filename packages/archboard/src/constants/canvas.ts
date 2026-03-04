@@ -8,6 +8,13 @@ export const GROUP_PADDING = 25;
 export const BOUNDARY_THRESHOLD = GROUP_PADDING;
 export const PADDING = GROUP_PADDING;
 
+/**
+ * Extra top clearance added when creating groups so child nodes spawn
+ * below the group label area (label ~6px offset + ~20px height + buffer).
+ * Total top inset for children = GROUP_PADDING + GROUP_TOP_CLEARANCE = 45px.
+ */
+export const GROUP_TOP_CLEARANCE = 20;
+
 /** Default node dimensions when measured values are unavailable */
 export const DEFAULT_NODE_WIDTH = 150;
 export const DEFAULT_NODE_HEIGHT = 50;

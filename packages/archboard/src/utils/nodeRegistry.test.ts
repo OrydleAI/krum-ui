@@ -12,9 +12,9 @@ describe('nodeRegistry', () => {
     // DEFAULT_NODE_TYPES catalogue
     // ---------------------------------------------------------------------------
     describe('DEFAULT_NODE_TYPES', () => {
-        it('should contain exactly four canonical types', () => {
+        it('should contain exactly five canonical types', () => {
             const types = DEFAULT_NODE_TYPES.map((t) => t.type);
-            expect(types).toEqual(['system', 'person', 'container', 'component']);
+            expect(types).toEqual(['system', 'person', 'container', 'component', 'store']);
         });
 
         it('every entry should have required shape fields', () => {
@@ -43,7 +43,7 @@ describe('nodeRegistry', () => {
     // ---------------------------------------------------------------------------
     describe('getNodeType', () => {
         it('should return the entry for each canonical type', () => {
-            (['system', 'person', 'container', 'component'] as const).forEach((type) => {
+            (['system', 'person', 'container', 'component', 'store'] as const).forEach((type) => {
                 const entry = getNodeType(type);
                 expect(entry).toBeDefined();
                 expect(entry!.type).toBe(type);
@@ -69,7 +69,7 @@ describe('nodeRegistry', () => {
         it('should be safe to mutate without affecting the registry', () => {
             const all = getAllNodeTypes();
             all.pop();
-            expect(getAllNodeTypes()).toHaveLength(4);
+            expect(getAllNodeTypes()).toHaveLength(5);
         });
     });
 
@@ -83,6 +83,7 @@ describe('nodeRegistry', () => {
             ['person', 'person'],
             ['container', 'container'],
             ['component', 'component'],
+            ['store', 'store'],
         ])('should map canonical type "%s" to "%s"', (input, expected) => {
             expect(mapLegacyTypeToCanonicalType(input)).toBe(expected);
         });

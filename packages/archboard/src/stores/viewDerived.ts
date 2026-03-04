@@ -22,10 +22,13 @@ import type {
   ModelEdge,
   ModelStickyNote,
   ViewDefinition,
+  ViewKind,
+  ViewMembership,
   WorkflowNodeData,
   WorkflowNodeType,
   WorkflowLayoutEntry,
   WorkflowPosition,
+  WorkflowViewConfig,
 } from '../types/workflow';
 import {
   COLLAPSED_NODE_WIDTH,
@@ -123,19 +126,32 @@ export function findCollapsedAncestor(
  * Derive ReactFlow nodes from model + view.
  *
  * Returns AppNode[] suitable for passing to <ReactFlow nodes={...} />.
+ * - Nodes filtered by resolveVisibleSets (view kind + membership resolver)
  * - Nodes inside collapsed groups are excluded
- * - Collapsed groups render as 'custom' type with collapsed dimensions + centering
+ * - Collapsed groups render as 'custom' type with collapsed dimensions
  * - All positions come from view.layout
  * - parentId from model for non-collapsed hierarchy
  */
 export function deriveReactFlowNodes(
   modelNodes: Record<string, ModelNode>,
   modelStickyNotes: Record<string, ModelStickyNote>,
-  view: ViewDefinition
+  view: ViewDefinition,
+  viewConfig?: WorkflowViewConfig
 ): AppNode[] {
   const nodes: AppNode[] = [];
 
+  // Resolve which nodes should be visible based on view kind + membership
+  const visibleNodeIds =
+    viewConfig != null
+      ? resolveVisibleSets(modelNodes, {}, view, viewConfig).nodeIds
+      : null; // null = no resolver filtering (backward compat / context with no config)
+
   for (const [nodeId, modelNode] of Object.entries(modelNodes)) {
+    // Filter by resolver output when viewConfig is provided
+    if (visibleNodeIds !== null && !visibleNodeIds.has(nodeId)) {
+      continue;
+    }
+
     // Skip nodes inside collapsed groups
     if (!isNodeVisible(nodeId, modelNodes, view)) {
       continue;
@@ -199,15 +215,31 @@ export function deriveReactFlowNodes(
         nodeData.height = layoutEntry.height;
       }
 
-      // Render normal node
-      nodes.push({
-        id: nodeId,
-        type: modelNode.type,
-        position,
-        data: nodeData,
-        parentId: modelNode.parentId,
-        ...(Object.keys(nodeStyle).length > 0 ? { style: nodeStyle } : {}),
-      });
+      // Scope group: render the parent (scope) node as a ReactFlow group inside its
+      // own child view. Same model data — just a different visual representation.
+      // No parentId: the scope group is always top-level in the child view.
+      if (view.scopeNodeId === nodeId) {
+        nodes.push({
+          id: nodeId,
+          type: 'group',
+          position,
+          data: { ...nodeData, isScopeGroup: true },
+          style: {
+            width: typeof layoutEntry.width === 'number' ? layoutEntry.width : 700,
+            height: typeof layoutEntry.height === 'number' ? layoutEntry.height : 450,
+          },
+        });
+      } else {
+        // Render normal node
+        nodes.push({
+          id: nodeId,
+          type: modelNode.type,
+          position,
+          data: nodeData,
+          parentId: modelNode.parentId,
+          ...(Object.keys(nodeStyle).length > 0 ? { style: nodeStyle } : {}),
+        });
+      }
     }
   }
 
@@ -259,6 +291,7 @@ function sortNodesByHierarchy(nodes: AppNode[]): AppNode[] {
  * Derive ReactFlow edges from model + view.
  *
  * Returns AppEdge[] suitable for passing to <ReactFlow edges={...} />.
+ * - Edges filtered to only those between resolver-visible nodes
  * - Edges between visible nodes: rendered normally
  * - Edges where one endpoint is inside a collapsed group: "proxy" to group node
  * - Edges where both endpoints are inside the same collapsed group: excluded
@@ -267,14 +300,27 @@ function sortNodesByHierarchy(nodes: AppNode[]): AppNode[] {
 export function deriveReactFlowEdges(
   modelNodes: Record<string, ModelNode>,
   modelEdges: Record<string, ModelEdge>,
-  view: ViewDefinition
+  view: ViewDefinition,
+  viewConfig?: WorkflowViewConfig
 ): AppEdge[] {
   const edges: AppEdge[] = [];
   const seenProxyKeys = new Set<string>(); // prevent duplicate proxy edges
 
+  // Resolve which nodes/edges are visible via resolver
+  const resolvedNodeIds =
+    viewConfig != null
+      ? resolveVisibleSets(modelNodes, modelEdges, view, viewConfig).nodeIds
+      : null; // null = no resolver filtering
+
   for (const [, modelEdge] of Object.entries(modelEdges)) {
     const sourceId = modelEdge.source.nodeId;
     const destId = modelEdge.dest.nodeId;
+
+    // If resolver is active, skip edges where either endpoint is not in resolved set
+    // (excluding proxy check — collapse proxy logic runs after resolver gating)
+    if (resolvedNodeIds !== null) {
+      if (!resolvedNodeIds.has(sourceId) && !resolvedNodeIds.has(destId)) continue;
+    }
 
     const sourceVisible = isNodeVisible(sourceId, modelNodes, view);
     const destVisible = isNodeVisible(destId, modelNodes, view);
@@ -610,26 +656,291 @@ export function expandGroupBoundaries(
   return combined;
 }
 
+// ============================================================================
+// Phase 2: Resolver Pipeline
+// ============================================================================
+
+/** C4 node types allowed in each view kind (primary children — used for derivation). */
+const ALLOWED_NODE_TYPES_BY_KIND: Record<ViewKind, string[]> = {
+  context: ['system', 'person'],
+  app: ['container', 'store'],
+  component: ['component'],
+};
+
 /**
- * Compute the absolute group origin by walking the parent chain.
- * Uses view layout for reading positions.
+ * Upper-level C4 types that appear in the palette for deeper view kinds
+ * but are NOT primary children and do NOT get c4ParentId assigned on creation.
+ *
+ * - App view:       system + person can be added as context actors.
+ * - Component view: system + person + container + store for full context.
  */
-function getAbsoluteGroupOrigin(
-  groupId: string,
-  modelNodes: Record<string, ModelNode>,
-  layout: Record<string, WorkflowLayoutEntry>,
-  visited = new Set<string>()
-): WorkflowPosition {
-  if (visited.has(groupId)) return { x: 0, y: 0 }; // cycle guard
-  visited.add(groupId);
+const PALETTE_UPPER_LEVEL_TYPES_BY_KIND: Partial<Record<ViewKind, string[]>> = {
+  app: ['system', 'person'],
+  component: ['system', 'person', 'container', 'store'],
+};
 
-  const pos = layout[groupId] ?? { x: 0, y: 0 };
-  const node = modelNodes[groupId];
-  if (!node?.parentId) return pos;
-
-  const parentOrigin = getAbsoluteGroupOrigin(node.parentId, modelNodes, layout, visited);
-  return { x: parentOrigin.x + pos.x, y: parentOrigin.y + pos.y };
+/**
+ * Return the set of allowed C4 type values for a given view kind.
+ * Used for derivation (buildDerivedBaseNodeSet) and c4ParentId assignment on creation.
+ * Does NOT include upper-level context types — use getPaletteNodeTypesForView for palette display.
+ */
+export function getAllowedNodeTypesForView(kind: ViewKind): string[] {
+  return ALLOWED_NODE_TYPES_BY_KIND[kind] ?? [];
 }
+
+/**
+ * Return the full set of C4 types to show in the node palette for a given view kind.
+ *
+ * Includes:
+ *   - Primary child types (same as getAllowedNodeTypesForView): shown as creatable + addable.
+ *   - Upper-level context types: shown as creatable + addable but NOT auto-derived and
+ *     NOT assigned c4ParentId on creation (they belong at a higher C4 level).
+ *
+ * Use this for palette filtering only. Use getAllowedNodeTypesForView for derivation logic.
+ */
+export function getPaletteNodeTypesForView(kind: ViewKind): string[] {
+  const primary = ALLOWED_NODE_TYPES_BY_KIND[kind] ?? [];
+  const upper = PALETTE_UPPER_LEVEL_TYPES_BY_KIND[kind] ?? [];
+  return [...primary, ...upper];
+}
+
+/**
+ * Walk the `c4ParentId` ancestry chain from `nodeId` up.
+ * Returns true if `ancestorId` appears anywhere in the chain.
+ * Includes a cycle guard via `visited` set.
+ *
+ * NOTE: Uses `c4ParentId` (C4 semantic parent) NOT `parentId` (visual group parent).
+ * These are two separate concerns: `parentId` is for ReactFlow group nesting;
+ * `c4ParentId` tracks the C4 hierarchy (e.g. container → system).
+ */
+function hasAncestor(
+  nodeId: string,
+  ancestorId: string,
+  modelNodes: Record<string, ModelNode>,
+): boolean {
+  const visited = new Set<string>();
+  let current: string | undefined = modelNodes[nodeId]?.c4ParentId;
+  while (current) {
+    if (visited.has(current)) return false; // cycle guard
+    visited.add(current);
+    if (current === ancestorId) return true;
+    current = modelNodes[current]?.c4ParentId;
+  }
+  return false;
+}
+
+/**
+ * Build the derived base node set for a scoped view.
+ *
+ * Rules (ancestry-based, not edge-based):
+ * - Context view (scopeNodeId == null): all nodes whose c4Type is in allowed set.
+ * - App view (scopeNodeId = system node): all nodes with allowed c4Types whose
+ *   parentId ancestry chain contains scopeNodeId.
+ * - Component view (scopeNodeId = container|store node): same with component types.
+ *
+ * NOTE: Group nodes are intentionally excluded here (they have no c4Type).
+ * Groups are re-included after overrides are applied in resolveVisibleSets,
+ * so the empty-group exclusion rule is enforced against the final resolved set.
+ */
+function buildDerivedBaseNodeSet(
+  modelNodes: Record<string, ModelNode>,
+  view: ViewDefinition,
+): Set<string> {
+  const allowed = new Set(getAllowedNodeTypesForView(view.kind));
+  const result = new Set<string>();
+
+  for (const [nodeId, node] of Object.entries(modelNodes)) {
+    // Groups are structural wrappers — excluded from C4-typed base set,
+    // re-included later via addGroupsForVisibleChildren.
+    if (node.type === 'group') continue;
+
+    const c4Type = node.data?.c4Type as string | undefined;
+    if (!c4Type || !allowed.has(c4Type)) continue;
+
+    if (view.scopeNodeId == null) {
+      // Context view — no scope filter, all matching types pass
+      result.add(nodeId);
+    } else {
+      // Scoped view — require ancestry chain to include scopeNodeId.
+      // hasAncestor walks parentId without kind-filtering, so
+      // Container → Group → System is treated as Container → System.
+      if (hasAncestor(nodeId, view.scopeNodeId, modelNodes)) {
+        result.add(nodeId);
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Add group nodes to the resolved set for any group that has at least one
+ * descendant in the current resolved set.
+ *
+ * Rules:
+ * - Groups are view-level agnostic — they appear in any view where at least
+ *   one child is in scope.
+ * - Groups with zero resolved descendants are NOT included (empty group exclusion).
+ * - Fixpoint iteration handles nested groups: a parent group becomes visible
+ *   once a child group is included.
+ *
+ * Mutates `nodeIds` in place.
+ */
+function addGroupsForVisibleChildren(
+  nodeIds: Set<string>,
+  modelNodes: Record<string, ModelNode>,
+  viewLayout: Record<string, { x: number; y: number }>,
+): void {
+  const groupIds = Object.keys(modelNodes).filter((id) => modelNodes[id].type === 'group');
+
+  // Pass 1: include groups that are genuinely empty (no children in the model at all)
+  // AND have a layout entry in this specific view — meaning they were intentionally
+  // created/placed here. This prevents an empty group from View A leaking into View B.
+  for (const groupId of groupIds) {
+    if (nodeIds.has(groupId)) continue;
+    const hasAnyChild = Object.values(modelNodes).some((n) => n.parentId === groupId);
+    if (!hasAnyChild && viewLayout[groupId] !== undefined) {
+      nodeIds.add(groupId);
+    }
+  }
+
+  // Pass 2: fixpoint — include groups that have at least one visible child.
+  // Handles nested groups (parent visible once child group is visible).
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const groupId of groupIds) {
+      if (nodeIds.has(groupId)) continue; // already included
+
+      // Include this group if any direct child is in the resolved set
+      const hasVisibleChild = Object.entries(modelNodes).some(
+        ([childId, child]) => child.parentId === groupId && nodeIds.has(childId)
+      );
+
+      if (hasVisibleChild) {
+        nodeIds.add(groupId);
+        changed = true;
+      }
+    }
+  }
+}
+
+/**
+ * Resolve visible node + edge sets for a view.
+ *
+ * Effective mode is determined from `viewConfig.defaultMode` when the
+ * view membership mode is missing or falls back to derived.
+ *
+ * Resolver precedence (strictly in order):
+ *   1. excludes (membership.exclude.nodeIds)
+ *   2. addNodeIds  (membership.overrides.addNodeIds)
+ *   3. removeNodeIds (final authority — membership.overrides.removeNodeIds)
+ *
+ * Group passthrough rules applied after all overrides:
+ *   - Groups appear in any view where at least one child is in the resolved set.
+ *   - Empty groups (no children in the model) appear only in views where they
+ *     have a layout entry (i.e. the view they were created/placed in).
+ *   - Fixpoint iteration handles nested groups correctly.
+ *
+ * Returns `{ nodeIds: Set<string>, edgeIds: Set<string> }` — the effective
+ * visible sets for downstream rendering and palette filtering.
+ */
+export function resolveVisibleSets(
+  modelNodes: Record<string, ModelNode>,
+  modelEdges: Record<string, ModelEdge>,
+  view: ViewDefinition,
+  viewConfig: WorkflowViewConfig,
+): { nodeIds: Set<string>; edgeIds: Set<string> } {
+  const membership = view.membership;
+  const effectiveMode = membership?.mode ?? viewConfig.defaultMode ?? 'derived';
+
+  let nodeIds = new Set<string>();
+
+  if (effectiveMode === 'manual') {
+    // Manual mode: use explicit membership list
+    const manualMembership = membership as { mode: 'manual'; nodeIds: string[]; edgeIds?: string[] };
+    const memberNodeIds = Array.isArray(manualMembership.nodeIds) ? manualMembership.nodeIds : [];
+    for (const id of memberNodeIds) {
+      if (modelNodes[id]) nodeIds.add(id);
+    }
+  } else if (effectiveMode === 'derived') {
+    // Derived mode: ancestry-based traversal filtered by view kind
+    nodeIds = buildDerivedBaseNodeSet(modelNodes, view);
+
+    const derivedMembership = membership as {
+      mode: 'derived';
+      exclude?: { nodeIds?: string[] };
+      overrides?: { addNodeIds?: string[]; removeNodeIds?: string[] };
+    };
+
+    // Step 1: apply excludes
+    const excludeNodeIds = derivedMembership.exclude?.nodeIds ?? [];
+    for (const id of excludeNodeIds) nodeIds.delete(id);
+
+    // Step 2: apply addNodeIds
+    const addNodeIds = derivedMembership.overrides?.addNodeIds ?? [];
+    for (const id of addNodeIds) {
+      if (modelNodes[id]) nodeIds.add(id);
+    }
+
+    // Step 3: apply removeNodeIds (final authority)
+    const removeNodeIds = derivedMembership.overrides?.removeNodeIds ?? [];
+    for (const id of removeNodeIds) nodeIds.delete(id);
+
+  } else if (effectiveMode === 'mixed') {
+    // Mixed mode: derived base + manual adds
+    nodeIds = buildDerivedBaseNodeSet(modelNodes, view);
+
+    const mixedMembership = membership as {
+      mode: 'mixed';
+      exclude?: { nodeIds?: string[] };
+      manual: { nodeIds?: string[]; edgeIds?: string[] };
+      overrides?: { addNodeIds?: string[]; removeNodeIds?: string[] };
+    };
+
+    // Step 1: apply excludes
+    const excludeNodeIds = mixedMembership.exclude?.nodeIds ?? [];
+    for (const id of excludeNodeIds) nodeIds.delete(id);
+
+    // Add manual nodeIds
+    const manualNodeIds = mixedMembership.manual?.nodeIds ?? [];
+    for (const id of manualNodeIds) {
+      if (modelNodes[id]) nodeIds.add(id);
+    }
+
+    // Step 2: apply addNodeIds
+    const addNodeIds = mixedMembership.overrides?.addNodeIds ?? [];
+    for (const id of addNodeIds) {
+      if (modelNodes[id]) nodeIds.add(id);
+    }
+
+    // Step 3: apply removeNodeIds (final authority)
+    const removeNodeIds = mixedMembership.overrides?.removeNodeIds ?? [];
+    for (const id of removeNodeIds) nodeIds.delete(id);
+  }
+
+  // Group passthrough: re-include groups whose descendants are in the resolved set.
+  // Applied AFTER all overrides so empty-group exclusion is enforced against final set.
+  addGroupsForVisibleChildren(nodeIds, modelNodes, view.layout);
+
+  // Scope group passthrough: always render the parent (scope) node inside its own child
+  // view. buildDerivedBaseNodeSet excludes it (wrong C4 level), so we re-add it here
+  // unconditionally — as long as a layout entry exists (i.e. the user hasn't deleted it).
+  if (view.scopeNodeId && view.layout[view.scopeNodeId] && modelNodes[view.scopeNodeId]) {
+    nodeIds.add(view.scopeNodeId);
+  }
+
+  // Compute edge set from visible node set
+  const edgeIds = new Set<string>();
+  for (const [edgeId, edge] of Object.entries(modelEdges)) {
+    if (nodeIds.has(edge.source.nodeId) && nodeIds.has(edge.dest.nodeId)) {
+      edgeIds.add(edgeId);
+    }
+  }
+
+  return { nodeIds, edgeIds };
+}
+
 
 /**
  * Refit a single group around its children (shrink).

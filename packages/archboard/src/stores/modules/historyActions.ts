@@ -1,16 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import type { Node, Edge, Viewport } from '@xyflow/react';
-import type { StickyNote } from '../../types/workflow';
+import type { Viewport } from '@xyflow/react';
+import { useModelStore } from '../modelStore';
 
-interface HistoryState {
-  nodes: Node[];
-  edges: Edge[];
-  viewport: Viewport;
-  stickyNotes: StickyNote[];
-}
+// Re-export so consumers can import HistoryEntry from here if needed.
+export type { HistoryEntry } from '../modelStore';
 
 export interface HistoryActionsInterface {
-  // History actions
   saveToHistory: () => void;
   undo: () => void;
   redo: () => void;
@@ -18,115 +12,112 @@ export interface HistoryActionsInterface {
   canRedo: () => boolean;
 }
 
-/**
- * Deep compare two history states to check if they're equivalent
- * Only compares structural properties that matter for undo/redo
- */
-function areStatesEqual(a: HistoryState | undefined, b: HistoryState): boolean {
-  if (!a) return false;
-  
-  // Quick length checks
-  if (a.nodes.length !== b.nodes.length) return false;
-  if (a.edges.length !== b.edges.length) return false;
-  if (a.stickyNotes.length !== b.stickyNotes.length) return false;
-  
-  // Compare nodes (id, position, parentId, data, type)
-  for (let i = 0; i < a.nodes.length; i++) {
-    const nodeA = a.nodes[i];
-    const nodeB = b.nodes.find(n => n.id === nodeA.id);
-    if (!nodeB) return false;
-    
-    if (nodeA.position.x !== nodeB.position.x || 
-        nodeA.position.y !== nodeB.position.y ||
-        nodeA.parentId !== nodeB.parentId ||
-        nodeA.type !== nodeB.type ||
-        JSON.stringify(nodeA.data) !== JSON.stringify(nodeB.data) ||
-        JSON.stringify(nodeA.style) !== JSON.stringify(nodeB.style)) {
-      return false;
-    }
-  }
-  
-  // Compare edges (id, source, target)
-  for (let i = 0; i < a.edges.length; i++) {
-    const edgeA = a.edges[i];
-    const edgeB = b.edges.find(e => e.id === edgeA.id);
-    if (!edgeB) return false;
-    
-    if (edgeA.source !== edgeB.source || 
-        edgeA.target !== edgeB.target) {
-      return false;
-    }
-  }
-  
-  return true;
-}
+// ---------------------------------------------------------------------------
+// Factory
+// ---------------------------------------------------------------------------
+// `set` / `get` come from workflowStore (the caller).
+// We reach into modelStore directly to read/write history and model state.
+// ---------------------------------------------------------------------------
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createHistoryActions = (set: any, get: any): HistoryActionsInterface => ({
-  // History actions
-  saveToHistory: () => set((state: any) => {
-    const currentState: HistoryState = {
-      nodes: [...state.nodes],
-      edges: [...state.edges],
-      viewport: { ...state.viewport },
-      stickyNotes: [...state.stickyNotes]
-    };
-    
-    // Get the last saved state (if any)
-    const lastState = state.history[state.historyIndex] as HistoryState | undefined;
-    
-    // Don't save if the state hasn't changed
-    if (areStatesEqual(lastState, currentState)) {
-      return {}; // No change needed
+  // -------------------------------------------------------------------------
+  // saveToHistory
+  // -------------------------------------------------------------------------
+  // Captures a full model snapshot + current viewport + active view.
+  // Called by UI orchestrators after every user-perceived edit action.
+  // -------------------------------------------------------------------------
+  saveToHistory: () => {
+    const ms = useModelStore.getState();
+    const viewport: Viewport = { ...get().viewport };
+
+    ms.saveHistoryEntry({
+      snapshot: ms.exportData(),
+      activeViewId: ms.activeViewId,
+      viewport,
+    });
+  },
+
+  // -------------------------------------------------------------------------
+  // undo
+  // -------------------------------------------------------------------------
+  // Two-pass cross-view logic:
+  //   Pass 1 (different view): navigate to prev entry's view, restore that
+  //           view's viewport. historyIndex stays put.
+  //   Pass 2 (same view as prev entry): restore the full snapshot, decrement
+  //           historyIndex, restore viewport.
+  //
+  // Single-view undo: previous entry is already in the current view →
+  //   behaves identically to Pass 2 (one press restores the snapshot).
+  // -------------------------------------------------------------------------
+  undo: () => {
+    const ms = useModelStore.getState();
+    const { history, historyIndex } = ms;
+
+    // Need at least index 1 so we can undo to index 0.
+    if (historyIndex <= 0) return;
+
+    const prevEntry = history[historyIndex - 1];
+
+    if (ms.activeViewId !== prevEntry.activeViewId) {
+      // --- Pass 1: navigate to the view where the prev edit happened ---
+      // Also pop the viewNavigationStack — if the user drilled into a child
+      // view and we're undoing that navigation, we should remove the back-stack
+      // entry so the "back" button reflects the correct state.
+      const { viewNavigationStack } = get();
+      ms.setActiveView(prevEntry.activeViewId);
+      get().rederiveFromModel();
+      set({
+        viewport: { ...prevEntry.viewport },
+        viewNavigationStack: viewNavigationStack.slice(0, -1),
+      });
+      // historyIndex intentionally NOT decremented — next Ctrl+Z does the real undo.
+    } else {
+      // --- Pass 2 (or single-view undo): restore snapshot ---
+      ms.applyHistoryEntry(historyIndex - 1);
+      get().rederiveFromModel();
+      set({ viewport: { ...prevEntry.viewport }, isDirty: true });
     }
-    
-    const newHistory = state.history.slice(0, state.historyIndex + 1);
-    newHistory.push(currentState);
-    
-    // Limit history size
-    if (newHistory.length > state.maxHistorySize) {
-      newHistory.shift();
-      return { history: newHistory };
+  },
+
+  // -------------------------------------------------------------------------
+  // redo
+  // -------------------------------------------------------------------------
+  // Symmetric two-pass logic:
+  //   Pass 1 (different view): navigate to next entry's view, restore viewport.
+  //   Pass 2 (same view as next entry): restore snapshot, increment index.
+  // -------------------------------------------------------------------------
+  redo: () => {
+    const ms = useModelStore.getState();
+    const { history, historyIndex } = ms;
+
+    if (historyIndex >= history.length - 1) return;
+
+    const nextEntry = history[historyIndex + 1];
+
+    if (ms.activeViewId !== nextEntry.activeViewId) {
+      // --- Pass 1: navigate to the view where the next entry lives ---
+      // Push the current view onto the navigation stack so the "back" button
+      // correctly reflects that we can navigate back to where we were.
+      const { viewNavigationStack } = get();
+      const currentViewId = ms.activeViewId;
+      ms.setActiveView(nextEntry.activeViewId);
+      get().rederiveFromModel();
+      set({
+        viewport: { ...nextEntry.viewport },
+        viewNavigationStack: [...viewNavigationStack, currentViewId],
+      });
+    } else {
+      // --- Pass 2 (or single-view redo): restore snapshot ---
+      ms.applyHistoryEntry(historyIndex + 1);
+      get().rederiveFromModel();
+      set({ viewport: { ...nextEntry.viewport }, isDirty: true });
     }
-    
-    return {
-      history: newHistory,
-      historyIndex: state.historyIndex + 1
-    };
-  }),
-  
-  undo: () => set((state: any) => {
-    if (state.historyIndex > 0) {
-      const newIndex = state.historyIndex - 1;
-      const previousState = state.history[newIndex];
-      return {
-        nodes: [...previousState.nodes],
-        edges: [...previousState.edges],
-        viewport: { ...previousState.viewport },
-        stickyNotes: [...previousState.stickyNotes],
-        historyIndex: newIndex,
-        isDirty: true
-      };
-    }
-    return {};
-  }),
-  
-  redo: () => set((state: any) => {
-    if (state.historyIndex < state.history.length - 1) {
-      const newIndex = state.historyIndex + 1;
-      const nextState = state.history[newIndex];
-      return {
-        nodes: [...nextState.nodes],
-        edges: [...nextState.edges],
-        viewport: { ...nextState.viewport },
-        stickyNotes: [...nextState.stickyNotes],
-        historyIndex: newIndex,
-        isDirty: true
-      };
-    }
-    return {};
-  }),
-  
-  canUndo: () => get().historyIndex > 0,
-  canRedo: () => get().historyIndex < get().history.length - 1,
+  },
+
+  // -------------------------------------------------------------------------
+  // canUndo / canRedo  — delegate to modelStore
+  // -------------------------------------------------------------------------
+  canUndo: () => useModelStore.getState().historyCanUndo(),
+  canRedo: () => useModelStore.getState().historyCanRedo(),
 });

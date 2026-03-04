@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useWorkflowStore } from './workflowStore';
 import { useModelStore } from './modelStore';
 import type { AppNode, AppEdge, LegacyWorkflowJSON, WorkflowJSON, StickyNote } from '../types/workflow';
+import { createEmptyWorkflow } from '../utils/modelMigration';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -11,7 +12,9 @@ function makeNode(id: string, overrides: Partial<AppNode> = {}): AppNode {
         id,
         type: 'default',
         position: { x: 0, y: 0 },
-        data: { label: id },
+        // c4Type: 'system' ensures the node survives buildDerivedBaseNodeSet filtering
+        // during undo/redo (context view allows 'system' and 'person' types).
+        data: { label: id, c4Type: 'system' },
         ...overrides,
     } as AppNode;
 }
@@ -500,8 +503,14 @@ describe('workflowStore', () => {
     // =========================================================================
     // History (undo / redo)
     // =========================================================================
+    // History is now stored in modelStore, not workflowStore.
+    // Each saveToHistory() call captures a full WorkflowJSON snapshot via
+    // modelStore.exportData(). undo()/redo() restore snapshots via
+    // applyHistoryEntry() + rederiveFromModel().
+    // =========================================================================
     describe('history (undo / redo)', () => {
         it('should not be able to undo or redo from initial state', () => {
+            // After resetWorkflow() clearHistory() is called → historyIndex = -1
             const store = useWorkflowStore.getState();
             expect(store.canUndo()).toBe(false);
             expect(store.canRedo()).toBe(false);
@@ -509,35 +518,197 @@ describe('workflowStore', () => {
 
         it('should be able to undo after saving to history', () => {
             const store = useWorkflowStore.getState();
+            // Entry 0: snapshot with node 'a'
             store.addNode(makeNode('a'));
             store.saveToHistory();
+            // Entry 1: snapshot with nodes 'a' and 'b'
             store.addNode(makeNode('b'));
             store.saveToHistory();
 
             expect(useWorkflowStore.getState().canUndo()).toBe(true);
             useWorkflowStore.getState().undo();
+            // After undo, model restored to entry 0 (node 'a' only), rederive runs
             expect(useWorkflowStore.getState().nodes).toHaveLength(1);
         });
 
         it('should be able to redo after an undo', () => {
             const store = useWorkflowStore.getState();
+            // Entry 0: snapshot with node 'a'
             store.addNode(makeNode('a'));
             store.saveToHistory();
+            // Entry 1: snapshot with nodes 'a' and 'b'
             store.addNode(makeNode('b'));
             store.saveToHistory();
 
             useWorkflowStore.getState().undo();
             expect(useWorkflowStore.getState().canRedo()).toBe(true);
             useWorkflowStore.getState().redo();
+            // After redo, model restored to entry 1 (nodes 'a' and 'b'), rederive runs
             expect(useWorkflowStore.getState().nodes).toHaveLength(2);
         });
 
-        it('should not save duplicate history entries for identical states', () => {
+        it('history entries are stored in modelStore, not workflowStore', () => {
+            // Verify the architectural contract: history lives in modelStore.
             const store = useWorkflowStore.getState();
             store.addNode(makeNode('a'));
             store.saveToHistory();
-            store.saveToHistory(); // same state
-            expect(useWorkflowStore.getState().history).toHaveLength(1);
+
+            // History is in modelStore
+            const { history, historyIndex } = useModelStore.getState();
+            expect(history).toHaveLength(1);
+            expect(historyIndex).toBe(0);
+        });
+
+        it('each saveToHistory call adds a new entry regardless of state similarity', () => {
+            // The new system does not deduplicate — each call captures a snapshot.
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            store.saveToHistory();
+            store.saveToHistory(); // called again with same state
+            expect(useModelStore.getState().history).toHaveLength(2);
+        });
+
+        it('undo should not go below entry 0 (cannot undo past initial snapshot)', () => {
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            store.saveToHistory(); // entry 0
+
+            // historyIndex is 0 → canUndo returns false
+            expect(useWorkflowStore.getState().canUndo()).toBe(false);
+        });
+
+        // -------------------------------------------------------------------
+        // Production scenario: importFromJSON seeds entry 0, then a palette
+        // drop adds entry 1.  Undo must remove the node from the UI.
+        // -------------------------------------------------------------------
+        it('undo after importFromJSON + palette drop removes the added node', () => {
+            // Step 1: simulate app load — importFromJSON seeds history entry 0
+            useWorkflowStore.getState().importFromJSON(createEmptyWorkflow());
+
+            // After import: history has 1 entry (entry 0), canUndo = false
+            expect(useModelStore.getState().historyIndex).toBe(0);
+            expect(useWorkflowStore.getState().canUndo()).toBe(false);
+            expect(useWorkflowStore.getState().nodes).toHaveLength(0);
+
+            // Step 2: simulate palette drop — type:'workflow', c4Type:'system'
+            const paletteNode: AppNode = {
+                id: 'system-1',
+                type: 'workflow',
+                position: { x: 100, y: 100 },
+                data: { label: 'My System', c4Type: 'system' },
+            } as AppNode;
+            useWorkflowStore.getState().addNode(paletteNode);
+            useWorkflowStore.getState().saveToHistory();
+
+            // After drop: history has 2 entries (entry 0, entry 1), node visible
+            expect(useModelStore.getState().historyIndex).toBe(1);
+            expect(useWorkflowStore.getState().canUndo()).toBe(true);
+            expect(useWorkflowStore.getState().nodes).toHaveLength(1);
+
+            // Step 3: undo — should remove the node, restore to entry 0 state
+            useWorkflowStore.getState().undo();
+
+            expect(useWorkflowStore.getState().nodes).toHaveLength(0);
+            expect(useModelStore.getState().historyIndex).toBe(0);
+            expect(useWorkflowStore.getState().canUndo()).toBe(false);
+        });
+
+        // -------------------------------------------------------------------
+        // Regression: ReactFlow emits a 'dimensions' change immediately after
+        // a node is added (ResizeObserver first measurement).  Before the fix,
+        // onNodesChange treated this as a user action and called saveToHistory(),
+        // creating an extra spurious history entry.  That meant the user had to
+        // press Ctrl+Z TWICE to undo a single add-node action.
+        // -------------------------------------------------------------------
+        it('spurious dimensions change after addNode does NOT create extra history entries', () => {
+            // Step 1: load empty canvas
+            useWorkflowStore.getState().importFromJSON(createEmptyWorkflow());
+            expect(useModelStore.getState().historyIndex).toBe(0);
+
+            // Step 2: palette drop — addNode + saveToHistory (entry 1)
+            const paletteNode: AppNode = {
+                id: 'system-1',
+                type: 'workflow',
+                position: { x: 100, y: 100 },
+                data: { label: 'My System', c4Type: 'system' },
+            } as AppNode;
+            useWorkflowStore.getState().addNode(paletteNode);
+            useWorkflowStore.getState().saveToHistory();
+            expect(useModelStore.getState().historyIndex).toBe(1);
+
+            // Step 3: ReactFlow fires a dimensions change (ResizeObserver first measurement).
+            // This is NOT a user action — it should NOT create a new history entry.
+            useWorkflowStore.getState().onNodesChange([
+                {
+                    type: 'dimensions',
+                    id: 'system-1',
+                    dimensions: { width: 160, height: 40 },
+                    resizing: false,
+                },
+            ]);
+
+            // historyIndex must still be 1 — no spurious entry created
+            expect(useModelStore.getState().historyIndex).toBe(1);
+            expect(useWorkflowStore.getState().nodes).toHaveLength(1);
+
+            // Step 4: single Ctrl+Z must remove the node
+            useWorkflowStore.getState().undo();
+            expect(useWorkflowStore.getState().nodes).toHaveLength(0);
+            expect(useModelStore.getState().historyIndex).toBe(0);
+            expect(useWorkflowStore.getState().canUndo()).toBe(false);
+        });
+
+        // -------------------------------------------------------------------
+        // Regression: ReactFlow emits a terminal position change (dragging: false,
+        // no preceding dragging: true) for a node that was placed via the palette.
+        // Before the fix, onNodesChange's positionChanges path called saveToHistory(),
+        // creating a spurious extra entry.
+        // -------------------------------------------------------------------
+        it('terminal position change after addNode does NOT create extra history entries', () => {
+            // Step 1: load empty canvas
+            useWorkflowStore.getState().importFromJSON(createEmptyWorkflow());
+            expect(useModelStore.getState().historyIndex).toBe(0);
+
+            // Step 2: palette drop — addNode + saveToHistory (entry 1)
+            const paletteNode: AppNode = {
+                id: 'system-1',
+                type: 'workflow',
+                position: { x: 100, y: 100 },
+                data: { label: 'My System', c4Type: 'system' },
+            } as AppNode;
+            useWorkflowStore.getState().addNode(paletteNode);
+            useWorkflowStore.getState().saveToHistory();
+            expect(useModelStore.getState().historyIndex).toBe(1);
+
+            // Step 3: ReactFlow fires a terminal position change (dragging: false)
+            // without a preceding dragging: true — NOT a user drag, should not save history.
+            useWorkflowStore.getState().onNodesChange([
+                {
+                    type: 'position',
+                    id: 'system-1',
+                    position: { x: 100, y: 100 },
+                    dragging: false,
+                },
+            ]);
+
+            // historyIndex must still be 1
+            expect(useModelStore.getState().historyIndex).toBe(1);
+
+            // Step 4: single Ctrl+Z must remove the node
+            useWorkflowStore.getState().undo();
+            expect(useWorkflowStore.getState().nodes).toHaveLength(0);
+            expect(useModelStore.getState().historyIndex).toBe(0);
+        });
+
+        it('resetWorkflow clears history in modelStore', () => {
+            const store = useWorkflowStore.getState();
+            store.addNode(makeNode('a'));
+            store.saveToHistory();
+            expect(useModelStore.getState().history).toHaveLength(1);
+
+            store.resetWorkflow();
+            expect(useModelStore.getState().history).toHaveLength(0);
+            expect(useModelStore.getState().historyIndex).toBe(-1);
         });
     });
 

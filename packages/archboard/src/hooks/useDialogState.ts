@@ -18,7 +18,13 @@ export interface UseDialogStateReturn {
   groupToDelete: { id: string; childCount: number } | null;
   openGroupDeleteDialog: (groupId: string, childCount: number) => void;
   closeGroupDeleteDialog: () => void;
-  
+
+  // Node delete dialog (shown when selected nodes exist in other views)
+  showNodeDeleteDialog: boolean;
+  nodeDeleteInfo: { nodeIds: string[]; otherViewCount: number } | null;
+  openNodeDeleteDialog: (nodeIds: string[], otherViewCount: number) => void;
+  closeNodeDeleteDialog: () => void;
+
   // Color picker dialog
   showColorPicker: boolean;
   colorPickerNodeIds: string[];
@@ -40,6 +46,10 @@ export function useDialogState(): UseDialogStateReturn {
   // Group delete dialog state
   const [showGroupDeleteDialog, setShowGroupDeleteDialog] = useState(false);
   const [groupToDelete, setGroupToDelete] = useState<{ id: string; childCount: number } | null>(null);
+
+  // Node delete dialog state
+  const [showNodeDeleteDialog, setShowNodeDeleteDialog] = useState(false);
+  const [nodeDeleteInfo, setNodeDeleteInfo] = useState<{ nodeIds: string[]; otherViewCount: number } | null>(null);
 
   // Color picker dialog state
   const [showColorPicker, setShowColorPicker] = useState(false);
@@ -75,6 +85,17 @@ export function useDialogState(): UseDialogStateReturn {
     setGroupToDelete(null);
   }, []);
 
+  // Node delete dialog actions
+  const openNodeDeleteDialog = useCallback((nodeIds: string[], otherViewCount: number) => {
+    setNodeDeleteInfo({ nodeIds, otherViewCount });
+    setShowNodeDeleteDialog(true);
+  }, []);
+
+  const closeNodeDeleteDialog = useCallback(() => {
+    setShowNodeDeleteDialog(false);
+    setNodeDeleteInfo(null);
+  }, []);
+
   // Color picker dialog actions
   const openColorPicker = useCallback((nodeIds: string[], currentColor: string, position: { x: number; y: number }) => {
     setColorPickerNodeIds(nodeIds);
@@ -100,6 +121,10 @@ export function useDialogState(): UseDialogStateReturn {
     groupToDelete,
     openGroupDeleteDialog,
     closeGroupDeleteDialog,
+    showNodeDeleteDialog,
+    nodeDeleteInfo,
+    openNodeDeleteDialog,
+    closeNodeDeleteDialog,
     showColorPicker,
     colorPickerNodeIds,
     colorPickerCurrentColor,

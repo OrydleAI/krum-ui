@@ -22,7 +22,7 @@ export interface StickyNote {
 export interface WorkflowNodeData {
   label: string;
   type?: string;
-  c4Type?: 'system' | 'person' | 'container' | 'component';
+  c4Type?: 'system' | 'person' | 'container' | 'component' | 'store';
   // Group collapse/expand state
   isCollapsed?: boolean;
   collapsedPosition?: WorkflowPosition;
@@ -39,6 +39,10 @@ export interface WorkflowNodeData {
   metadata?: Record<string, unknown>; // e.g., runtime, language, repo path, codeTemplate
   icon?: string;
   description?: string;
+  /** C4 hierarchy parent: which system/container this node semantically belongs to.
+   *  Set at creation time in scoped views (app/component). Used by the resolver
+   *  to determine scope ancestry. Separate from `parentId` which is visual group nesting. */
+  c4ParentId?: string;
   // Sticky note specific data
   text?: string;
   color?: string;
@@ -144,7 +148,7 @@ export interface NodeType {
     label: string;
     description?: string;
     subcategory?: string;
-    c4Type?: 'system' | 'person' | 'container' | 'component';
+    c4Type?: 'system' | 'person' | 'container' | 'component' | 'store';
     [key: string]: unknown;
   };
 }
@@ -175,7 +179,12 @@ export interface ModelNode {
   id: string;
   type: WorkflowNodeType;
   data: WorkflowNodeData;
+  /** Visual group nesting — which canvas group this node is inside. Per-node (global). */
   parentId?: string;
+  /** C4 hierarchy parent — which system/container this node semantically belongs to.
+   *  Used by the ancestry resolver to determine scope membership in scoped views.
+   *  Separate from parentId (visual group). Set at node creation in scoped views. */
+  c4ParentId?: string;
 }
 
 /**
@@ -210,6 +219,71 @@ export interface ModelStickyNote {
   height?: number;
 }
 
+// ============================================================================
+// View Kinds, Modes, and Membership
+// ============================================================================
+
+/** Hierarchical level of a view in the C4 drill hierarchy */
+export type ViewKind = 'context' | 'app' | 'component';
+
+/** How nodes are selected for this view */
+export type ViewMode = 'manual' | 'derived' | 'mixed';
+
+/** Membership definition — controls which nodes appear in a view */
+export type ViewMembership =
+  | {
+      mode: 'manual';
+      nodeIds: string[];
+      edgeIds?: string[];
+    }
+  | {
+      mode: 'derived';
+      include?: {
+        depth?: number;
+        relationshipMode?: 'betweenIncluded' | 'allFromScope';
+      };
+      exclude?: {
+        nodeIds?: string[];
+        tagIds?: string[];
+        externals?: boolean;
+      };
+      overrides?: {
+        addNodeIds?: string[];
+        removeNodeIds?: string[];
+      };
+    }
+  | {
+      mode: 'mixed';
+      include?: {
+        depth?: number;
+        relationshipMode?: 'betweenIncluded' | 'allFromScope';
+      };
+      exclude?: {
+        nodeIds?: string[];
+        tagIds?: string[];
+        externals?: boolean;
+      };
+      manual: {
+        nodeIds?: string[];
+        edgeIds?: string[];
+      };
+      overrides?: {
+        addNodeIds?: string[];
+        removeNodeIds?: string[];
+      };
+    };
+
+/**
+ * Project-wide view configuration.
+ * Stored in WorkflowJSON.config (imported/exported as `config`; stored as `viewConfig` in modelStore).
+ */
+export interface WorkflowViewConfig {
+  /** Default view mode for all views (project-wide in v1) */
+  defaultMode: ViewMode;
+  /** When true, context view includes immediate neighbors of scope nodes */
+  includeContextNeighbors: boolean;
+}
+
 /**
  * Per-view definition: layout positions, group collapse state, canvas meta.
  * Multiple views can reference the same model nodes/edges.
@@ -217,16 +291,21 @@ export interface ModelStickyNote {
 export interface ViewDefinition {
   id: string;
   name: string;
-  /** Which model nodes this view includes */
-  nodeIds: string[];
-  /** Which model edges this view includes */
-  edgeIds: string[];
+  /** Hierarchical C4 kind — determines allowed node types and drill behavior */
+  kind: ViewKind;
+  /** ID of the parent view (null/undefined for the root context view) */
+  parentViewId?: string | null;
+  /** Scope: the model node whose subtree this view renders (null = whole canvas for context view) */
+  scopeNodeId: string | null;
+  /**
+   * Membership definition — controls which nodes appear in this view.
+   * Legacy payloads with top-level nodeIds/edgeIds are normalized into { mode: 'manual', nodeIds, edgeIds }.
+   */
+  membership: ViewMembership;
   /** nodeId/stickyNoteId → position in this view */
   layout: Record<string, WorkflowLayoutEntry>;
   /** groupId → collapse state in this view */
   groupState: Record<string, { collapsed: boolean }>;
-  /** Optional: scope to a specific node's subtree (null = whole canvas) */
-  scopeNodeId?: string | null;
   meta: {
     canvas: WorkflowCanvasMeta;
     lastPrompt?: string;
@@ -238,9 +317,15 @@ export interface ViewDefinition {
  * Workflow JSON — global model + views.
  * All nodes and edges always exist in the model.
  * Views control visibility, positions, and collapse state.
+ *
+ * Import/export alias: JSON key `config` ↔ store state key `viewConfig`.
  */
 export interface WorkflowJSON {
   version: 2;
+  /** Project-wide view configuration. Persisted as `config` in JSON. */
+  config: WorkflowViewConfig;
+  /** Maps model node ID → child view ID (single child per node in v1) */
+  nodeToChildView: Record<string, string>;
   nodes: Record<string, ModelNode>;
   edges: Record<string, ModelEdge>;
   stickyNotes: Record<string, ModelStickyNote>;

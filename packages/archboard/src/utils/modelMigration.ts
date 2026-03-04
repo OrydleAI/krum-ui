@@ -12,8 +12,10 @@ import type {
   ModelStickyNote,
   StickyNote,
   ViewDefinition,
+  ViewMembership,
   WorkflowLayoutEntry,
   WorkflowJSON,
+  WorkflowViewConfig,
   WorkflowNode,
   WorkflowNodeType,
   WorkflowPosition,
@@ -25,9 +27,14 @@ import { inferEdgeTypeFromHandleIds } from './edgeHandles';
 // Constants
 // ============================================================================
 const DEFAULT_VIEW_ID = 'view_default';
-const DEFAULT_VIEW_NAME = 'Main View';
+const DEFAULT_VIEW_NAME = 'Context View';
 const DEFAULT_ZOOM = 1;
 const DEFAULT_PAN: WorkflowPosition = { x: 0, y: 0 };
+
+export const DEFAULT_VIEW_CONFIG: WorkflowViewConfig = {
+  defaultMode: 'derived',
+  includeContextNeighbors: false,
+};
 
 // ============================================================================
 // Legacy → Current Migration
@@ -264,14 +271,21 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
   const allEdgeIds = Object.keys(modelEdges);
 
   // --- View ---
+  const membership: ViewMembership = {
+    mode: 'manual',
+    nodeIds: [...allNodeIds, ...stickyNoteIds],
+    edgeIds: allEdgeIds,
+  };
+
   const view: ViewDefinition = {
     id: DEFAULT_VIEW_ID,
     name: DEFAULT_VIEW_NAME,
-    nodeIds: [...allNodeIds, ...stickyNoteIds],
-    edgeIds: allEdgeIds,
+    kind: 'context',
+    parentViewId: null,
+    scopeNodeId: null,
+    membership,
     layout,
     groupState,
-    scopeNodeId: null,
     meta: {
       canvas: {
         zoom: v1.meta?.canvas?.zoom ?? DEFAULT_ZOOM,
@@ -287,6 +301,8 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
 
   return {
     version: 2,
+    config: { ...DEFAULT_VIEW_CONFIG },
+    nodeToChildView: {},
     nodes: modelNodes,
     edges: modelEdges,
     stickyNotes: modelStickyNotes,
@@ -349,6 +365,22 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
     }
   }
 
+  // Derive node/edge ID sets from membership (backward compat: manual.nodeIds or derived all)
+  const membershipNodeIds: Set<string> = new Set(
+    activeView.membership.mode === 'manual'
+      ? activeView.membership.nodeIds
+      : activeView.membership.mode === 'mixed'
+        ? (activeView.membership.manual?.nodeIds ?? [])
+        : Object.keys(v2.nodes)
+  );
+  const membershipEdgeIds: Set<string> = new Set(
+    activeView.membership.mode === 'manual'
+      ? (activeView.membership.edgeIds ?? Object.keys(v2.edges))
+      : activeView.membership.mode === 'mixed'
+        ? (activeView.membership.manual?.edgeIds ?? Object.keys(v2.edges))
+        : Object.keys(v2.edges)
+  );
+
   // Find all nodes that are descendants of collapsed groups
   const hiddenNodeIds = new Set<string>();
   const isInsideCollapsedGroup = (nodeId: string): boolean => {
@@ -364,6 +396,7 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
   };
 
   for (const nodeId of Object.keys(v2.nodes)) {
+    if (!membershipNodeIds.has(nodeId)) continue;
     if (isInsideCollapsedGroup(nodeId)) {
       hiddenNodeIds.add(nodeId);
     }
@@ -374,6 +407,7 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
   const hiddenNodes: Record<string, WorkflowNode[]> = {};
 
   for (const [nodeId, modelNode] of Object.entries(v2.nodes)) {
+    if (!membershipNodeIds.has(nodeId)) continue;
     const layoutEntry = activeView.layout[nodeId] ?? { x: 0, y: 0 };
     const isCollapsed = collapsedGroupIds.has(nodeId);
 
@@ -400,7 +434,10 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
   const connections: ConnectionsMap = {};
   const hiddenEdges: Record<string, import('../types/workflow').WorkflowConnection[]> = {};
 
-  for (const [, modelEdge] of Object.entries(v2.edges)) {
+  for (const [edgeId, modelEdge] of Object.entries(v2.edges)) {
+    // Skip edges not in the active view's membership
+    if (!membershipEdgeIds.has(edgeId)) continue;
+
     const sourceId = modelEdge.source.nodeId;
     const destId = modelEdge.dest.nodeId;
     const sourceHidden = hiddenNodeIds.has(sourceId);
@@ -482,11 +519,13 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
 // ============================================================================
 
 /**
- * Creates an empty workflow with a single default view.
+ * Creates an empty workflow with a single default context view.
  */
 export function createEmptyWorkflow(): WorkflowJSON {
   return {
     version: 2,
+    config: { ...DEFAULT_VIEW_CONFIG },
+    nodeToChildView: {},
     nodes: {},
     edges: {},
     stickyNotes: {},
@@ -494,11 +533,12 @@ export function createEmptyWorkflow(): WorkflowJSON {
       [DEFAULT_VIEW_ID]: {
         id: DEFAULT_VIEW_ID,
         name: DEFAULT_VIEW_NAME,
-        nodeIds: [],
-        edgeIds: [],
+        kind: 'context',
+        parentViewId: null,
+        scopeNodeId: null,
+        membership: { mode: 'derived' },
         layout: {},
         groupState: {},
-        scopeNodeId: null,
         meta: {
           canvas: { zoom: DEFAULT_ZOOM, pan: { ...DEFAULT_PAN } },
         },

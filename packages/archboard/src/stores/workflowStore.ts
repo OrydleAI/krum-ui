@@ -32,13 +32,6 @@ import {
   normalizeTargetHandleId,
 } from '../utils/edgeHandles';
 
-interface HistoryState {
-  nodes: AppNode[];
-  edges: AppEdge[];
-  viewport: Viewport;
-  stickyNotes: StickyNote[];
-}
-
 interface ContextMenuState {
   menuType: 'none' | 'node' | 'edge' | 'canvas' | 'sticky' | 'global' | 'selection';
   position: { x: number; y: number };
@@ -62,11 +55,6 @@ interface WorkflowState {
   hiddenNodes: Record<string, AppNode[]>; // groupId -> hidden nodes
   hiddenEdges: Record<string, AppEdge[]>; // groupId -> hidden edges
   
-  // History for undo/redo
-  history: HistoryState[];
-  historyIndex: number;
-  maxHistorySize: number;
-  
   // Clipboard
   clipboard: ClipboardData | null;
   
@@ -77,8 +65,9 @@ interface WorkflowState {
   // UI preferences
   showNodeTypes: boolean;
   
-  // Dragging state for history tracking
+  // Dragging/resizing state for history tracking
   wasDragging: boolean;
+  wasResizing: boolean;
   pendingEdgeLabelEditId: string | null;
   
   // Actions
@@ -190,6 +179,24 @@ interface WorkflowState {
   // UI preference actions
   setShowNodeTypes: (show: boolean) => void;
   toggleShowNodeTypes: () => void;
+
+  // View navigation (transient — never persisted/exported)
+  /**
+   * Transient view navigation history.
+   * Initialized as [] and reset on importFromJSON/resetWorkflow.
+   * Never written to WorkflowJSON.
+   */
+  viewNavigationStack: string[];
+  /**
+   * Navigate back to the previous view.
+   * Pops the viewNavigationStack and calls modelStore.setActiveView.
+   */
+  goBackView: () => void;
+  /**
+   * Push a view ID onto the navigation stack before drilling into a child view.
+   * Called by drill-into actions before invoking modelStore.openChildView.
+   */
+  pushViewToStack: (viewId: string) => void;
 }
 
 const initialViewport: Viewport = { x: 0, y: 0, zoom: 1 };
@@ -211,6 +218,12 @@ function appNodeToModelNode(node: AppNode): ModelNode {
   };
   if (node.parentId) {
     modelNode.parentId = node.parentId;
+  }
+  // Copy C4 hierarchy parent from data to top-level model field.
+  // c4ParentId is stored in data (ReactFlow layer) and also promoted to the
+  // top-level ModelNode field so the ancestry resolver (hasAncestor) can read it.
+  if (typeof node.data?.c4ParentId === 'string') {
+    modelNode.c4ParentId = node.data.c4ParentId;
   }
   return modelNode;
 }
@@ -591,8 +604,9 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   selectedEdges: [],
   selectedStickyNotes: [],
   
-  // Dragging state for history tracking
+  // Dragging/resizing state for history tracking
   wasDragging: false,
+  wasResizing: false,
   pendingEdgeLabelEditId: null,
   
   // Context menu state
@@ -605,10 +619,6 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   hiddenNodes: {},
   hiddenEdges: {},
   
-  history: [],
-  historyIndex: -1,
-  maxHistorySize: 50,
-  
   clipboard: null,
   
   lastSaved: Date.now(),
@@ -616,6 +626,9 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   
   // UI preferences
   showNodeTypes: true,
+
+  // View navigation stack (transient — never persisted)
+  viewNavigationStack: [],
   
   // Actions
   setNodes: (nodes) => set({ nodes, isDirty: true }),
@@ -626,12 +639,22 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     // Sync to model store
     useModelStore.getState().addModelNode(appNodeToModelNode(node), node.position);
   },
-  removeNode: (id) => {
-    const state = get();
-    const nodeToRemove = state.nodes.find((n) => n.id === id);
-    if (!nodeToRemove) return;
+removeNode: (id) => {
+  const state = get();
+  const nodeToRemove = state.nodes.find((n) => n.id === id);
+  if (!nodeToRemove) return;
 
-    // Helper to get absolute position of a node by traversing parent chain
+  // Guard: the scope group is the same model object as the parent node.
+  // Deleting it must only remove the layout entry — NOT the model node.
+  const msState = useModelStore.getState();
+  const activeView = msState.views[msState.activeViewId];
+  if (activeView?.scopeNodeId === id) {
+    msState.removeNodeFromLayout(id);
+    set({ nodes: state.nodes.filter((n) => n.id !== id), isDirty: true });
+    return;
+  }
+
+  // Helper to get absolute position of a node by traversing parent chain
     const getAbsolutePosition = (node: Node): { x: number; y: number } => {
       if (!node.parentId) {
         return { x: node.position.x, y: node.position.y };
@@ -865,7 +888,12 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
 
       set({ nodes: nextNodes, isDirty: true, wasDragging: false });
       syncAllPositionsToModelStore(nextNodes);
-      get().saveToHistory();
+      // Only save history for terminal position events that follow a real user drag.
+      // ReactFlow can emit dragging:false position changes without a preceding dragging:true
+      // (e.g. after palette drop). We must not treat those as undo-able actions.
+      if (state.wasDragging) {
+        get().saveToHistory();
+      }
       return;
     }
 
@@ -898,9 +926,16 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
 
       set({ nodes: nextNodes, isDirty: true, wasDragging: false });
       syncAllPositionsToModelStore(nextNodes);
-      if (!isResizing) {
+      if (isResizing) {
+        // Track that a user-initiated resize is in progress.
+        set({ wasResizing: true });
+      } else if (state.wasResizing) {
+        // Resize just ended — save history once and clear the flag.
+        set({ wasResizing: false });
         get().saveToHistory();
       }
+      // If !isResizing && !state.wasResizing this is a ReactFlow initial-measurement
+      // dimensions event (not a user action) — do NOT save history.
       return;
     }
 
@@ -1184,6 +1219,23 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   // UI preference actions
   setShowNodeTypes: (show: boolean) => set({ showNodeTypes: show }),
   toggleShowNodeTypes: () => set((state) => ({ showNodeTypes: !state.showNodeTypes })),
+
+  // View navigation actions (transient — never persisted/exported)
+  goBackView: () => {
+    const { viewNavigationStack } = get();
+    if (viewNavigationStack.length === 0) return;
+    const prevViewId = viewNavigationStack[viewNavigationStack.length - 1];
+    const nextStack = viewNavigationStack.slice(0, -1);
+    useModelStore.getState().setActiveView(prevViewId);
+    set({ viewNavigationStack: nextStack });
+    get().rederiveFromModel();
+  },
+
+  pushViewToStack: (viewId: string) => {
+    set((state) => ({
+      viewNavigationStack: [...state.viewNavigationStack, viewId],
+    }));
+  },
   
   // Import/export methods
   exportToJSON: (): WorkflowJSON => {
@@ -1244,9 +1296,16 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
         selectedEdges: [],
         selectedStickyNotes: [],
         isDirty: true,
+        // Reset transient navigation stack on import
+        viewNavigationStack: [],
       });
     }
     get().rederiveFromModel();
+
+    // Clear history and seed the first entry from the freshly imported state.
+    // This gives the user a stable base to undo back to within the session.
+    useModelStore.getState().clearHistory();
+    get().saveToHistory();
   },
   
   // Utility
@@ -1272,8 +1331,8 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     const ms = useModelStore.getState();
     const view = ms.views[ms.activeViewId];
     if (!view) return;
-    const nodes = deriveReactFlowNodes(ms.nodes, ms.stickyNotes, view);
-    const edges = deriveReactFlowEdges(ms.nodes, ms.edges, view);
+    const nodes = deriveReactFlowNodes(ms.nodes, ms.stickyNotes, view, ms.viewConfig);
+    const edges = deriveReactFlowEdges(ms.nodes, ms.edges, view, ms.viewConfig);
     // Also rebuild stickyNotes from model
     const stickyNotes: StickyNote[] = Object.entries(ms.stickyNotes).map(([id, note]) => ({
       id,

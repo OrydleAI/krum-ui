@@ -500,7 +500,14 @@ export const createClipboardActions = (set: any, get: any) => ({
     removedEdgeIds.forEach((edgeId) => model.removeModelEdge(edgeId));
     state.selectedNodes.forEach((nodeId) => {
       if (!remainingNodeIds.has(nodeId)) {
-        model.removeModelNode(nodeId);
+        // Guard: scope group is the same model object as the parent node —
+        // only remove its layout entry, never the model node itself.
+        const activeView = model.views[model.activeViewId];
+        if (activeView?.scopeNodeId === nodeId) {
+          model.removeNodeFromLayout(nodeId);
+        } else {
+          model.removeModelNode(nodeId);
+        }
       }
     });
     state.selectedStickyNotes.forEach((stickyId) => model.removeModelStickyNote(stickyId));

@@ -10,6 +10,7 @@ import {
   Expand,
   FolderClosed,
   FolderOpen,
+  GitFork,
   Group,
   Minimize2,
   Palette,
@@ -67,15 +68,15 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
   const hasSelectedStickyNotes = selectedNodes.some(node => node.type === 'sticky-note');
   const hasSelectedRegularNodes = selectedNodes.some(node => node.type !== 'sticky-note');
 
-  // Check grouping conditions - require at least 2 nodes to group
-  const hasGroupableNodes = selectedNodes.length >= 2;
+  // Check grouping conditions - require at least 1 node to group
+  const hasGroupableNodes = selectedNodes.length >= 1;
   const canGroup = hasGroupableNodes;
 
   // Check if selected nodes are grouped (have a parentId) or are group nodes themselves
   const hasGroupedNodes = selectedNodes.some(node =>
     node.parentId || node.type === 'group' || (node.type === 'custom' && node.data?.originalType === 'group')
   );
-  const canUngroup = hasGroupedNodes && selectedNodes.length >= 1;
+  const canUngroup = hasGroupedNodes && selectedNodes.length >= 1 && !selectedNodes.some(n => n.data?.isScopeGroup);
 
   // Check detach conditions - can detach if single node has a parent group
   const canDetach = selectedNodes.length === 1 && selectedNodes.some(node =>
@@ -93,13 +94,20 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
     Array.isArray(selectedNode.data.children) &&
     selectedNode.data.children.length > 0;
 
-  const canCollapse = selectedNode && (
+  const canCollapse = selectedNode && !selectedNode.data?.isScopeGroup && (
     (isGroupNode && !selectedNode.data?.isCollapsed) ||
     (isC4Node && !selectedNode.data?.collapsed)
   );
-  const canExpand = selectedNode && (
+  const canExpand = selectedNode && !selectedNode.data?.isScopeGroup && (
     (isGroupNode && selectedNode.data?.isCollapsed) ||
     (isC4Node && selectedNode.data?.collapsed)
+  );
+
+  // Drillable node: single non-group node with a drillable C4 type
+  const isDrillableNode = Boolean(
+    selectedNode &&
+    !isGroupNode &&
+    ['system', 'container', 'store'].includes(String(selectedNode.data?.c4Type ?? ''))
   );
 
   useEffect(() => {
@@ -170,6 +178,8 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
     ...(canCollapse ? [{ action: 'collapse', label: 'Collapse', icon: <FolderClosed className={iconClass} /> } as MenuItem] : []),
     ...(canExpand ? [{ action: 'expand', label: 'Expand', icon: <FolderOpen className={iconClass} /> } as MenuItem] : []),
     ...(canUngroup || canDetach || canCollapse || canExpand ? [{ type: 'separator' } as MenuItem] : []),
+    ...(isDrillableNode ? [{ action: 'drill', label: 'Drill into', icon: <GitFork className={iconClass} /> } as MenuItem] : []),
+    ...(isDrillableNode ? [{ type: 'separator' } as MenuItem] : []),
     { action: 'delete', label: 'Delete', shortcut: 'Del', icon: <Trash2 className={iconClass} />, danger: true },
   ];
 

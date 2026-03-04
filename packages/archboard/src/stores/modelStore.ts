@@ -6,21 +6,50 @@
  * Collapse/expand is a view-only operation — model is never mutated.
  *
  * Position and dimensions live in the active view's layout, not in the model.
+ *
+ * Key aliases (explicit):
+ *   JSON key `config`       ↔ store state key `viewConfig`
+ *   JSON key `nodeToChildView` is persisted as-is
+ *   `viewNavigationStack`  lives in workflowStore — never exported here
  */
 
 import { create } from 'zustand';
+import type { Viewport } from '@xyflow/react';
 import type {
   ModelNode,
   ModelEdge,
   ModelStickyNote,
   ViewDefinition,
+  ViewKind,
+  ViewMembership,
   WorkflowJSON,
+  WorkflowViewConfig,
   WorkflowNodeType,
   WorkflowLayoutEntry,
   WorkflowPosition,
   WorkflowNodeData,
 } from '../types/workflow';
-import { createEmptyWorkflow } from '../utils/modelMigration';
+
+// ============================================================================
+// History Types (session-only — never persisted)
+// ============================================================================
+
+/**
+ * A single undo/redo history entry.
+ * Contains a full model snapshot, the view that was active when the edit
+ * occurred, and the canvas viewport at that time.
+ *
+ * History is session-only: cleared on import, never written to WorkflowJSON.
+ */
+export interface HistoryEntry {
+  /** Full model snapshot captured via exportData(). */
+  snapshot: WorkflowJSON;
+  /** The active view when this entry was saved. */
+  activeViewId: string;
+  /** Canvas viewport at the time of the save. */
+  viewport: Viewport;
+}
+import { createEmptyWorkflow, DEFAULT_VIEW_CONFIG } from '../utils/modelMigration';
 import {
   expandGroupBoundaries,
   shrinkGroupBoundaries,
@@ -30,6 +59,7 @@ import {
 // Constants
 // ============================================================================
 const DEFAULT_VIEW_ID = 'view_default';
+const emptyWorkflow = createEmptyWorkflow();
 
 function mergeLayoutEntry(
   existing: WorkflowLayoutEntry | undefined,
@@ -52,6 +82,74 @@ function mergeLayoutEntry(
 }
 
 // ============================================================================
+// Helpers
+// ============================================================================
+
+/**
+ * Infer child view kind from the C4 type of the parent node.
+ * system → app, container|store → component, person → undefined (non-drillable).
+ */
+function inferChildViewKind(node: ModelNode): ViewKind | undefined {
+  const c4Type = node.data?.c4Type;
+  if (c4Type === 'system') return 'app';
+  if (c4Type === 'container' || c4Type === 'store') return 'component';
+  return undefined; // person / unknown — non-drillable
+}
+
+/** Generate a stable unique view ID. */
+function generateViewId(): string {
+  return `view_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Normalize a raw view payload into a fully-formed ViewDefinition.
+ * Handles backward compatibility: old `nodeIds`/`edgeIds` shape → membership.
+ */
+function ensureViewDefinition(
+  view: (Partial<ViewDefinition> & { nodeIds?: string[]; edgeIds?: string[] }) | undefined,
+  _allNodeIds: string[],
+  _allEdgeIds: string[]
+): ViewDefinition {
+  const defaultView = emptyWorkflow.views[DEFAULT_VIEW_ID];
+  const layout = view?.layout && typeof view.layout === 'object' ? view.layout : {};
+  const groupState = view?.groupState && typeof view.groupState === 'object' ? view.groupState : {};
+
+  // Backward compat: convert old nodeIds/edgeIds into manual membership
+  let membership: ViewMembership;
+  if (view?.membership) {
+    membership = view.membership;
+  } else if (Array.isArray((view as Record<string, unknown>)?.nodeIds)) {
+    const legacyNodeIds: string[] = (view as Record<string, unknown>).nodeIds as string[] ?? [];
+    const legacyEdgeIds: string[] = (view as Record<string, unknown>).edgeIds as string[] ?? [];
+    membership = { mode: 'manual', nodeIds: legacyNodeIds, edgeIds: legacyEdgeIds };
+  } else {
+    membership = { mode: 'derived' };
+  }
+
+  return {
+    id: view?.id || defaultView.id,
+    name: view?.name || defaultView.name,
+    kind: view?.kind || defaultView.kind,
+    parentViewId: view?.parentViewId ?? defaultView.parentViewId,
+    scopeNodeId: view?.scopeNodeId ?? defaultView.scopeNodeId,
+    membership,
+    layout,
+    groupState,
+    meta: {
+      canvas: {
+        zoom: view?.meta?.canvas?.zoom ?? defaultView.meta.canvas.zoom,
+        pan: {
+          x: view?.meta?.canvas?.pan?.x ?? defaultView.meta.canvas.pan.x,
+          y: view?.meta?.canvas?.pan?.y ?? defaultView.meta.canvas.pan.y,
+        },
+      },
+      ...(view?.meta?.lastPrompt ? { lastPrompt: view.meta.lastPrompt } : {}),
+      ...(view?.meta?.lastPromptAt ? { lastPromptAt: view.meta.lastPromptAt } : {}),
+    },
+  };
+}
+
+// ============================================================================
 // State Interface
 // ============================================================================
 
@@ -64,6 +162,12 @@ export interface ModelStoreState {
   // === Views ===
   views: Record<string, ViewDefinition>;
   activeViewId: string;
+
+  // === Project-level view config (persisted as `config` in WorkflowJSON) ===
+  viewConfig: WorkflowViewConfig;
+
+  // === Persisted node → child view mapping ===
+  nodeToChildView: Record<string, string>;
 
   // === Model mutations ===
   addModelNode: (node: ModelNode, position: WorkflowPosition) => void;
@@ -112,10 +216,88 @@ export interface ModelStoreState {
     delta: WorkflowPosition
   ) => void;
 
+  // === View navigation actions ===
+  /** Create root context view (called on new project / importData fallback). */
+  createRootContextView: () => void;
+  /**
+   * Create a child view for a drillable node.
+   * Kind mapping: system → app, container|store → component, person → no-op.
+   * Returns the new view ID, or undefined if node is not drillable.
+   */
+  createChildViewForNode: (nodeId: string) => string | undefined;
+  /**
+   * Switch active view to the child of the given node.
+   * If no child view exists, creates one first.
+   * Returns the child view ID.
+   */
+  openChildView: (nodeId: string) => string | undefined;
+  /** Switch the active view to the given viewId (also used by goBackView in workflowStore). */
+  setActiveView: (viewId: string) => void;
+  /** Rename an existing view. */
+  renameView: (viewId: string, name: string) => void;
+  /**
+   * Delete a view and cascade-delete all child views + their nodeToChildView mappings.
+   * Falls back to the first remaining view as active.
+   */
+  deleteView: (viewId: string) => void;
+  /** Set project-wide default view mode. */
+  setProjectViewMode: (mode: WorkflowViewConfig['defaultMode']) => void;
+  /** Toggle context neighbor enrichment flag. */
+  setIncludeContextNeighbors: (enabled: boolean) => void;
+  /**
+   * Update derived overrides for a specific view.
+   * Only applies when view membership mode is 'derived' or 'mixed'.
+   */
+  setDerivedOverrides: (
+    viewId: string,
+    overrides: { addNodeIds?: string[]; removeNodeIds?: string[] }
+  ) => void;
+
+  /**
+   * Hide nodes from the active view without deleting them from the model.
+   * - Manual views: removes from membership.nodeIds and connected edges from membership.edgeIds,
+   *   and removes layout entries.
+   * - Derived / mixed views: adds to overrides.removeNodeIds so the resolver skips them.
+   *
+   * Use this when the user chooses "remove from this diagram" instead of "delete from model".
+   */
+  hideNodesFromActiveView: (nodeIds: string[]) => void;
+  /**
+   * Remove a single node's layout entry from the active view without touching the model.
+   * Used when the scope group is "deleted" by the user — the model node must survive.
+   */
+  removeNodeFromLayout: (nodeId: string) => void;
+
   // === Import/export ===
   importData: (data: WorkflowJSON) => void;
   exportData: () => WorkflowJSON;
   resetModel: () => void;
+
+  // === Session-only undo/redo history (never persisted to WorkflowJSON) ===
+  /** All history entries for this session. Cleared on import/reset. */
+  history: HistoryEntry[];
+  /** Index of the current (most recently applied) entry. -1 = empty stack. */
+  historyIndex: number;
+  /** Maximum number of entries to retain. Oldest are dropped when exceeded. */
+  maxHistorySize: number;
+  /**
+   * Push a new entry onto the history stack at historyIndex + 1.
+   * Truncates any redo entries beyond current index.
+   * Drops the oldest entry if maxHistorySize is exceeded.
+   */
+  saveHistoryEntry: (entry: HistoryEntry) => void;
+  /**
+   * Restore model data from history[index] and set historyIndex = index.
+   * Does NOT call rederiveFromModel — caller is responsible for that.
+   * Does NOT clear history — safe to call from undo/redo orchestrator.
+   */
+  applyHistoryEntry: (index: number) => void;
+  /** Returns true when there is a previous entry to undo to. */
+  historyCanUndo: () => boolean;
+  /** Returns true when there is a next entry to redo to. */
+  historyCanRedo: () => boolean;
+  /** Clear the entire history stack. Called on import/reset. */
+  clearHistory: () => void;
 
   // === Helpers ===
   getActiveView: () => ViewDefinition;
@@ -129,40 +311,6 @@ export interface ModelStoreState {
 // Store
 // ============================================================================
 
-const emptyWorkflow = createEmptyWorkflow();
-
-function ensureViewDefinition(
-  view: Partial<ViewDefinition> | undefined,
-  allNodeIds: string[],
-  allEdgeIds: string[]
-): ViewDefinition {
-  const defaultView = emptyWorkflow.views[DEFAULT_VIEW_ID];
-  const layout = view?.layout && typeof view.layout === 'object' ? view.layout : {};
-  const groupState = view?.groupState && typeof view.groupState === 'object' ? view.groupState : {};
-  const nodeIdsFromLayout = Object.keys(layout).filter((id) => allNodeIds.includes(id));
-
-  return {
-    id: view?.id || defaultView.id,
-    name: view?.name || defaultView.name,
-    nodeIds: Array.isArray(view?.nodeIds) ? view!.nodeIds : nodeIdsFromLayout,
-    edgeIds: Array.isArray(view?.edgeIds) ? view!.edgeIds : allEdgeIds,
-    layout,
-    groupState,
-    scopeNodeId: view?.scopeNodeId ?? null,
-    meta: {
-      canvas: {
-        zoom: view?.meta?.canvas?.zoom ?? defaultView.meta.canvas.zoom,
-        pan: {
-          x: view?.meta?.canvas?.pan?.x ?? defaultView.meta.canvas.pan.x,
-          y: view?.meta?.canvas?.pan?.y ?? defaultView.meta.canvas.pan.y,
-        },
-      },
-      ...(view?.meta?.lastPrompt ? { lastPrompt: view.meta.lastPrompt } : {}),
-      ...(view?.meta?.lastPromptAt ? { lastPromptAt: view.meta.lastPromptAt } : {}),
-    },
-  };
-}
-
 export const useModelStore = create<ModelStoreState>((set, get) => ({
   // --- Initial state ---
   nodes: { ...emptyWorkflow.nodes },
@@ -170,6 +318,13 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
   stickyNotes: { ...emptyWorkflow.stickyNotes },
   views: { ...emptyWorkflow.views },
   activeViewId: emptyWorkflow.activeViewId,
+  viewConfig: { ...DEFAULT_VIEW_CONFIG },
+  nodeToChildView: {},
+
+  // --- Session-only history (never persisted) ---
+  history: [],
+  historyIndex: -1,
+  maxHistorySize: 20,
 
   // ========================================================================
   // Model Node Mutations
@@ -179,7 +334,19 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[state.activeViewId];
       if (!view) return state;
-      const nodeIds = Array.isArray(view.nodeIds) ? view.nodeIds : [];
+
+      // For manual-mode views, add node to membership.nodeIds
+      let updatedMembership: ViewMembership = view.membership;
+      if (view.membership.mode === 'manual') {
+        const currentNodeIds = view.membership.nodeIds ?? [];
+        if (!currentNodeIds.includes(node.id)) {
+          updatedMembership = {
+            ...view.membership,
+            nodeIds: [...currentNodeIds, node.id],
+          };
+        }
+      }
+      // For derived/mixed: membership is computed by resolver — don't touch it
 
       return {
         nodes: { ...state.nodes, [node.id]: node },
@@ -187,7 +354,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            nodeIds: nodeIds.includes(node.id) ? nodeIds : [...nodeIds, node.id],
+            membership: updatedMembership,
             layout: { ...view.layout, [node.id]: position },
           },
         },
@@ -213,18 +380,33 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
 
       const { [id]: _layoutRemoved, ...remainingLayout } = view.layout;
       const { [id]: _gsRemoved, ...remainingGroupState } = view.groupState;
-      const nodeIds = Array.isArray(view.nodeIds) ? view.nodeIds : [];
-      const edgeIds = Array.isArray(view.edgeIds) ? view.edgeIds : [];
+
+      // Update membership for manual views
+      let updatedMembership: ViewMembership = view.membership;
+      if (view.membership.mode === 'manual') {
+        const filteredNodeIds = (view.membership.nodeIds ?? []).filter((nid) => nid !== id);
+        const filteredEdgeIds = (view.membership.edgeIds ?? []).filter(
+          (eid) => !removedEdgeIds.has(eid)
+        );
+        updatedMembership = {
+          ...view.membership,
+          nodeIds: filteredNodeIds,
+          edgeIds: filteredEdgeIds,
+        };
+      }
+
+      // Also remove from nodeToChildView if mapped
+      const { [id]: _childViewRemoved, ...remainingNodeToChildView } = state.nodeToChildView;
 
       return {
         nodes: remainingNodes,
         edges: remainingEdges,
+        nodeToChildView: remainingNodeToChildView,
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            nodeIds: nodeIds.filter((nid) => nid !== id),
-            edgeIds: edgeIds.filter((eid) => !removedEdgeIds.has(eid)),
+            membership: updatedMembership,
             layout: remainingLayout,
             groupState: remainingGroupState,
           },
@@ -261,7 +443,19 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[state.activeViewId];
       if (!view) return state;
-      const edgeIds = Array.isArray(view.edgeIds) ? view.edgeIds : [];
+
+      // For manual-mode views, add edge to membership.edgeIds
+      let updatedMembership: ViewMembership = view.membership;
+      if (view.membership.mode === 'manual') {
+        const currentEdgeIds = view.membership.edgeIds ?? [];
+        if (!currentEdgeIds.includes(edge.id)) {
+          updatedMembership = {
+            ...view.membership,
+            edgeIds: [...currentEdgeIds, edge.id],
+          };
+        }
+      }
+      // For derived/mixed: edges are computed by resolver — don't touch membership
 
       return {
         edges: { ...state.edges, [edge.id]: edge },
@@ -269,7 +463,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            edgeIds: edgeIds.includes(edge.id) ? edgeIds : [...edgeIds, edge.id],
+            membership: updatedMembership,
           },
         },
       };
@@ -281,13 +475,21 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[state.activeViewId];
       if (!view) return { edges: remainingEdges };
 
+      let updatedMembership: ViewMembership = view.membership;
+      if (view.membership.mode === 'manual') {
+        updatedMembership = {
+          ...view.membership,
+          edgeIds: (view.membership.edgeIds ?? []).filter((eid) => eid !== id),
+        };
+      }
+
       return {
         edges: remainingEdges,
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            edgeIds: (Array.isArray(view.edgeIds) ? view.edgeIds : []).filter((eid) => eid !== id),
+            membership: updatedMembership,
           },
         },
       };
@@ -310,7 +512,18 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[state.activeViewId];
       if (!view) return state;
-      const nodeIds = Array.isArray(view.nodeIds) ? view.nodeIds : [];
+
+      // Sticky notes use membership.nodeIds for manual views (they are visible in all views by default)
+      let updatedMembership: ViewMembership = view.membership;
+      if (view.membership.mode === 'manual') {
+        const currentNodeIds = view.membership.nodeIds ?? [];
+        if (!currentNodeIds.includes(note.id)) {
+          updatedMembership = {
+            ...view.membership,
+            nodeIds: [...currentNodeIds, note.id],
+          };
+        }
+      }
 
       return {
         stickyNotes: { ...state.stickyNotes, [note.id]: note },
@@ -318,7 +531,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            nodeIds: nodeIds.includes(note.id) ? nodeIds : [...nodeIds, note.id],
+            membership: updatedMembership,
             layout: { ...view.layout, [note.id]: position },
           },
         },
@@ -332,13 +545,22 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       if (!view) return { stickyNotes: remaining };
 
       const { [id]: _layoutRemoved, ...remainingLayout } = view.layout;
+
+      let updatedMembership: ViewMembership = view.membership;
+      if (view.membership.mode === 'manual') {
+        updatedMembership = {
+          ...view.membership,
+          nodeIds: (view.membership.nodeIds ?? []).filter((nid) => nid !== id),
+        };
+      }
+
       return {
         stickyNotes: remaining,
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            nodeIds: (Array.isArray(view.nodeIds) ? view.nodeIds : []).filter((nid) => nid !== id),
+            membership: updatedMembership,
             layout: remainingLayout,
           },
         },
@@ -605,12 +827,25 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
           ? data.activeViewId
           : Object.keys(normalizedViews)[0];
 
+      // Import alias: JSON `config` → store `viewConfig`
+      const viewConfig: WorkflowViewConfig =
+        data.config && typeof data.config === 'object'
+          ? { ...DEFAULT_VIEW_CONFIG, ...data.config }
+          : { ...DEFAULT_VIEW_CONFIG };
+
+      const nodeToChildView: Record<string, string> =
+        data.nodeToChildView && typeof data.nodeToChildView === 'object'
+          ? { ...data.nodeToChildView }
+          : {};
+
       return {
         nodes,
         edges,
         stickyNotes,
         views: normalizedViews,
         activeViewId,
+        viewConfig,
+        nodeToChildView,
       };
     }),
 
@@ -618,6 +853,9 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     const state = get();
     return {
       version: 2,
+      // Export alias: store `viewConfig` → JSON `config`
+      config: { ...state.viewConfig },
+      nodeToChildView: { ...state.nodeToChildView },
       nodes: { ...state.nodes },
       edges: { ...state.edges },
       stickyNotes: { ...state.stickyNotes },
@@ -635,6 +873,315 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
         stickyNotes: { ...empty.stickyNotes },
         views: { ...empty.views },
         activeViewId: empty.activeViewId,
+        viewConfig: { ...DEFAULT_VIEW_CONFIG },
+        nodeToChildView: {},
+        // Also clear history on model reset
+        history: [],
+        historyIndex: -1,
+      };
+    }),
+
+  // ========================================================================
+  // Session-only History Actions (never persisted)
+  // ========================================================================
+
+  saveHistoryEntry: (entry) =>
+    set((state) => {
+      // Truncate redo branch at current historyIndex
+      const base = state.history.slice(0, state.historyIndex + 1);
+      const newHistory = [...base, entry];
+
+      if (newHistory.length > state.maxHistorySize) {
+        // Drop the oldest entry to stay within budget.
+        // After shift the new entry lands at maxHistorySize - 1.
+        newHistory.shift();
+        return { history: newHistory, historyIndex: state.maxHistorySize - 1 };
+      }
+
+      return { history: newHistory, historyIndex: newHistory.length - 1 };
+    }),
+
+  applyHistoryEntry: (index) => {
+    const state = get();
+    const entry = state.history[index];
+    if (!entry) return;
+    const { snapshot } = entry;
+    // Restore model data from the snapshot — do NOT touch history[] or
+    // maxHistorySize. historyIndex is moved to `index` atomically.
+    set({
+      nodes: { ...snapshot.nodes },
+      edges: { ...snapshot.edges },
+      stickyNotes: { ...snapshot.stickyNotes },
+      views: { ...snapshot.views },
+      activeViewId: entry.activeViewId,
+      viewConfig: { ...snapshot.config },
+      nodeToChildView: { ...snapshot.nodeToChildView },
+      historyIndex: index,
+    });
+  },
+
+  historyCanUndo: () => get().historyIndex > 0,
+
+  historyCanRedo: () => {
+    const { historyIndex, history } = get();
+    return historyIndex < history.length - 1;
+  },
+
+  clearHistory: () => set({ history: [], historyIndex: -1 }),
+
+  // ========================================================================
+  // View Navigation Actions
+  // ========================================================================
+
+  createRootContextView: () =>
+    set((state) => {
+      const viewId = DEFAULT_VIEW_ID;
+      const rootView: ViewDefinition = {
+        id: viewId,
+        name: 'Context View',
+        kind: 'context',
+        parentViewId: null,
+        scopeNodeId: null,
+        membership: { mode: state.viewConfig.defaultMode },
+        layout: {},
+        groupState: {},
+        meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+      };
+      // Only create if not already present
+      if (state.views[viewId]) return state;
+      return {
+        views: { ...state.views, [viewId]: rootView },
+        activeViewId: viewId,
+      };
+    }),
+
+  createChildViewForNode: (nodeId) => {
+    const state = get();
+    const node = state.nodes[nodeId];
+    if (!node) return undefined;
+
+    const childKind = inferChildViewKind(node);
+    if (!childKind) return undefined; // non-drillable (person)
+
+    // Already has a child view
+    if (state.nodeToChildView[nodeId]) return state.nodeToChildView[nodeId];
+
+    const childViewId = generateViewId();
+    const kindLabels: Record<string, string> = { app: 'App View', component: 'Component View' };
+    const childView: ViewDefinition = {
+      id: childViewId,
+      name: `${node.data?.label ?? 'Node'} — ${kindLabels[childKind] ?? childKind}`,
+      kind: childKind,
+      parentViewId: state.activeViewId,
+      scopeNodeId: nodeId,
+      membership: { mode: state.viewConfig.defaultMode },
+      // Seed the scope node as a group at a predictable position so the child view
+      // opens with a visible scope group already placed on the canvas.
+      layout: { [nodeId]: { x: 50, y: 50, width: 700, height: 450 } },
+      groupState: {},
+      meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
+    };
+
+    set({
+      views: { ...state.views, [childViewId]: childView },
+      nodeToChildView: { ...state.nodeToChildView, [nodeId]: childViewId },
+    });
+
+    return childViewId;
+  },
+
+  openChildView: (nodeId) => {
+    const state = get();
+    const existing = state.nodeToChildView[nodeId];
+    if (existing && state.views[existing]) {
+      // If the user previously deleted the scope group, re-seed its layout entry.
+      const existingView = state.views[existing];
+      const scopeId = existingView.scopeNodeId;
+      if (scopeId && !existingView.layout[scopeId]) {
+        set((s) => {
+          const v = s.views[existing];
+          if (!v) return s;
+          return {
+            views: {
+              ...s.views,
+              [existing]: {
+                ...v,
+                layout: { ...v.layout, [scopeId]: { x: 50, y: 50, width: 700, height: 450 } },
+              },
+            },
+          };
+        });
+      }
+      set({ activeViewId: existing });
+      return existing;
+    }
+    // Create and open
+    const newViewId = get().createChildViewForNode(nodeId);
+    if (newViewId) {
+      set({ activeViewId: newViewId });
+    }
+    return newViewId;
+  },
+
+  setActiveView: (viewId) =>
+    set((state) => {
+      if (!state.views[viewId]) return state;
+      return { activeViewId: viewId };
+    }),
+
+  renameView: (viewId, name) =>
+    set((state) => {
+      const view = state.views[viewId];
+      if (!view) return state;
+      return {
+        views: {
+          ...state.views,
+          [viewId]: { ...view, name },
+        },
+      };
+    }),
+
+  deleteView: (viewId) =>
+    set((state) => {
+      // Collect all descendant view IDs to cascade-delete
+      const toDelete = new Set<string>();
+      const queue = [viewId];
+      while (queue.length > 0) {
+        const id = queue.shift()!;
+        toDelete.add(id);
+        // Find child views of this view
+        for (const [vId, view] of Object.entries(state.views)) {
+          if (view.parentViewId === id) queue.push(vId);
+        }
+      }
+
+      const remainingViews: Record<string, ViewDefinition> = {};
+      for (const [vId, view] of Object.entries(state.views)) {
+        if (!toDelete.has(vId)) remainingViews[vId] = view;
+      }
+
+      // Remove nodeToChildView entries pointing to deleted views
+      const remainingNodeToChildView: Record<string, string> = {};
+      for (const [nId, vId] of Object.entries(state.nodeToChildView)) {
+        if (!toDelete.has(vId)) remainingNodeToChildView[nId] = vId;
+      }
+
+      // Determine new activeViewId
+      let newActiveViewId = state.activeViewId;
+      if (toDelete.has(state.activeViewId)) {
+        const remaining = Object.keys(remainingViews);
+        newActiveViewId = remaining[0] ?? DEFAULT_VIEW_ID;
+      }
+
+      return {
+        views: remainingViews,
+        nodeToChildView: remainingNodeToChildView,
+        activeViewId: newActiveViewId,
+      };
+    }),
+
+  setProjectViewMode: (mode) =>
+    set((state) => ({
+      viewConfig: { ...state.viewConfig, defaultMode: mode },
+    })),
+
+  setIncludeContextNeighbors: (enabled) =>
+    set((state) => ({
+      viewConfig: { ...state.viewConfig, includeContextNeighbors: enabled },
+    })),
+
+  setDerivedOverrides: (viewId, overrides) =>
+    set((state) => {
+      const view = state.views[viewId];
+      if (!view) return state;
+      const m = view.membership;
+      if (m.mode !== 'derived' && m.mode !== 'mixed') return state;
+
+      const updatedMembership: ViewMembership =
+        m.mode === 'derived'
+          ? { ...m, overrides: { ...m.overrides, ...overrides } }
+          : { ...m, overrides: { ...m.overrides, ...overrides } };
+
+      return {
+        views: {
+          ...state.views,
+          [viewId]: { ...view, membership: updatedMembership },
+        },
+      };
+    }),
+
+  hideNodesFromActiveView: (nodeIds) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view || nodeIds.length === 0) return state;
+
+      const hideSet = new Set(nodeIds);
+      const m = view.membership;
+
+      if (m.mode === 'manual') {
+        // Remove from nodeIds list
+        const filteredNodeIds = (m.nodeIds ?? []).filter((id) => !hideSet.has(id));
+
+        // Remove edges where either endpoint is a hidden node
+        const filteredEdgeIds = (m.edgeIds ?? []).filter((eid) => {
+          const edge = state.edges[eid];
+          if (!edge) return false;
+          return !hideSet.has(edge.source.nodeId) && !hideSet.has(edge.dest.nodeId);
+        });
+
+        // Remove layout entries for hidden nodes
+        const updatedLayout = { ...view.layout };
+        for (const id of nodeIds) {
+          delete updatedLayout[id];
+        }
+
+        return {
+          views: {
+            ...state.views,
+            [state.activeViewId]: {
+              ...view,
+              layout: updatedLayout,
+              membership: {
+                ...m,
+                nodeIds: filteredNodeIds,
+                edgeIds: filteredEdgeIds,
+              },
+            },
+          },
+        };
+      }
+
+      if (m.mode === 'derived' || m.mode === 'mixed') {
+        const existingRemove = m.overrides?.removeNodeIds ?? [];
+        const mergedRemove = Array.from(new Set([...existingRemove, ...nodeIds]));
+        return {
+          views: {
+            ...state.views,
+            [state.activeViewId]: {
+              ...view,
+              membership: {
+                ...m,
+                overrides: { ...m.overrides, removeNodeIds: mergedRemove },
+              },
+            },
+          },
+        };
+      }
+
+      return state;
+    }),
+
+  removeNodeFromLayout: (nodeId) =>
+    set((state) => {
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      const updatedLayout = { ...view.layout };
+      delete updatedLayout[nodeId];
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: { ...view, layout: updatedLayout },
+        },
       };
     }),
 
@@ -703,3 +1250,52 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     return ancestors;
   },
 }));
+
+// ============================================================================
+// Standalone utilities (not part of the store)
+// ============================================================================
+
+/**
+ * Returns true if `nodeId` exists in any view OTHER than `activeViewId`.
+ *
+ * A node is considered "in" a view when:
+ *   - The view has a layout entry for that node (it was positioned there), OR
+ *   - The view is a manual-membership view and the node is in `membership.nodeIds`.
+ *
+ * This is intentionally lightweight — it avoids re-running the derivation resolver.
+ */
+export function nodeExistsInOtherViews(
+  nodeId: string,
+  activeViewId: string,
+  views: Record<string, ViewDefinition>,
+): boolean {
+  for (const [viewId, view] of Object.entries(views)) {
+    if (viewId === activeViewId) continue;
+    if (view.layout[nodeId]) return true;
+    if (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(nodeId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns the number of views (excluding `activeViewId`) that contain `nodeId`.
+ */
+export function otherViewCountForNode(
+  nodeId: string,
+  activeViewId: string,
+  views: Record<string, ViewDefinition>,
+): number {
+  let count = 0;
+  for (const [viewId, view] of Object.entries(views)) {
+    if (viewId === activeViewId) continue;
+    if (
+      view.layout[nodeId] ||
+      (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(nodeId))
+    ) {
+      count++;
+    }
+  }
+  return count;
+}
