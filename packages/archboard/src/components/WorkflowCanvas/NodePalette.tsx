@@ -12,8 +12,6 @@ interface NodePaletteProps {
   onNodeDragStart: (event: React.DragEvent, nodeType: NodeType) => void;
   /** Handler for when a node is selected (clicked) from the palette */
   onNodeSelect?: (nodeType: NodeType) => void;
-  /** Whether the palette is in edge insertion mode (disables drag-and-drop) */
-  isEdgeInsertionMode?: boolean;
   /** Additional CSS classes to apply to the palette container */
   className?: string;
   /** Whether the palette is visible */
@@ -297,7 +295,6 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
 const NodePalette: React.FC<NodePaletteProps> = ({
   onNodeDragStart,
   onNodeSelect,
-  isEdgeInsertionMode = false,
   className = '',
   isOpen = true,
   activeViewKind = 'context',
@@ -427,7 +424,7 @@ const NodePalette: React.FC<NodePaletteProps> = ({
               className={STYLES.item}
               role="menuitem"
               tabIndex={0}
-              draggable={!isEdgeInsertionMode}
+              draggable={true}
               onDragStart={(event) => onNodeDragStart(event, nodeType)}
               onClick={() => onNodeSelect?.(nodeType)}
               onKeyDown={(event) => handleKeyDown(event, nodeType)}

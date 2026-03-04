@@ -87,7 +87,7 @@ interface WorkflowState {
   // ReactFlow change handlers (single source of truth)
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
-  onConnect: (connection: Connection) => void;
+  onConnect: (connection: Connection) => string | null;
   setPendingEdgeLabelEditId: (edgeId: string | null) => void;
   
   // Grouping actions
@@ -256,7 +256,7 @@ function appNodeToStickyNote(node: AppNode): StickyNote {
 }
 
 /** Convert a ReactFlow AppEdge to a ModelEdge. */
-function appEdgeToModelEdge(edge: AppEdge): ModelEdge {
+export function appEdgeToModelEdge(edge: AppEdge): ModelEdge {
   return {
     id: edge.id,
     source: { nodeId: edge.source, handle: edge.sourceHandle || undefined },
@@ -1078,17 +1078,25 @@ removeNode: (id) => {
     
     const nextEdges = rfAddEdge(newEdge, state.edges);
     const wasAdded = nextEdges.length > state.edges.length;
-    set({
-      edges: nextEdges,
-      isDirty: true,
-      pendingEdgeLabelEditId: wasAdded ? newEdge.id : state.pendingEdgeLabelEditId,
-    });
-    // Sync to model store
     if (wasAdded) {
+      set({
+        edges: nextEdges,
+        isDirty: true,
+        pendingEdgeLabelEditId: newEdge.id,
+      });
+      // Sync to model store
       useModelStore.getState().addModelEdge(appEdgeToModelEdge(newEdge as AppEdge));
+      // EXCEPTION: Store-managed history for edge connection (see History Convention above)
+      get().saveToHistory();
+      return newEdge.id;
+    } else {
+      // Duplicate/invalid connection — update pending edit state only if not already set
+      set({
+        edges: nextEdges,
+        pendingEdgeLabelEditId: wasAdded ? newEdge.id : state.pendingEdgeLabelEditId,
+      });
+      return null;
     }
-    // EXCEPTION: Store-managed history for edge connection (see History Convention above)
-    get().saveToHistory();
   },
   setPendingEdgeLabelEditId: (edgeId: string | null) => set({ pendingEdgeLabelEditId: edgeId }),
 

@@ -43,6 +43,12 @@ export interface WorkflowNodeData {
    *  Set at creation time in scoped views (app/component). Used by the resolver
    *  to determine scope ancestry. Separate from `parentId` which is visual group nesting. */
   c4ParentId?: string;
+  // Side panel fields
+  scope?: 'external' | 'internal';
+  status?: StatusType;
+  tags?: string[];
+  technologies?: string[];
+  links?: Array<{ url: string; label?: string }>;
   // Sticky note specific data
   text?: string;
   color?: string;
@@ -172,6 +178,11 @@ export interface ClipboardData {
 // ============================================================================
 
 /**
+ * Status type for nodes and edges.
+ */
+export type StatusType = 'live' | 'future' | 'deprecated' | 'removed';
+
+/**
  * Canonical model node — global, never mutated by view changes (collapse/expand).
  * Position is NOT stored here — it lives in ViewDefinition.layout.
  */
@@ -205,6 +216,12 @@ export interface ModelEdge {
   source: EdgeEndpoint;
   dest: EdgeEndpoint;
   direction?: 'outgoing' | 'bidirectional' | 'none';
+  // Side panel fields
+  via?: string;
+  status?: StatusType;
+  tags?: string[];
+  technologies?: string[];
+  links?: Array<{ url: string; label?: string }>;
 }
 
 /**
