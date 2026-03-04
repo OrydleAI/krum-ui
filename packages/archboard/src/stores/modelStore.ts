@@ -53,6 +53,7 @@ import { createEmptyWorkflow, DEFAULT_VIEW_CONFIG } from '../utils/modelMigratio
 import {
   expandGroupBoundaries,
   shrinkGroupBoundaries,
+  getAllowedNodeTypesForView,
 } from './viewDerived';
 
 // ============================================================================
@@ -886,6 +887,40 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
         data.nodeToChildView && typeof data.nodeToChildView === 'object'
           ? { ...data.nodeToChildView }
           : {};
+
+      // c4ParentId repair pass: for scoped views (app/component), ensure every node that
+      // appears in the view's layout has top-level c4ParentId set for the ancestry resolver.
+      //
+      // Two cases handled:
+      //   1. data.c4ParentId is set but top-level c4ParentId is missing (e.g. after backend
+      //      normalization stripped it): promote data.c4ParentId → top-level.
+      //   2. Neither top-level nor data.c4ParentId is set (legacy export or node created before
+      //      c4ParentId was introduced): assign scopeNodeId as the c4ParentId.
+      //
+      // Guards: skip the scope node itself; skip nodes whose c4Type is not in the allowed
+      // set for the view kind (e.g. context actors added via addNodeIds override).
+      for (const view of Object.values(normalizedViews)) {
+        if (view.scopeNodeId && (view.kind === 'app' || view.kind === 'component')) {
+          const allowedC4Types = new Set(getAllowedNodeTypesForView(view.kind));
+          for (const nodeId of Object.keys(view.layout)) {
+            if (nodeId === view.scopeNodeId) continue; // never touch the scope node itself
+            const node = nodes[nodeId];
+            if (!node) continue;
+            // Case 1: top-level c4ParentId missing but data.c4ParentId is set — promote it.
+            const dataC4ParentId = typeof node.data?.c4ParentId === 'string' ? node.data.c4ParentId : undefined;
+            if (!node.c4ParentId && dataC4ParentId) {
+              node.c4ParentId = dataC4ParentId;
+              continue;
+            }
+            // Case 2: completely missing — assign scopeNodeId, but only for primary child types.
+            if (node.c4ParentId) continue; // already has it — do not overwrite
+            const c4Type = node.data?.c4Type as string | undefined;
+            if (!c4Type || !allowedC4Types.has(c4Type)) continue; // only repair primary child types
+            node.c4ParentId = view.scopeNodeId;
+            node.data = { ...node.data, c4ParentId: view.scopeNodeId };
+          }
+        }
+      }
 
       return {
         nodes,
