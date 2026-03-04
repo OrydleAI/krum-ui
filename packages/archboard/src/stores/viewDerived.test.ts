@@ -13,6 +13,7 @@ function makeView(overrides: Partial<ViewDefinition> = {}): ViewDefinition {
     name: 'Main',
     nodeIds: [],
     edgeIds: [],
+    stickyNotes: {},
     layout: {},
     groupState: {},
     scopeNodeId: null,
@@ -105,7 +106,7 @@ describe('viewDerived', () => {
       },
     });
 
-    const derivedNodes = deriveReactFlowNodes(nodes, {}, view);
+    const derivedNodes = deriveReactFlowNodes(nodes, view);
     const ids = derivedNodes.map((n) => n.id);
 
     expect(ids).toContain('group1');

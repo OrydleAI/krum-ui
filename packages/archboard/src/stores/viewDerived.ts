@@ -39,6 +39,8 @@ import {
   DEFAULT_NODE_HEIGHT,
   DEFAULT_GROUP_WIDTH,
   DEFAULT_GROUP_HEIGHT,
+  DEFAULT_STICKY_NOTE_WIDTH,
+  DEFAULT_STICKY_NOTE_HEIGHT,
   GROUP_PADDING,
 } from '../constants/canvas';
 import { GRID_SIZE } from '../utils/grid';
@@ -243,20 +245,23 @@ export function deriveReactFlowNodes(
     }
   }
 
-  // Add sticky notes as nodes
-  for (const [noteId, note] of Object.entries(modelStickyNotes)) {
+  // Add sticky notes as non-connectable annotation nodes
+  for (const [noteId, note] of Object.entries(view.stickyNotes ?? {})) {
     const layoutEntry = view.layout[noteId] ?? { x: 0, y: 0 };
     const position = { x: layoutEntry.x, y: layoutEntry.y };
     nodes.push({
       id: noteId,
       type: 'sticky-note' as WorkflowNodeType,
       position,
+      connectable: false,   // sticky notes are annotations — no edges allowed
       data: {
         label: '',
         text: note.text,
         color: note.color,
-        width: typeof layoutEntry.width === 'number' ? layoutEntry.width : note.width,
-        height: typeof layoutEntry.height === 'number' ? layoutEntry.height : note.height,
+        width:
+          typeof layoutEntry.width === 'number' ? layoutEntry.width : DEFAULT_STICKY_NOTE_WIDTH,
+        height:
+          typeof layoutEntry.height === 'number' ? layoutEntry.height : DEFAULT_STICKY_NOTE_HEIGHT,
       },
     });
   }
@@ -421,11 +426,10 @@ export interface DerivedReactFlowData {
 export function deriveReactFlowData(
   modelNodes: Record<string, ModelNode>,
   modelEdges: Record<string, ModelEdge>,
-  modelStickyNotes: Record<string, ModelStickyNote>,
   view: ViewDefinition
 ): DerivedReactFlowData {
   return {
-    nodes: deriveReactFlowNodes(modelNodes, modelStickyNotes, view),
+    nodes: deriveReactFlowNodes(modelNodes, {}, view),
     edges: deriveReactFlowEdges(modelNodes, modelEdges, view),
   };
 }
@@ -454,8 +458,8 @@ export function getModelNodeDimensions(
   }
   if (node.type === 'sticky-note') {
     return {
-      width: (node.data?.width as number) ?? DEFAULT_NODE_WIDTH,
-      height: (node.data?.height as number) ?? DEFAULT_NODE_HEIGHT,
+      width: (node.data?.width as number) ?? DEFAULT_STICKY_NOTE_WIDTH,
+      height: (node.data?.height as number) ?? DEFAULT_STICKY_NOTE_HEIGHT,
     };
   }
   return {

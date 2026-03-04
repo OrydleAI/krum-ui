@@ -208,15 +208,13 @@ export interface ModelEdge {
 }
 
 /**
- * Sticky note in the model — identity + content only, no position.
+ * Sticky note content stored per view (not reusable across views).
  * Position lives in ViewDefinition.layout (keyed by sticky note ID).
  */
-export interface ModelStickyNote {
+export interface ViewStickyNote {
   id: string;
   text: string;
   color?: string;
-  width?: number;
-  height?: number;
 }
 
 // ============================================================================
@@ -285,6 +283,12 @@ export interface WorkflowViewConfig {
 }
 
 /**
+ * Backward-compat alias for older code paths.
+ * Sticky notes are now view-scoped (ViewDefinition.stickyNotes).
+ */
+export type ModelStickyNote = ViewStickyNote;
+
+/**
  * Per-view definition: layout positions, group collapse state, canvas meta.
  * Multiple views can reference the same model nodes/edges.
  */
@@ -302,6 +306,8 @@ export interface ViewDefinition {
    * Legacy payloads with top-level nodeIds/edgeIds are normalized into { mode: 'manual', nodeIds, edgeIds }.
    */
   membership: ViewMembership;
+  /** Sticky notes local to this view */
+  stickyNotes?: Record<string, ViewStickyNote>;
   /** nodeId/stickyNoteId → position in this view */
   layout: Record<string, WorkflowLayoutEntry>;
   /** groupId → collapse state in this view */
@@ -328,7 +334,8 @@ export interface WorkflowJSON {
   nodeToChildView: Record<string, string>;
   nodes: Record<string, ModelNode>;
   edges: Record<string, ModelEdge>;
-  stickyNotes: Record<string, ModelStickyNote>;
+  /** Legacy compatibility only. New payloads persist sticky notes inside each view. */
+  stickyNotes: Record<string, ViewStickyNote>;
   views: Record<string, ViewDefinition>;
   activeViewId: string;
 }
@@ -339,7 +346,7 @@ export interface WorkflowJSON {
 export interface ModelClipboardData {
   nodes: Record<string, ModelNode>;
   edges: Record<string, ModelEdge>;
-  stickyNotes: Record<string, ModelStickyNote>;
+  stickyNotes: Record<string, ViewStickyNote>;
   /** Relative positions for pasting with offset */
   layout: Record<string, WorkflowLayoutEntry>;
 }

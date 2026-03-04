@@ -29,25 +29,28 @@ export const createStickyNoteActions = (set: any, get: any): StickyNoteActionsIn
 
     notes.forEach((note) => {
       const position = note.position || { x: 0, y: 0 };
+      const layoutEntry = {
+        x: position.x,
+        y: position.y,
+        ...(typeof note.width === 'number' ? { width: note.width } : {}),
+        ...(typeof note.height === 'number' ? { height: note.height } : {}),
+      };
       if (existingIds.has(note.id)) {
         model.updateModelStickyNote(note.id, {
           text: note.text,
           color: note.color,
-          width: note.width,
-          height: note.height,
         });
-        model.updateNodePosition(note.id, position);
+        model.updateNodePosition(note.id, layoutEntry);
       } else {
         model.addModelStickyNote(
           {
             id: note.id,
             text: note.text,
             color: note.color,
-            width: note.width,
-            height: note.height,
           },
           position
         );
+        model.updateNodePosition(note.id, layoutEntry);
       }
     });
 
@@ -64,11 +67,15 @@ export const createStickyNoteActions = (set: any, get: any): StickyNoteActionsIn
         id: note.id,
         text: note.text,
         color: note.color,
-        width: note.width,
-        height: note.height,
       },
       position
     );
+    useModelStore.getState().updateNodePosition(note.id, {
+      x: position.x,
+      y: position.y,
+      ...(typeof note.width === 'number' ? { width: note.width } : {}),
+      ...(typeof note.height === 'number' ? { height: note.height } : {}),
+    });
     set((state: any) => ({
       stickyNotes: [...state.stickyNotes, note],
       isDirty: true
@@ -85,14 +92,29 @@ export const createStickyNoteActions = (set: any, get: any): StickyNoteActionsIn
   
   updateStickyNote: (id: string, updates: Partial<StickyNote>) => {
     const model = useModelStore.getState();
+    const existingNote = (get().stickyNotes as StickyNote[]).find((note) => note.id === id);
     model.updateModelStickyNote(id, {
       ...(updates.text !== undefined ? { text: updates.text } : {}),
       ...(updates.color !== undefined ? { color: updates.color } : {}),
-      ...(updates.width !== undefined ? { width: updates.width } : {}),
-      ...(updates.height !== undefined ? { height: updates.height } : {}),
     });
-    if (updates.position) {
-      model.updateNodePosition(id, updates.position);
+    if (updates.position || updates.width !== undefined || updates.height !== undefined) {
+      const position = updates.position ?? existingNote?.position;
+      if (position) {
+        model.updateNodePosition(id, {
+          x: position.x,
+          y: position.y,
+          ...(updates.width !== undefined
+            ? { width: updates.width }
+            : typeof existingNote?.width === 'number'
+              ? { width: existingNote.width }
+              : {}),
+          ...(updates.height !== undefined
+            ? { height: updates.height }
+            : typeof existingNote?.height === 'number'
+              ? { height: existingNote.height }
+              : {}),
+        });
+      }
     }
 
     set((state: any) => ({

@@ -108,7 +108,8 @@ function generateViewId(): string {
 function ensureViewDefinition(
   view: (Partial<ViewDefinition> & { nodeIds?: string[]; edgeIds?: string[] }) | undefined,
   _allNodeIds: string[],
-  _allEdgeIds: string[]
+  _allEdgeIds: string[],
+  legacyStickyNotes: Record<string, ModelStickyNote> = {}
 ): ViewDefinition {
   const defaultView = emptyWorkflow.views[DEFAULT_VIEW_ID];
   const layout = view?.layout && typeof view.layout === 'object' ? view.layout : {};
@@ -126,6 +127,30 @@ function ensureViewDefinition(
     membership = { mode: 'derived' };
   }
 
+  // Build stickyNotes from view.stickyNotes, fallback to legacyStickyNotes
+  const rawStickyNotes = view?.stickyNotes && typeof view.stickyNotes === 'object' ? view.stickyNotes : {};
+  const stickyNotes: Record<string, ModelStickyNote> = {};
+  for (const [noteId, rawNote] of Object.entries(rawStickyNotes)) {
+    if (!noteId || typeof rawNote !== 'object' || rawNote === null) continue;
+    const typedNote = rawNote as Partial<ModelStickyNote>;
+    stickyNotes[noteId] = {
+      id: typeof typedNote.id === 'string' ? typedNote.id : noteId,
+      text: typeof typedNote.text === 'string' ? typedNote.text : '',
+      ...(typeof typedNote.color === 'string' ? { color: typedNote.color } : {}),
+    };
+  }
+  // Legacy fallback: hydrate from deprecated top-level stickyNotes if view has layout entry
+  if (Object.keys(stickyNotes).length === 0) {
+    for (const [noteId, note] of Object.entries(legacyStickyNotes)) {
+      if (!layout[noteId]) continue;
+      stickyNotes[noteId] = {
+        id: noteId,
+        text: typeof note.text === 'string' ? note.text : '',
+        ...(typeof note.color === 'string' ? { color: note.color } : {}),
+      };
+    }
+  }
+
   return {
     id: view?.id || defaultView.id,
     name: view?.name || defaultView.name,
@@ -133,6 +158,7 @@ function ensureViewDefinition(
     parentViewId: view?.parentViewId ?? defaultView.parentViewId,
     scopeNodeId: view?.scopeNodeId ?? defaultView.scopeNodeId,
     membership,
+    stickyNotes,
     layout,
     groupState,
     meta: {
@@ -157,7 +183,6 @@ export interface ModelStoreState {
   // === Canonical model (never changes on view switch) ===
   nodes: Record<string, ModelNode>;
   edges: Record<string, ModelEdge>;
-  stickyNotes: Record<string, ModelStickyNote>;
 
   // === Views ===
   views: Record<string, ViewDefinition>;
@@ -179,7 +204,7 @@ export interface ModelStoreState {
   updateModelEdge: (id: string, updates: Partial<ModelEdge>) => void;
 
   // === Sticky note mutations ===
-  addModelStickyNote: (note: ModelStickyNote, position: WorkflowPosition) => void;
+  addModelStickyNote: (note: ModelStickyNote, position: WorkflowLayoutEntry) => void;
   removeModelStickyNote: (id: string) => void;
   updateModelStickyNote: (id: string, updates: Partial<ModelStickyNote>) => void;
 
@@ -315,7 +340,6 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
   // --- Initial state ---
   nodes: { ...emptyWorkflow.nodes },
   edges: { ...emptyWorkflow.edges },
-  stickyNotes: { ...emptyWorkflow.stickyNotes },
   views: { ...emptyWorkflow.views },
   activeViewId: emptyWorkflow.activeViewId,
   viewConfig: { ...DEFAULT_VIEW_CONFIG },
@@ -512,26 +536,18 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[state.activeViewId];
       if (!view) return state;
-
-      // Sticky notes use membership.nodeIds for manual views (they are visible in all views by default)
-      let updatedMembership: ViewMembership = view.membership;
-      if (view.membership.mode === 'manual') {
-        const currentNodeIds = view.membership.nodeIds ?? [];
-        if (!currentNodeIds.includes(note.id)) {
-          updatedMembership = {
-            ...view.membership,
-            nodeIds: [...currentNodeIds, note.id],
-          };
-        }
-      }
+      const sanitizedNote: ModelStickyNote = {
+        id: note.id,
+        text: typeof note.text === 'string' ? note.text : '',
+        ...(typeof note.color === 'string' ? { color: note.color } : {}),
+      };
 
       return {
-        stickyNotes: { ...state.stickyNotes, [note.id]: note },
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            membership: updatedMembership,
+            stickyNotes: { ...(view.stickyNotes ?? {}), [note.id]: sanitizedNote },
             layout: { ...view.layout, [note.id]: position },
           },
         },
@@ -540,27 +556,17 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
 
   removeModelStickyNote: (id) =>
     set((state) => {
-      const { [id]: _removed, ...remaining } = state.stickyNotes;
       const view = state.views[state.activeViewId];
-      if (!view) return { stickyNotes: remaining };
+      if (!view) return state;
 
       const { [id]: _layoutRemoved, ...remainingLayout } = view.layout;
-
-      let updatedMembership: ViewMembership = view.membership;
-      if (view.membership.mode === 'manual') {
-        updatedMembership = {
-          ...view.membership,
-          nodeIds: (view.membership.nodeIds ?? []).filter((nid) => nid !== id),
-        };
-      }
-
+      const { [id]: _stickyRemoved, ...remainingStickyNotes } = view.stickyNotes ?? {};
       return {
-        stickyNotes: remaining,
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            membership: updatedMembership,
+            stickyNotes: remainingStickyNotes,
             layout: remainingLayout,
           },
         },
@@ -569,10 +575,27 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
 
   updateModelStickyNote: (id, updates) =>
     set((state) => {
-      const existing = state.stickyNotes[id];
+      const view = state.views[state.activeViewId];
+      if (!view) return state;
+      const existing = view.stickyNotes?.[id];
       if (!existing) return state;
+      const nextStickyNote: ModelStickyNote = {
+        id,
+        text: typeof updates.text === 'string' ? updates.text : existing.text,
+        ...(typeof updates.color === 'string'
+          ? { color: updates.color }
+          : typeof existing.color === 'string'
+            ? { color: existing.color }
+            : {}),
+      };
       return {
-        stickyNotes: { ...state.stickyNotes, [id]: { ...existing, ...updates, id } },
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            stickyNotes: { ...(view.stickyNotes ?? {}), [id]: nextStickyNote },
+          },
+        },
       };
     }),
 
@@ -802,10 +825,30 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
 
   importData: (data) =>
     set(() => {
-      const nodes = { ...data.nodes };
+      const nodes: Record<string, ModelNode> = {};
+      const extractedStickyNotes: Record<string, ModelStickyNote> = {};
+      const rawNodes = data.nodes && typeof data.nodes === 'object' ? data.nodes : {};
+      for (const [nodeId, node] of Object.entries(rawNodes)) {
+        if (node?.type === 'sticky-note') {
+          const nodeData =
+            node.data && typeof node.data === 'object'
+              ? (node.data as Record<string, unknown>)
+              : {};
+          extractedStickyNotes[nodeId] = {
+            id: nodeId,
+            text: typeof nodeData.text === 'string' ? nodeData.text : '',
+            ...(typeof nodeData.color === 'string' ? { color: nodeData.color } : {}),
+          };
+          continue;
+        }
+        nodes[nodeId] = node as ModelNode;
+      }
       const edges = { ...data.edges };
-      const stickyNotes = { ...data.stickyNotes };
-      const allNodeIds = [...Object.keys(nodes), ...Object.keys(stickyNotes)];
+      const legacyStickyNotes =
+        data.stickyNotes && typeof data.stickyNotes === 'object'
+          ? { ...data.stickyNotes, ...extractedStickyNotes }
+          : { ...extractedStickyNotes };
+      const allNodeIds = Object.keys(nodes);
       const allEdgeIds = Object.keys(edges);
 
       const rawViews = data.views && typeof data.views === 'object' ? data.views : {};
@@ -814,12 +857,18 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
         normalizedViews[viewId] = ensureViewDefinition(
           { ...(rawView as Partial<ViewDefinition>), id: viewId },
           allNodeIds,
-          allEdgeIds
+          allEdgeIds,
+          legacyStickyNotes
         );
       }
 
       if (Object.keys(normalizedViews).length === 0) {
-        normalizedViews[DEFAULT_VIEW_ID] = ensureViewDefinition(undefined, allNodeIds, allEdgeIds);
+        normalizedViews[DEFAULT_VIEW_ID] = ensureViewDefinition(
+          undefined,
+          allNodeIds,
+          allEdgeIds,
+          legacyStickyNotes
+        );
       }
 
       const activeViewId =
@@ -841,7 +890,6 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       return {
         nodes,
         edges,
-        stickyNotes,
         views: normalizedViews,
         activeViewId,
         viewConfig,
@@ -858,7 +906,8 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       nodeToChildView: { ...state.nodeToChildView },
       nodes: { ...state.nodes },
       edges: { ...state.edges },
-      stickyNotes: { ...state.stickyNotes },
+      // Keep legacy key empty for backward compatibility with older consumers.
+      stickyNotes: {},
       views: { ...state.views },
       activeViewId: state.activeViewId,
     };
@@ -870,7 +919,6 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       return {
         nodes: { ...empty.nodes },
         edges: { ...empty.edges },
-        stickyNotes: { ...empty.stickyNotes },
         views: { ...empty.views },
         activeViewId: empty.activeViewId,
         viewConfig: { ...DEFAULT_VIEW_CONFIG },
@@ -911,7 +959,6 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set({
       nodes: { ...snapshot.nodes },
       edges: { ...snapshot.edges },
-      stickyNotes: { ...snapshot.stickyNotes },
       views: { ...snapshot.views },
       activeViewId: entry.activeViewId,
       viewConfig: { ...snapshot.config },

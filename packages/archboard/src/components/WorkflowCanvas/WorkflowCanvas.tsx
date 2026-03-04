@@ -254,6 +254,13 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
 
     // Handle drag stop - check for node attachment to groups
     const handleNodeDragStop = useCallback((_: React.MouseEvent, node: Node) => {
+      // Sticky notes are pure annotations — they never attach to groups
+      if (node.type === 'sticky-note') {
+        setDraggedNodeId(null);
+        setPotentialAttachGroup(null);
+        return;
+      }
+
       // Node already has a parent - skip attachment detection entirely
       if (node.parentId) {
         setDraggedNodeId(null);
@@ -1322,11 +1329,12 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       if (selectedNodes.length === 1) {
         const selectedNode = selectedNodes[0];
         
-        // Only show attach toolbar for non-group, unparented nodes physically inside a group.
-        // Group-type nodes must NEVER be manually re-attached via this toolbar — doing so
-        // would make a group the parent of another group that is already its own ancestor,
+        // Only show attach toolbar for non-group, non-sticky-note, unparented nodes physically
+        // inside a group. Group-type nodes must NEVER be manually re-attached via this toolbar —
+        // doing so would make a group the parent of another group that is already its own ancestor,
         // creating a parentId cycle (A.parentId=B, B.parentId=A) and infinite recursion.
-        if (!selectedNode.parentId && selectedNode.type !== 'group') {
+        // Sticky notes are pure annotations — they must never be attached to groups.
+        if (!selectedNode.parentId && selectedNode.type !== 'group' && selectedNode.type !== 'sticky-note') {
           // Check if this node is positioned inside any group (excluding itself)
           const groupNodes = currentNodes.filter(n => n.type === 'group' && n.id !== selectedNode.id);
           let attachableGroup: string | null = null;

@@ -9,7 +9,7 @@ import type {
   ConnectionsMap,
   ModelEdge,
   ModelNode,
-  ModelStickyNote,
+  ViewStickyNote,
   StickyNote,
   ViewDefinition,
   ViewMembership,
@@ -92,18 +92,24 @@ function workflowNodeToModelNode(node: WorkflowNode): ModelNode {
 }
 
 /**
- * Convert a legacy StickyNote (with position) into a ModelStickyNote (no position).
- * Returns [model, position] so the caller can place position into the view layout.
+ * Convert a legacy StickyNote (with position) into a view-scoped sticky note.
+ * Returns [sticky, layoutEntry] so the caller can place size/position into view layout.
  */
-function stickyNoteToModel(note: StickyNote): [ModelStickyNote, WorkflowPosition] {
-  const model: ModelStickyNote = {
+function stickyNoteToViewSticky(note: StickyNote): [ViewStickyNote, WorkflowLayoutEntry] {
+  const sticky: ViewStickyNote = {
     id: note.id,
     text: note.text,
     color: note.color,
-    width: note.width,
-    height: note.height,
   };
-  return [model, { x: note.position.x, y: note.position.y }];
+  return [
+    sticky,
+    {
+      x: note.position.x,
+      y: note.position.y,
+      ...(typeof note.width === 'number' ? { width: note.width } : {}),
+      ...(typeof note.height === 'number' ? { height: note.height } : {}),
+    },
+  ];
 }
 
 /**
@@ -254,15 +260,13 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
     }
   }
 
-  // --- Sticky Notes ---
-  const modelStickyNotes: Record<string, ModelStickyNote> = {};
-  const stickyNoteIds: string[] = [];
+  // --- Sticky Notes (view-scoped) ---
+  const viewStickyNotes: Record<string, ViewStickyNote> = {};
   if (v1.stickyNotes) {
     for (const note of v1.stickyNotes) {
-      const [model, pos] = stickyNoteToModel(note);
-      modelStickyNotes[model.id] = model;
-      stickyNoteIds.push(model.id);
-      layout[model.id] = pos;
+      const [sticky, pos] = stickyNoteToViewSticky(note);
+      viewStickyNotes[sticky.id] = sticky;
+      layout[sticky.id] = pos;
     }
   }
 
@@ -273,7 +277,7 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
   // --- View ---
   const membership: ViewMembership = {
     mode: 'manual',
-    nodeIds: [...allNodeIds, ...stickyNoteIds],
+    nodeIds: allNodeIds,
     edgeIds: allEdgeIds,
   };
 
@@ -284,6 +288,7 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
     parentViewId: null,
     scopeNodeId: null,
     membership,
+    stickyNotes: viewStickyNotes,
     layout,
     groupState,
     meta: {
@@ -305,7 +310,8 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
     nodeToChildView: {},
     nodes: modelNodes,
     edges: modelEdges,
-    stickyNotes: modelStickyNotes,
+    // Legacy compatibility key; sticky notes now live under views[*].stickyNotes.
+    stickyNotes: {},
     views: { [DEFAULT_VIEW_ID]: view },
     activeViewId: DEFAULT_VIEW_ID,
   };
@@ -476,18 +482,23 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
     }
   }
 
-  // Convert sticky notes
+  // Convert sticky notes (view-scoped primary, legacy top-level fallback).
   const stickyNotes: StickyNote[] = [];
-  for (const [noteId, modelNote] of Object.entries(v2.stickyNotes)) {
-    const position = activeView.layout[noteId] ?? { x: 0, y: 0 };
-    stickyNotes.push({
+  const sourceStickyNotes =
+    Object.keys(activeView.stickyNotes || {}).length > 0
+      ? activeView.stickyNotes
+      : (v2.stickyNotes ?? {});
+  for (const [noteId, modelNote] of Object.entries(sourceStickyNotes)) {
+    const layoutEntry = activeView.layout[noteId] ?? { x: 0, y: 0 };
+    const stickyNote: StickyNote = {
       id: modelNote.id,
-      position,
+      position: { x: layoutEntry.x, y: layoutEntry.y },
       text: modelNote.text,
       color: modelNote.color,
-      width: modelNote.width,
-      height: modelNote.height,
-    });
+      ...(typeof layoutEntry.width === 'number' ? { width: layoutEntry.width } : {}),
+      ...(typeof layoutEntry.height === 'number' ? { height: layoutEntry.height } : {}),
+    };
+    stickyNotes.push(stickyNote);
   }
 
   const result: LegacyWorkflowJSON = {
@@ -537,6 +548,7 @@ export function createEmptyWorkflow(): WorkflowJSON {
         parentViewId: null,
         scopeNodeId: null,
         membership: { mode: 'derived' },
+        stickyNotes: {},
         layout: {},
         groupState: {},
         meta: {

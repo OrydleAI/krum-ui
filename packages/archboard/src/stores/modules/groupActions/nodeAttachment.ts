@@ -56,6 +56,12 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
 
       if (!node || !group || node.parentId === groupId) return state;
 
+      // Sticky notes are pure annotations — they must never be attached to groups
+      if (node.type === 'sticky-note') {
+        console.warn(`attachNodeToGroup: refused — sticky notes cannot be attached to groups (nodeId="${nodeId}")`);
+        return state;
+      }
+
       // CYCLE PREVENTION: walk groupId's ancestor chain — if we encounter nodeId,
       // attaching nodeId→groupId would create a parentId cycle (A.parent=B, B.parent=A).
       // This is the root cause of the "too much recursion" error.
