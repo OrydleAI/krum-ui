@@ -34,7 +34,6 @@ const baseEdgeProps: any = {
 
 function renderEdge(overrides: Record<string, unknown> = {}) {
   const onDeleteEdge = vi.fn();
-  const onOpenPalette = vi.fn();
   const onUpdateEdgeLabel = vi.fn();
   const onConsumePendingEdgeLabelEdit = vi.fn();
 
@@ -44,7 +43,6 @@ function renderEdge(overrides: Record<string, unknown> = {}) {
       <div data-id="node-b" />
       <EdgeContextProvider
         onDeleteEdge={onDeleteEdge}
-        onOpenPalette={onOpenPalette}
         onUpdateEdgeLabel={onUpdateEdgeLabel}
         pendingEdgeLabelEditId={null}
         onConsumePendingEdgeLabelEdit={onConsumePendingEdgeLabelEdit}
@@ -54,7 +52,7 @@ function renderEdge(overrides: Record<string, unknown> = {}) {
     </div>
   );
 
-  return { ...view, onDeleteEdge, onOpenPalette, onUpdateEdgeLabel, onConsumePendingEdgeLabelEdit };
+  return { ...view, onDeleteEdge, onUpdateEdgeLabel, onConsumePendingEdgeLabelEdit };
 }
 
 describe('WorkflowEdge labels', () => {
@@ -102,13 +100,13 @@ describe('WorkflowEdge labels', () => {
     expect(onUpdateEdgeLabel).toHaveBeenCalledWith('edge-1', 'API call');
   });
 
-  it('keeps edge action buttons rendered with label chip', () => {
+  it('does not render mid-edge action buttons (removed feature)', () => {
     renderEdge({ data: { edgeType: 'LR', label: 'Sends data to' } });
-    expect(screen.getByLabelText('Insert node between connected nodes')).toBeInTheDocument();
-    expect(screen.getByLabelText('Delete this connection')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Insert node between connected nodes')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Delete this connection')).not.toBeInTheDocument();
   });
 
-  it('shows label chip for tunneled edges but hides edge action buttons', () => {
+  it('shows label chip for tunneled edges without mid-edge action buttons', () => {
     renderEdge({ data: { edgeType: 'LR', label: 'Tunnel label', isTunneled: true } });
     expect(screen.getByText('Tunnel label')).toBeInTheDocument();
     expect(screen.queryByLabelText('Insert node between connected nodes')).not.toBeInTheDocument();
@@ -122,7 +120,6 @@ describe('WorkflowEdge labels', () => {
         <div data-id="node-b" />
         <EdgeContextProvider
           onDeleteEdge={vi.fn()}
-          onOpenPalette={vi.fn()}
           onUpdateEdgeLabel={vi.fn()}
           pendingEdgeLabelEditId="edge-1"
           onConsumePendingEdgeLabelEdit={vi.fn()}

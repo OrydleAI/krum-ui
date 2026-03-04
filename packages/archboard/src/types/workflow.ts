@@ -39,6 +39,12 @@ export interface WorkflowNodeData {
   metadata?: Record<string, unknown>; // e.g., runtime, language, repo path, codeTemplate
   icon?: string;
   description?: string;
+  // Side panel fields
+  scope?: 'external' | 'internal';
+  status?: StatusType;
+  tags?: string[];
+  technologies?: string[];
+  links?: Array<{ url: string; label?: string }>;
   // Sticky note specific data
   text?: string;
   color?: string;
@@ -168,6 +174,11 @@ export interface ClipboardData {
 // ============================================================================
 
 /**
+ * Status type for nodes and edges.
+ */
+export type StatusType = 'live' | 'future' | 'deprecated' | 'removed';
+
+/**
  * Canonical model node — global, never mutated by view changes (collapse/expand).
  * Position is NOT stored here — it lives in ViewDefinition.layout.
  */
@@ -196,6 +207,12 @@ export interface ModelEdge {
   source: EdgeEndpoint;
   dest: EdgeEndpoint;
   direction?: 'outgoing' | 'bidirectional' | 'none';
+  // Side panel fields
+  via?: string;
+  status?: StatusType;
+  tags?: string[];
+  technologies?: string[];
+  links?: Array<{ url: string; label?: string }>;
 }
 
 /**

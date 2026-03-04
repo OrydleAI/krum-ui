@@ -44,8 +44,6 @@ const WorkflowEdge = memo(function WorkflowEdge({
   
   // Get handlers from context (stable reference, prevents edge remounts)
   const {
-    onDeleteEdge,
-    onOpenPalette,
     onUpdateEdgeLabel,
     pendingEdgeLabelEditId,
     onConsumePendingEdgeLabelEdit,
@@ -67,17 +65,6 @@ const WorkflowEdge = memo(function WorkflowEdge({
     targetY,
     targetPosition,
   });
-
-  const handlePlusClick = useCallback((event: React.MouseEvent) => {
-    event.stopPropagation();
-    const position = { x: labelX, y: labelY };
-    onOpenPalette(id as string, position);
-  }, [id, labelX, labelY, onOpenPalette]);
-
-  const handleDeleteClick = useCallback((event: React.MouseEvent) => {
-    event.stopPropagation();
-    onDeleteEdge(id as string);
-  }, [id, onDeleteEdge]);
 
   const handleMouseEnter = useCallback(() => {
     setIsHovered(true);
@@ -279,63 +266,6 @@ const WorkflowEdge = memo(function WorkflowEdge({
           </div>
         )}
 
-        {/* Insert/Delete controls remain hidden on tunneled edges */}
-        {!isTunneled && (
-          <div
-            style={{
-              position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px,${edgeLabel ? labelY + 24 : labelY}px)`,
-              width: '60px',
-              height: '30px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              pointerEvents: 'all',
-              zIndex: 10000, // Ensure edge controls are above all nodes including sticky notes
-            }}
-            onMouseEnter={handleMouseEnter}
-            onMouseLeave={handleMouseLeave}
-          >
-            <div
-              className={`flex gap-1 transition-opacity duration-200 ${isHovered || selected ? 'opacity-100' : 'opacity-0'}`}
-            >
-              <button
-                className="flex items-center justify-center w-6 h-6 bg-gray-500 hover:bg-gray-700 text-white rounded transition-colors text-xs"
-                onClick={handlePlusClick}
-                title="Insert node"
-                aria-label="Insert node between connected nodes"
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </button>
-              <button
-                className="flex items-center justify-center w-6 h-6 bg-gray-500 hover:bg-gray-700 text-white rounded transition-colors text-xs"
-                onClick={handleDeleteClick}
-                title="Delete edge"
-                aria-label="Delete this connection"
-              >
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14ZM10 11v6M14 11v6" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        )}
       </EdgeLabelRenderer>
     </>
   );

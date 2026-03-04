@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NodeResizer, Position, useReactFlow } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
-import { Cog, FileCode2, Globe, Group, Package, User } from 'lucide-react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { MagneticHandle } from './MagneticHandle';
+import { renderHeaderIcon } from '../../utils/nodeIcons';
 
 export interface TerminalSystemNodeData extends Record<string, unknown> {
   label?: string;
@@ -73,45 +73,7 @@ const DefaultFooterIcon = () => (
   <span className="inline-flex h-2.5 w-2.5 rounded-full bg-fuchsia-500/80" aria-hidden="true" />
 );
 
-const SUPPORTED_ICON_KEYS = new Set([
-  'system',
-  'context',
-  'person',
-  'container',
-  'component',
-  'code',
-  'group',
-]);
 
-function normalizeIconKey(icon: string | undefined): string | undefined {
-  if (!icon) return undefined;
-  const normalized = icon.trim().toLowerCase();
-  return SUPPORTED_ICON_KEYS.has(normalized) ? normalized : undefined;
-}
-
-function renderHeaderIcon(icon: string | undefined): React.JSX.Element | null {
-  const iconKey = normalizeIconKey(icon);
-  if (!iconKey) return null;
-
-  const iconClass = 'h-4 w-4';
-  switch (iconKey) {
-    case 'system':
-    case 'context':
-      return <Globe className={iconClass} />;
-    case 'person':
-      return <User className={iconClass} />;
-    case 'container':
-      return <Package className={iconClass} />;
-    case 'component':
-      return <Cog className={iconClass} />;
-    case 'code':
-      return <FileCode2 className={iconClass} />;
-    case 'group':
-      return <Group className={iconClass} />;
-    default:
-      return null;
-  }
-}
 
 export function TerminalSystemNode({ data, id, selected }: NodeProps) {
   const { getNode } = useReactFlow();

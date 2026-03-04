@@ -6,7 +6,6 @@ import { createContext, useContext, type ReactNode } from 'react';
 
 interface EdgeContextValue {
   onDeleteEdge: (edgeId: string) => void;
-  onOpenPalette: (edgeId: string, position: { x: number; y: number }) => void;
   onUpdateEdgeLabel: (edgeId: string, nextLabel: string) => void;
   pendingEdgeLabelEditId: string | null;
   onConsumePendingEdgeLabelEdit: (edgeId: string) => void;
@@ -25,7 +24,6 @@ export function useEdgeContext(): EdgeContextValue {
 interface EdgeContextProviderProps {
   children: ReactNode;
   onDeleteEdge: (edgeId: string) => void;
-  onOpenPalette: (edgeId: string, position: { x: number; y: number }) => void;
   onUpdateEdgeLabel: (edgeId: string, nextLabel: string) => void;
   pendingEdgeLabelEditId: string | null;
   onConsumePendingEdgeLabelEdit: (edgeId: string) => void;
@@ -34,7 +32,6 @@ interface EdgeContextProviderProps {
 export function EdgeContextProvider({ 
   children, 
   onDeleteEdge, 
-  onOpenPalette,
   onUpdateEdgeLabel,
   pendingEdgeLabelEditId,
   onConsumePendingEdgeLabelEdit,
@@ -43,7 +40,6 @@ export function EdgeContextProvider({
     <EdgeContext.Provider
       value={{
         onDeleteEdge,
-        onOpenPalette,
         onUpdateEdgeLabel,
         pendingEdgeLabelEditId,
         onConsumePendingEdgeLabelEdit,
