@@ -99,7 +99,7 @@ function renderNodeIcon(iconKey: string | undefined): React.JSX.Element | null {
 }
 
 const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: WorkflowNodeProps) {
-  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goBackView } = useWorkflowStore();
+  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goToParentView } = useWorkflowStore();
   const [isEditing, setIsEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(data.label);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -408,7 +408,7 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           <button
             className="nodrag absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-slate-700/60 group/drill"
             style={{ pointerEvents: 'all' }}
-            onClick={(e) => { e.stopPropagation(); goBackView(); }}
+            onClick={(e) => { e.stopPropagation(); goToParentView(); }}
             title="Drill out to parent view"
             aria-label="Drill out to parent view"
           >

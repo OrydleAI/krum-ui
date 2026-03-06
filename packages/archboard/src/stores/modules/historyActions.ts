@@ -61,16 +61,12 @@ export const createHistoryActions = (set: any, get: any): HistoryActionsInterfac
 
     if (ms.activeViewId !== prevEntry.activeViewId) {
       // --- Pass 1: navigate to the view where the prev edit happened ---
-      // Also pop the viewNavigationStack — if the user drilled into a child
-      // view and we're undoing that navigation, we should remove the back-stack
-      // entry so the "back" button reflects the correct state.
-      const { viewNavigationStack } = get();
+      // Record in nav history (clears forward entries) so back/forward arrows
+      // reflect this undo-driven view change.
       ms.setActiveView(prevEntry.activeViewId);
       get().rederiveFromModel();
-      set({
-        viewport: { ...prevEntry.viewport },
-        viewNavigationStack: viewNavigationStack.slice(0, -1),
-      });
+      get().recordNavEntry(prevEntry.activeViewId);
+      set({ viewport: { ...prevEntry.viewport } });
       // historyIndex intentionally NOT decremented — next Ctrl+Z does the real undo.
     } else {
       // --- Pass 2 (or single-view undo): restore snapshot ---
@@ -97,16 +93,11 @@ export const createHistoryActions = (set: any, get: any): HistoryActionsInterfac
 
     if (ms.activeViewId !== nextEntry.activeViewId) {
       // --- Pass 1: navigate to the view where the next entry lives ---
-      // Push the current view onto the navigation stack so the "back" button
-      // correctly reflects that we can navigate back to where we were.
-      const { viewNavigationStack } = get();
-      const currentViewId = ms.activeViewId;
+      // Record in nav history so the back arrow can return to where we were.
       ms.setActiveView(nextEntry.activeViewId);
       get().rederiveFromModel();
-      set({
-        viewport: { ...nextEntry.viewport },
-        viewNavigationStack: [...viewNavigationStack, currentViewId],
-      });
+      get().recordNavEntry(nextEntry.activeViewId);
+      set({ viewport: { ...nextEntry.viewport } });
     } else {
       // --- Pass 2 (or single-view redo): restore snapshot ---
       ms.applyHistoryEntry(historyIndex + 1);

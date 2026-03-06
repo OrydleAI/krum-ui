@@ -641,8 +641,9 @@ export const createWorkflowActions = (set: any, get: any): WorkflowActionsInterf
       clipboard: null,
       isDirty: false,
       pendingEdgeLabelEditId: null,
-      // Reset transient view navigation stack
-      viewNavigationStack: [],
+      // Reset transient nav history (no active view after full reset)
+      navHistory: [],
+      navHistoryCursor: -1,
     }));
   },
   

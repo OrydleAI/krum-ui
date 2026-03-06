@@ -180,23 +180,44 @@ interface WorkflowState {
   setShowNodeTypes: (show: boolean) => void;
   toggleShowNodeTypes: () => void;
 
-  // View navigation (transient — never persisted/exported)
+  // View navigation history (transient — never persisted/exported)
   /**
-   * Transient view navigation history.
-   * Initialized as [] and reset on importFromJSON/resetWorkflow.
+   * Ordered list of visited viewIds. Max 50 entries.
+   * Reset on importFromJSON/resetWorkflow, seeded with activeViewId.
    * Never written to WorkflowJSON.
    */
-  viewNavigationStack: string[];
+  navHistory: string[];
   /**
-   * Navigate back to the previous view.
-   * Pops the viewNavigationStack and calls modelStore.setActiveView.
+   * Current position in navHistory. -1 when empty.
+   * navHistory[navHistoryCursor] is the view the user is currently on.
    */
-  goBackView: () => void;
+  navHistoryCursor: number;
   /**
-   * Push a view ID onto the navigation stack before drilling into a child view.
-   * Called by drill-into actions before invoking modelStore.openChildView.
+   * Navigate to a view, recording it in history and clearing forward entries.
+   * Skips if already at the requested view. Caps history at 50.
+   * Calls setActiveView + rederiveFromModel internally.
    */
-  pushViewToStack: (viewId: string) => void;
+  navigateTo: (viewId: string) => void;
+  /**
+   * Go back one step in history (cursor--). No-op if at start.
+   * Does NOT add a new history entry.
+   */
+  navBack: () => void;
+  /**
+   * Go forward one step in history (cursor++). No-op if at end.
+   * Does NOT add a new history entry.
+   */
+  navForward: () => void;
+  /**
+   * Record a history entry without calling setActiveView or rederiveFromModel.
+   * Used by undo/redo which manage those separately.
+   */
+  recordNavEntry: (viewId: string) => void;
+  /**
+   * Navigate to the structural parent view (ViewDefinition.parentViewId).
+   * No-op if current view has no parent. Adds to nav history.
+   */
+  goToParentView: () => void;
 }
 
 const initialViewport: Viewport = { x: 0, y: 0, zoom: 1 };
@@ -654,8 +675,9 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   // UI preferences
   showNodeTypes: true,
 
-  // View navigation stack (transient — never persisted)
-  viewNavigationStack: [],
+  // View navigation history (transient — never persisted)
+  navHistory: [],
+  navHistoryCursor: -1,
   
   // Actions
   setNodes: (nodes) => set({ nodes, isDirty: true }),
@@ -1307,20 +1329,59 @@ removeNode: (id) => {
   toggleShowNodeTypes: () => set((state) => ({ showNodeTypes: !state.showNodeTypes })),
 
   // View navigation actions (transient — never persisted/exported)
-  goBackView: () => {
-    const { viewNavigationStack } = get();
-    if (viewNavigationStack.length === 0) return;
-    const prevViewId = viewNavigationStack[viewNavigationStack.length - 1];
-    const nextStack = viewNavigationStack.slice(0, -1);
-    useModelStore.getState().setActiveView(prevViewId);
-    set({ viewNavigationStack: nextStack });
+  // ─────────────────────────────────────────────────────────────────────────
+  // NAV_HISTORY_MAX: hard cap on history length. When exceeded, the oldest
+  // entry is dropped from the front so the array never exceeds 50 entries.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  navigateTo: (viewId: string) => {
+    const { navHistory, navHistoryCursor } = get();
+    // Truncate forward entries (browser-like: new navigate clears forward)
+    const truncated = navHistory.slice(0, navHistoryCursor + 1);
+    // Skip if already at this view (no-op / avoid duplicate)
+    if (truncated[truncated.length - 1] === viewId) return;
+    // Enforce 50-entry cap (drop oldest from front)
+    const capped = truncated.length >= 50 ? truncated.slice(1) : truncated;
+    const newHistory = [...capped, viewId];
+    const newCursor = newHistory.length - 1;
+    useModelStore.getState().setActiveView(viewId);
+    set({ navHistory: newHistory, navHistoryCursor: newCursor });
     get().rederiveFromModel();
   },
 
-  pushViewToStack: (viewId: string) => {
-    set((state) => ({
-      viewNavigationStack: [...state.viewNavigationStack, viewId],
-    }));
+  navBack: () => {
+    const { navHistory, navHistoryCursor } = get();
+    if (navHistoryCursor <= 0) return;
+    const newCursor = navHistoryCursor - 1;
+    useModelStore.getState().setActiveView(navHistory[newCursor]);
+    set({ navHistoryCursor: newCursor });
+    get().rederiveFromModel();
+  },
+
+  navForward: () => {
+    const { navHistory, navHistoryCursor } = get();
+    if (navHistoryCursor >= navHistory.length - 1) return;
+    const newCursor = navHistoryCursor + 1;
+    useModelStore.getState().setActiveView(navHistory[newCursor]);
+    set({ navHistoryCursor: newCursor });
+    get().rederiveFromModel();
+  },
+
+  recordNavEntry: (viewId: string) => {
+    const { navHistory, navHistoryCursor } = get();
+    // Same truncate + cap logic as navigateTo but no setActiveView / rederive
+    const truncated = navHistory.slice(0, navHistoryCursor + 1);
+    if (truncated[truncated.length - 1] === viewId) return; // skip duplicate
+    const capped = truncated.length >= 50 ? truncated.slice(1) : truncated;
+    const newHistory = [...capped, viewId];
+    set({ navHistory: newHistory, navHistoryCursor: newHistory.length - 1 });
+  },
+
+  goToParentView: () => {
+    const ms = useModelStore.getState();
+    const parentViewId = ms.views[ms.activeViewId]?.parentViewId;
+    if (!parentViewId || !ms.views[parentViewId]) return;
+    get().navigateTo(parentViewId);
   },
   
   // Import/export methods
@@ -1382,8 +1443,10 @@ removeNode: (id) => {
         selectedEdges: [],
         selectedStickyNotes: [],
         isDirty: true,
-        // Reset transient navigation stack on import
-        viewNavigationStack: [],
+        // Seed nav history with the active view so both arrows start greyed
+        // (cursor at 0 = start of history, no forward entries either)
+        navHistory: [data.activeViewId],
+        navHistoryCursor: 0,
       });
     }
     get().rederiveFromModel();

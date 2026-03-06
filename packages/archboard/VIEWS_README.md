@@ -152,17 +152,25 @@ Constants: `GROUP_PADDING = 25`, `GROUP_TOP_CLEARANCE = 20` from `constants/canv
 
 `TerminalSystemNode.tsx` → `ZoomIn` button → `pushViewToStack(activeViewId)` → `openChildView(nodeId)` → `rederiveFromModel()`.
 
+### Drill-In Flow
+
+`TerminalSystemNode.tsx` → `ZoomIn` button → `const childViewId = openChildView(nodeId)` → `navigateTo(childViewId)` (which calls `setActiveView` + `rederiveFromModel`).
+
 ### Drill-Out Flow
 
-`WorkflowNode.tsx` (scope group `ZoomOut` button) OR top-left `Back` button in canvas → `goBackView()` → pops `viewNavigationStack` → `setActiveView(prevViewId)` → `rederiveFromModel()`.
+`WorkflowNode.tsx` (scope group `ZoomOut` button) → `goToParentView()` → reads `parentViewId` from `modelStore.views[activeViewId]` → calls `navigateTo(parentViewId)`.
 
-### Navigation Stack
+### Navigation History
 
-- `viewNavigationStack` is **transient UI state** — never serialized or exported.
-- On drill-in: push current `activeViewId` onto stack.
-- On back (top-left `Back` button or scope group `ZoomOut` button): pop stack, navigate to previous view.
-- Stack resets to `[]` on import, reset, or project switch.
-- Back button (`ChevronLeft`) is shown via `<Panel position="top-left">` only when `viewNavigationStack.length > 0`.
+- `navHistory: string[]` and `navHistoryCursor: number` replace the old `viewNavigationStack`.
+- **Transient UI state** — never serialized or exported to `WorkflowJSON`.
+- `navigateTo(viewId)`: truncates forward history, pushes `viewId`, sets `activeViewId`, re-derives. No-op if already at that view. Max 50 entries (oldest dropped from front).
+- `navBack()` / `navForward()`: moves cursor without adding new history entries.
+- `recordNavEntry(viewId)`: used by undo/redo cross-view passes — truncates forward + pushes, but does **not** call `setActiveView`/`rederiveFromModel`.
+- `goToParentView()`: reads `parentViewId` from `modelStore.views[activeViewId]` → calls `navigateTo(parentViewId)`.
+- On `importFromJSON`: seeded as `navHistory: [activeViewId], navHistoryCursor: 0` (reload-safe; no synthetic parent entries).
+- On `resetWorkflow`: reset to `navHistory: [], navHistoryCursor: -1`.
+- **UI**: Two always-visible `ArrowLeft` / `ArrowRight` buttons at `<Panel position="top-left">`. Greyed (`opacity-30 cursor-not-allowed`) when no history in that direction. Tooltip shows the target view name.
 
 ---
 

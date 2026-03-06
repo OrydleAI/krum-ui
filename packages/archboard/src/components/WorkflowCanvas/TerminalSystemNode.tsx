@@ -78,9 +78,8 @@ const DefaultFooterIcon = () => (
 
 export function TerminalSystemNode({ data, id, selected }: NodeProps) {
   const { getNode } = useReactFlow();
-  const { updateNode, saveToHistory, pushViewToStack, rederiveFromModel } = useWorkflowStore();
+  const { updateNode, saveToHistory, navigateTo, rederiveFromModel } = useWorkflowStore();
   const nodeToChildView = useModelStore((s) => s.nodeToChildView);
-  const activeViewId = useModelStore((s) => s.activeViewId);
   const openChildView = useModelStore((s) => s.openChildView);
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -98,10 +97,16 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
 
   const handleDrill = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
-    pushViewToStack(activeViewId);
-    openChildView(id);
-    rederiveFromModel();
-  }, [activeViewId, id, openChildView, pushViewToStack, rederiveFromModel]);
+    // openChildView creates or retrieves the child view and sets activeViewId internally.
+    // navigateTo records it in nav history + calls setActiveView (idempotent) + rederives.
+    const childViewId = openChildView(id);
+    if (childViewId) {
+      navigateTo(childViewId);
+    } else {
+      // Fallback: openChildView returned undefined — re-derive to keep canvas consistent.
+      rederiveFromModel();
+    }
+  }, [id, navigateTo, openChildView, rederiveFromModel]);
 
   const mappedHeaderIcon = renderHeaderIcon(
     nodeData.icon ?? nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level

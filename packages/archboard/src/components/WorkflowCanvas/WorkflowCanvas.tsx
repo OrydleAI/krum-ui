@@ -22,7 +22,7 @@ import {
   Panel,
   Position,
 } from '@xyflow/react';
-import { ChevronLeft, Download, Expand, Minimize2, Workflow } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, Expand, Minimize2, Workflow } from 'lucide-react';
 import type { Edge, Node, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useWorkflowStore, appEdgeToModelEdge } from '../../stores/workflowStore';
 import { useModelStore } from '../../stores/modelStore';
@@ -179,11 +179,21 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       setPendingEdgeLabelEditId,
     } = useWorkflowStore();
 
-    // Navigation stack
-    const viewNavigationStack = useWorkflowStore((s) => s.viewNavigationStack);
-    const goBackView = useWorkflowStore((s) => s.goBackView);
-    const pushViewToStack = useWorkflowStore((s) => s.pushViewToStack);
+    // Navigation history
+    const navHistory = useWorkflowStore((s) => s.navHistory);
+    const navHistoryCursor = useWorkflowStore((s) => s.navHistoryCursor);
+    const navBack = useWorkflowStore((s) => s.navBack);
+    const navForward = useWorkflowStore((s) => s.navForward);
     const rederiveFromModel = useWorkflowStore((s) => s.rederiveFromModel);
+    // Targeted selectors for tooltip names — return primitives so position updates don't trigger re-renders
+    const prevViewName = useModelStore((s) => {
+      const prevId = navHistoryCursor > 0 ? navHistory[navHistoryCursor - 1] : null;
+      return prevId ? (s.views[prevId]?.name ?? 'Previous view') : undefined;
+    });
+    const nextViewName = useModelStore((s) => {
+      const nextId = navHistoryCursor < navHistory.length - 1 ? navHistory[navHistoryCursor + 1] : null;
+      return nextId ? (s.views[nextId]?.name ?? 'Next view') : undefined;
+    });
 
     // Active view kind for palette filtering
     const activeViewKind = useModelStore((s) => {
@@ -1460,26 +1470,38 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 <Minimize2 className="h-3.5 w-3.5" />
               </button>
             </Controls>
-            {/* Back button — visible when there is a view navigation history */}
-            {viewNavigationStack.length > 0 && (
-              <Panel
-                position="top-left"
-                style={{ zIndex: 1005, pointerEvents: 'auto', marginLeft: 12, marginTop: 12 }}
-              >
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    goBackView();
-                  }}
-                  className="react-flow__controls-button flex items-center gap-1 px-2 text-xs font-medium"
-                  title="Go back to previous view"
-                  aria-label="Go back"
+            {/* Back / Forward navigation buttons — always visible */}
+            {(() => {
+              const canNavBack = navHistoryCursor > 0;
+              const canNavForward = navHistoryCursor < navHistory.length - 1;
+              return (
+                <Panel
+                  position="top-left"
+                  style={{ zIndex: 1005, pointerEvents: 'auto', marginLeft: 12, marginTop: 12 }}
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Back
-                </button>
-              </Panel>
-            )}
+                  <div className="flex gap-1">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); if (canNavBack) navBack(); }}
+                      disabled={!canNavBack}
+                      className={`react-flow__controls-button flex items-center justify-center transition-opacity${canNavBack ? '' : ' opacity-30 cursor-not-allowed'}`}
+                      title={canNavBack ? `Back to: ${prevViewName}` : 'No previous view'}
+                      aria-label="Navigate back"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); if (canNavForward) navForward(); }}
+                      disabled={!canNavForward}
+                      className={`react-flow__controls-button flex items-center justify-center transition-opacity${canNavForward ? '' : ' opacity-30 cursor-not-allowed'}`}
+                      title={canNavForward ? `Forward to: ${nextViewName}` : 'No next view'}
+                      aria-label="Navigate forward"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </Panel>
+              );
+            })()}
             <Panel
               position="bottom-right"
               style={{ zIndex: 1005, pointerEvents: 'auto', marginRight: 30, marginBottom: 30 }}
