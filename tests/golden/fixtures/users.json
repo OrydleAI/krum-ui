@@ -1,0 +1,99 @@
+[
+  {
+    "id": "user-001",
+    "name": "Sarah Chen",
+    "email": "sarah.chen@orydle.ai",
+    "role": "supervisor",
+    "permissions": [
+      "project:create", "project:read", "project:update", "project:delete",
+      "agent:approve", "agent:reject", "agent:override",
+      "sprint:create", "sprint:manage",
+      "team:manage", "settings:manage",
+      "sandbox:create", "sandbox:delete",
+      "arch:read", "arch:write"
+    ],
+    "preferences": {
+      "theme": "dark",
+      "notifications": true,
+      "autoApprove": false,
+      "defaultModel": "google_genai:gemini-2.5-flash",
+      "sidebarCollapsed": false
+    }
+  },
+  {
+    "id": "user-002",
+    "name": "Marcus Rivera",
+    "email": "marcus.rivera@orydle.ai",
+    "role": "architect",
+    "permissions": [
+      "project:create", "project:read", "project:update",
+      "arch:read", "arch:write",
+      "agent:approve", "agent:reject",
+      "sprint:read",
+      "sandbox:create", "sandbox:delete"
+    ],
+    "preferences": {
+      "theme": "dark",
+      "notifications": true,
+      "autoApprove": false,
+      "defaultModel": "google_genai:gemini-2.5-flash",
+      "sidebarCollapsed": true
+    }
+  },
+  {
+    "id": "user-003",
+    "name": "Priya Sharma",
+    "email": "priya.sharma@orydle.ai",
+    "role": "pm",
+    "permissions": [
+      "project:create", "project:read", "project:update",
+      "sprint:create", "sprint:manage",
+      "arch:read",
+      "sandbox:create"
+    ],
+    "preferences": {
+      "theme": "light",
+      "notifications": true,
+      "autoApprove": false,
+      "defaultModel": "google_genai:gemini-2.5-flash",
+      "sidebarCollapsed": false
+    }
+  },
+  {
+    "id": "user-004",
+    "name": "Jordan Park",
+    "email": "jordan.park@orydle.ai",
+    "role": "engineer",
+    "permissions": [
+      "project:create", "project:read", "project:update",
+      "arch:read",
+      "sprint:read",
+      "sandbox:create", "sandbox:delete"
+    ],
+    "preferences": {
+      "theme": "dark",
+      "notifications": false,
+      "autoApprove": false,
+      "defaultModel": "google_genai:gemini-2.5-flash",
+      "sidebarCollapsed": false
+    }
+  },
+  {
+    "id": "user-005",
+    "name": "Alex Thompson",
+    "email": "alex.thompson@orydle.ai",
+    "role": "viewer",
+    "permissions": [
+      "project:read",
+      "arch:read",
+      "sprint:read"
+    ],
+    "preferences": {
+      "theme": "dark",
+      "notifications": true,
+      "autoApprove": false,
+      "defaultModel": "google_genai:gemini-2.5-flash",
+      "sidebarCollapsed": false
+    }
+  }
+]

@@ -82,21 +82,22 @@ export async function getLatestThreadForProject(projectId: number, userId: numbe
 
 /**
  * Update thread's last message time when new messages are sent
- * Note: This is handled automatically by FastAPI when messages are sent
- * This function is kept for backward compatibility but may be deprecated
  */
 export async function updateThreadActivity(
   langgraphThreadId: string,
   projectId: number,
-  userId: number
+  _userId: number
 ) {
   try {
-    // Thread activity is now tracked automatically by FastAPI
-    // When chat messages are sent via LangGraph, the backend updates the timestamp
-    // This function is kept for compatibility but is a no-op
+    await threadsApi.touchActivity(projectId, langgraphThreadId);
     return { success: true };
   } catch (error) {
     console.error("Error updating thread activity:", error);
+
+    if (error instanceof FastAPIError) {
+      return { success: false, error: error.detail || error.message };
+    }
+
     return { success: false, error: "Failed to update thread activity" };
   }
 }

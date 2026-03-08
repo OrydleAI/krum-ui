@@ -26,6 +26,7 @@ import {
   type ProcessedMessage,
 } from "@/lib/utils/tool-calls";
 import { buildMessageExecutionContextMap } from "@/lib/utils/subagent-events";
+import { updateThreadActivity } from "@/lib/actions/threads";
 
 const RUNTIME_DISABLED_MESSAGE =
   "Agent runtime is disabled in this environment.";
@@ -41,18 +42,22 @@ type SendMessageOptions = {
 
 function getErrorMessage(error: any): string {
   const msg = error?.message || "";
+  const status = error?.status || error?.statusCode || 0;
   
-  if (msg.includes('401') || msg.includes('authentication')) {
-    return "Authentication failed. Please check your API keys.";
+  if (status === 401 || msg.includes('401') || msg.includes('authentication')) {
+    return "Authentication failed. Check NEXT_PUBLIC_LANGGRAPH_API_KEY in .env.local.";
   }
-  if (msg.includes('404') || msg.includes('not found')) {
-    return "LangGraph deployment not found. Please check your deployment URL.";
+  if (status === 404 || msg.includes('404') || msg.includes('not found')) {
+    return `Assistant not found. Check NEXT_PUBLIC_LANGGRAPH_AGENT_ID (should match langgraph.json graph name, e.g. "krum-agent").`;
+  }
+  if (status === 422 || msg.includes('422')) {
+    return "Invalid request to LangGraph server. Check your graph configuration.";
   }
   if (msg.includes('CORS') || (error?.name === 'TypeError' && msg.includes('Failed to fetch'))) {
     return "Cannot connect to LangGraph server. Make sure it's running: langgraph dev";
   }
-  if (msg.includes('network') || msg.includes('fetch')) {
-    return "Network error. Please check your connection and deployment URL.";
+  if (msg.includes('network') || msg.includes('fetch') || msg.includes('connect')) {
+    return "Cannot reach LangGraph server. Ensure it's running at the configured deployment URL.";
   }
   return msg || "An error occurred while chatting";
 }
@@ -116,6 +121,12 @@ export function useChat(
   const [isStopped, setIsStopped] = useState(false);
   const [lastCreatedRun, setLastCreatedRun] = useState<CreatedRun | null>(null);
   const [reconnectBlockedByStop, setReconnectBlockedByStop] = useState(false);
+  
+  // Network connectivity state
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
+  const [staleTimeRemaining, setStaleTimeRemaining] = useState<number | null>(null);
   
   // Interrupt/Approval state
   const [pendingInterrupt, setPendingInterrupt] = useState<Interrupt | null>(null);
@@ -190,7 +201,7 @@ export function useChat(
 
   const handleUpdateEvent = useCallback(
     (data: { [node: string]: Partial<StreamStateType> }) => {
-      const validAgents = new Set(['supervisor', 'pm', 'architect', 'engineer']);
+      const validAgents = new Set(['supervisor', 'pm', 'architect', 'engineer', 'diagram']);
       
       Object.entries(data).forEach(([nodeName, nodeData]) => {
         if (nodeData?.todos) onTodosUpdate(nodeData.todos);
@@ -266,6 +277,97 @@ export function useChat(
     },
   });
 
+  // Network online/offline listener — auto-retry on reconnect
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      // Auto-retry when network comes back if there was a connection error
+      if (chatError && retryCount < 3) {
+        console.log("Network restored — auto-retrying connection");
+        setChatError(null);
+        setShouldRetry(true);
+      }
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [chatError, retryCount]);
+
+  // Stale stream detection: if isLoading stays true for 5+ minutes with
+  // no new messages, force-stop so the UI doesn't appear stuck forever.
+  const STALE_TIMEOUT_SECS = 5 * 60;
+  const staleStreamTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const staleCountdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const staleDeadlineRef = useRef<number | null>(null);
+  const lastMessageCountRef = useRef(0);
+
+  useEffect(() => {
+    // Cleanup helpers
+    const clearTimers = () => {
+      if (staleStreamTimerRef.current) {
+        clearTimeout(staleStreamTimerRef.current);
+        staleStreamTimerRef.current = null;
+      }
+      if (staleCountdownRef.current) {
+        clearInterval(staleCountdownRef.current);
+        staleCountdownRef.current = null;
+      }
+      staleDeadlineRef.current = null;
+      setStaleTimeRemaining(null);
+    };
+
+    clearTimers();
+
+    if (!stream.isLoading) {
+      lastMessageCountRef.current = stream.messages?.length ?? 0;
+      return;
+    }
+
+    const currentCount = stream.messages?.length ?? 0;
+
+    // Messages changed → activity detected, reset timer
+    if (currentCount !== lastMessageCountRef.current) {
+      lastMessageCountRef.current = currentCount;
+    }
+
+    // Set deadline and start countdown
+    const deadline = Date.now() + STALE_TIMEOUT_SECS * 1000;
+    staleDeadlineRef.current = deadline;
+    setStaleTimeRemaining(STALE_TIMEOUT_SECS);
+
+    staleCountdownRef.current = setInterval(() => {
+      if (!staleDeadlineRef.current) return;
+      const remaining = Math.max(0, Math.ceil((staleDeadlineRef.current - Date.now()) / 1000));
+      setStaleTimeRemaining(remaining);
+      if (remaining <= 0 && staleCountdownRef.current) {
+        clearInterval(staleCountdownRef.current);
+        staleCountdownRef.current = null;
+      }
+    }, 1000);
+
+    // Set a 5-minute staleness timeout
+    staleStreamTimerRef.current = setTimeout(() => {
+      const latestCount = stream.messages?.length ?? 0;
+      if (stream.isLoading && latestCount === lastMessageCountRef.current) {
+        console.warn("Stale stream detected — no new messages for 5 minutes. Stopping.");
+        stream.stop();
+        setChatError("Stream appears stale — no activity for 5 minutes. Click retry to reconnect.");
+      }
+      clearTimers();
+    }, STALE_TIMEOUT_SECS * 1000);
+
+    return clearTimers;
+  }, [stream.isLoading, stream.messages?.length]);
+
   // Check for interrupts in stream state
   useEffect(() => {
     const checkForInterrupts = async () => {
@@ -298,21 +400,45 @@ export function useChat(
           if (interruptTasks.length > 0) {
             // @ts-ignore
             const interrupt = interruptTasks[0].interrupts[0];
-            const interruptValue = interrupt.value as InterruptData | undefined;
+            const rawValue = interrupt.value as any;
+            
+            // Normalize: deepagents HITL sends HITLRequest {action_requests, review_configs}
+            // Legacy format sends InterruptData {type, agent, ...}
+            let interruptValue: InterruptData;
+            if (rawValue?.action_requests && Array.isArray(rawValue.action_requests)) {
+              // HITLRequest format from HumanInTheLoopMiddleware
+              const actions = rawValue.action_requests as Array<{name: string; args: Record<string, any>; description?: string}>;
+              const toolNames = actions.map((a: {name: string}) => a.name).join(', ');
+              const description = actions.map((a: {description?: string; name: string; args: Record<string, any>}) =>
+                a.description || `Tool: ${a.name}\nArgs: ${JSON.stringify(a.args)}`
+              ).join('\n\n');
+              interruptValue = {
+                type: 'approval',
+                agent: 'engineer' as AgentType,
+                question: `Approve ${toolNames}?`,
+                content: description,
+                full_content: description,
+                context: { hitl_request: rawValue },
+                timestamp: new Date().toISOString(),
+                instructions: `The agent wants to execute: ${toolNames}. Review the details and approve or reject.`,
+              };
+            } else {
+              interruptValue = (rawValue || {}) as InterruptData;
+            }
             
             setPendingInterrupt({
               id: interrupt.id || `interrupt-${Date.now()}`,
-              value: interruptValue || {} as InterruptData,
+              value: interruptValue,
               resumable: interrupt.resumable ?? true,
               ns: interrupt.ns,
             });
             setIsWaitingApproval(true);
             
             // Create approval checkpoint from interrupt
-            if (interruptValue?.type === 'approval' && interruptValue?.agent) {
+            if (interruptValue?.type === 'approval') {
               const checkpoint: ApprovalCheckpoint = {
                 id: interrupt.id || `checkpoint-${Date.now()}`,
-                agentName: interruptValue.agent,
+                agentName: interruptValue.agent || 'engineer',
                 agentOutput: interruptValue.full_content || interruptValue.content || 'No content',
                 timestamp: new Date(),
                 status: "pending",
@@ -408,6 +534,7 @@ export function useChat(
       };
       
       try {
+        console.log(`[useChat] Submitting to assistant="${agentId}" project=${projectId} thread=${threadId || "new"}`);
         stream.submit(
           { 
             messages: [humanMessage],
@@ -429,9 +556,13 @@ export function useChat(
             },
             streamSubgraphs: true,
             streamResumable: options?.streamResumable ?? true,
-            streamSubgraphs: true,
           },
         );
+
+        // Fire-and-forget: update thread activity timestamp
+        if (threadId && projectId) {
+          updateThreadActivity(threadId, projectId, 0).catch(() => {});
+        }
       } catch (error: any) {
         console.error("Failed to send message:", error);
         setChatError(error.message || "Failed to send message");
@@ -475,16 +606,31 @@ export function useChat(
           );
         }
 
-        // Prepare resume value - for approvals, it's typically a boolean
-        // For edits, it might be an object with edited_content
-        let finalResumeValue = resumeValue;
+        // Prepare resume value for HumanInTheLoopMiddleware.
+        // HITL expects: { decisions: [{ type: "approve" }] } or
+        //               { decisions: [{ type: "reject", message?: "..." }] }
+        // One decision per action_request in the original HITLRequest.
+        let finalResumeValue: any;
+        const isHitlInterrupt = pendingInterrupt.value?.context?.hitl_request;
         
-        if (feedback && typeof resumeValue === 'boolean') {
-          // Include feedback in resume value if provided
-          finalResumeValue = {
-            approved: resumeValue,
-            feedback: feedback
-          };
+        if (isHitlInterrupt) {
+          const actionCount = isHitlInterrupt.action_requests?.length || 1;
+          const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
+          
+          if (approved) {
+            const decisions = Array.from({ length: actionCount }, () => ({ type: "approve" as const }));
+            finalResumeValue = { decisions };
+          } else {
+            const message = feedback || "User rejected the operation.";
+            const decisions = Array.from({ length: actionCount }, () => ({ type: "reject" as const, message }));
+            finalResumeValue = { decisions };
+          }
+        } else {
+          // Legacy/generic interrupt format
+          finalResumeValue = resumeValue;
+          if (feedback && typeof resumeValue === 'boolean') {
+            finalResumeValue = { approved: resumeValue, feedback };
+          }
         }
 
         // Resume the workflow using the stream
@@ -667,6 +813,8 @@ export function useChat(
     isRetrying: shouldRetry,
     lastCreatedRun,
     reconnectBlockedByStop,
+    isOffline,
+    staleTimeRemaining,
     
     // Interrupt/Approval state
     pendingInterrupt,

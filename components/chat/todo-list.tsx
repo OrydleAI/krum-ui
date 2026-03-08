@@ -75,7 +75,7 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
         <h4 className="text-sm font-medium text-muted-foreground">{title}</h4>
         {todoItems.map((todo, index) => (
           <div
-            key={`${todo.status}_${todo.id}_${index}`}
+            key={`${todo.status}_${index}`}
             className="flex items-start gap-2 p-2 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors max-w-full overflow-hidden"
           >
             <div className="flex-shrink-0 mt-0.5">
@@ -146,7 +146,7 @@ export const TodoList = React.memo<TodoListProps>(({ todos, className = "" }) =>
                       <div className="space-y-1">
                         {groupedTodos.completed.map((todo, index) => (
                           <div
-                            key={`completed_${todo.id}_${index}`}
+                            key={`completed_${index}`}
                             className="flex items-start gap-2 p-2 rounded-md bg-muted/20 max-w-full overflow-hidden"
                           >
                             <div className="flex-shrink-0 mt-0.5">

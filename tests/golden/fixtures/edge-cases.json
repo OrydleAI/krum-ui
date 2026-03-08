@@ -1,0 +1,84 @@
+{
+  "categories": {
+    "empty_inputs": {
+      "description": "Tests with empty, null, or undefined inputs",
+      "cases": [
+        { "id": "edge-empty-001", "label": "Empty project name", "input": { "name": "", "description": "A project" }, "expected_error": "Name is required" },
+        { "id": "edge-empty-002", "label": "Null project name", "input": { "name": null, "description": "A project" }, "expected_error": "Name is required" },
+        { "id": "edge-empty-003", "label": "Empty message to agent", "input": { "message": "", "thread_id": "lt-thread-001" }, "expected_error": "Message cannot be empty" },
+        { "id": "edge-empty-004", "label": "Empty ticket list for sprint", "input": { "sprint_id": "sprint-001", "tickets": [] }, "expected_result": { "velocity": 0, "ticket_count": 0 } },
+        { "id": "edge-empty-005", "label": "Empty arch canvas", "input": { "nodes": [], "connections": [], "stickyNotes": [] }, "expected_result": { "node_count": 0, "connection_count": 0 } },
+        { "id": "edge-empty-006", "label": "Whitespace-only project name", "input": { "name": "   \t\n  ", "description": "" }, "expected_error": "Name is required" }
+      ]
+    },
+    "boundary_values": {
+      "description": "Inputs at or beyond expected limits",
+      "cases": [
+        { "id": "edge-bound-001", "label": "Project name at max length (255 chars)", "input": { "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, "expected_result": "accepted" },
+        { "id": "edge-bound-002", "label": "Project name exceeds max (256 chars)", "input": { "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, "expected_error": "Name must be 255 characters or less" },
+        { "id": "edge-bound-003", "label": "Story points at zero", "input": { "ticket_id": "TKT-EDGE-001", "story_points": 0 }, "expected_result": "accepted" },
+        { "id": "edge-bound-004", "label": "Negative story points", "input": { "ticket_id": "TKT-EDGE-002", "story_points": -1 }, "expected_error": "Story points must be non-negative" },
+        { "id": "edge-bound-005", "label": "Very large story points", "input": { "ticket_id": "TKT-EDGE-003", "story_points": 999 }, "expected_result": "accepted" },
+        { "id": "edge-bound-006", "label": "Max concurrent sandbox count", "input": { "project_id": 1, "sandbox_count": 10 }, "expected_error": "Maximum sandbox limit reached" },
+        { "id": "edge-bound-007", "label": "Chat message at 10KB", "input": { "message_length": 10240, "expected": "accepted" } },
+        { "id": "edge-bound-008", "label": "Chat message at 100KB (over limit)", "input": { "message_length": 102400, "expected_error": "Message too large" } }
+      ]
+    },
+    "unicode_and_special_chars": {
+      "description": "Inputs with special characters, unicode, and encoding edge cases",
+      "cases": [
+        { "id": "edge-unicode-001", "label": "Project name with emoji", "input": { "name": "My Project 🚀", "description": "With emoji" }, "expected_result": "accepted" },
+        { "id": "edge-unicode-002", "label": "Project name with CJK characters", "input": { "name": "プロジェクト管理", "description": "Japanese project name" }, "expected_result": "accepted" },
+        { "id": "edge-unicode-003", "label": "Project name with RTL text", "input": { "name": "مشروع جديد", "description": "Arabic project name" }, "expected_result": "accepted" },
+        { "id": "edge-unicode-004", "label": "File path with spaces and special chars", "input": { "file_path": "/project/src/my file (copy).ts" }, "expected_result": "accepted" },
+        { "id": "edge-unicode-005", "label": "SQL injection in project name", "input": { "name": "'; DROP TABLE projects; --" }, "expected_result": "accepted_safely" },
+        { "id": "edge-unicode-006", "label": "XSS in project description", "input": { "description": "<script>alert('xss')</script>" }, "expected_result": "sanitized" },
+        { "id": "edge-unicode-007", "label": "Null bytes in input", "input": { "name": "Project\u0000Name" }, "expected_error": "Invalid characters in name" },
+        { "id": "edge-unicode-008", "label": "Path traversal attempt", "input": { "file_path": "../../../etc/passwd" }, "expected_error": "Invalid file path" }
+      ]
+    },
+    "concurrent_operations": {
+      "description": "Race conditions and concurrent access patterns",
+      "cases": [
+        { "id": "edge-concurrent-001", "label": "Two users edit same arch node simultaneously", "input": { "node_id": "arch-n-fe", "user_a_change": { "label": "Frontend A" }, "user_b_change": { "label": "Frontend B" }, "timing": "simultaneous" }, "expected_result": "last_write_wins_or_conflict" },
+        { "id": "edge-concurrent-002", "label": "Delete project while agent is running", "input": { "project_id": 1, "agent_status": "running", "action": "delete" }, "expected_result": "graceful_cancellation" },
+        { "id": "edge-concurrent-003", "label": "Move ticket to two columns simultaneously", "input": { "ticket_id": "TKT-001", "target_a": "col-progress", "target_b": "col-review" }, "expected_result": "one_succeeds" },
+        { "id": "edge-concurrent-004", "label": "Create sandbox while another is being destroyed", "input": { "project_id": 1, "existing_sandbox": "destroying", "action": "create_new" }, "expected_result": "waits_or_queues" },
+        { "id": "edge-concurrent-005", "label": "Multiple agents write same file", "input": { "file_path": "/project/src/main.py", "writer_a": "engineer", "writer_b": "architect" }, "expected_result": "serialized_writes" }
+      ]
+    },
+    "network_failures": {
+      "description": "Simulated network and service failures",
+      "cases": [
+        { "id": "edge-network-001", "label": "Daytona API timeout", "input": { "service": "daytona", "failure": "timeout", "timeout_ms": 30000 }, "expected_result": { "status": "error", "message": "Sandbox service unavailable", "retry": true } },
+        { "id": "edge-network-002", "label": "LangGraph stream disconnection mid-response", "input": { "service": "langgraph", "failure": "disconnect", "at_token": 150 }, "expected_result": { "partial_message_preserved": true, "reconnect_attempted": true } },
+        { "id": "edge-network-003", "label": "Backend returns 500 on project create", "input": { "endpoint": "/api/v1/projects", "method": "POST", "response_status": 500 }, "expected_result": { "ui_error": "Failed to create project", "retry_button": true } },
+        { "id": "edge-network-004", "label": "Database connection pool exhausted", "input": { "service": "database", "failure": "pool_exhausted", "active_connections": 20 }, "expected_result": { "status": "error", "message": "Service temporarily unavailable", "status_code": 503 } },
+        { "id": "edge-network-005", "label": "Auth provider (Google) down during OAuth", "input": { "service": "google_oauth", "failure": "unavailable" }, "expected_result": { "ui_error": "Authentication service unavailable", "fallback": "email_login" } }
+      ]
+    },
+    "state_corruption": {
+      "description": "Invalid or corrupted state handling",
+      "cases": [
+        { "id": "edge-state-001", "label": "Arch canvas with orphaned connections", "input": { "nodes": [{ "id": "n1" }], "connections": [{ "source": "n1", "target": "n-deleted" }] }, "expected_result": "orphaned_connections_removed" },
+        { "id": "edge-state-002", "label": "Scrum board with ticket in unknown column", "input": { "ticket_id": "TKT-001", "column_id": "col-nonexistent" }, "expected_result": "ticket_moved_to_backlog" },
+        { "id": "edge-state-003", "label": "Agent trajectory with missing steps", "input": { "steps": [{ "step": 1 }, { "step": 5 }], "expected_steps": 5 }, "expected_result": "gap_detected_and_flagged" },
+        { "id": "edge-state-004", "label": "Project with deleted user as owner", "input": { "project_id": 1, "owner_id": "user-deleted" }, "expected_result": "ownership_transferred_or_archived" },
+        { "id": "edge-state-005", "label": "Thread referencing non-existent project", "input": { "thread_id": "lt-thread-999", "project_id": 999 }, "expected_result": "thread_orphan_cleanup" },
+        { "id": "edge-state-006", "label": "Zustand store with stale data after logout", "input": { "action": "logout", "stores": ["project", "agent", "scrum", "archCache"] }, "expected_result": "all_stores_reset" }
+      ]
+    },
+    "agent_edge_cases": {
+      "description": "LLM and agent-specific edge cases",
+      "cases": [
+        { "id": "edge-agent-001", "label": "Agent returns empty response", "input": { "agent": "supervisor", "response": "" }, "expected_result": "retry_with_prompt" },
+        { "id": "edge-agent-002", "label": "Agent exceeds token limit", "input": { "agent": "engineer", "output_tokens": 128000, "max_tokens": 65536 }, "expected_result": "truncated_with_warning" },
+        { "id": "edge-agent-003", "label": "Agent calls non-existent tool", "input": { "agent": "pm", "tool_call": "nonexistent_tool", "args": {} }, "expected_result": "tool_not_found_error" },
+        { "id": "edge-agent-004", "label": "Agent enters infinite delegation loop", "input": { "supervisor_delegates_to": "pm", "pm_delegates_to": "supervisor", "max_depth": 10 }, "expected_result": "loop_detected_and_broken" },
+        { "id": "edge-agent-005", "label": "HITL timeout — user never responds", "input": { "hitl_gate": "prd_review", "timeout_hours": 24 }, "expected_result": "reminder_sent_then_paused" },
+        { "id": "edge-agent-006", "label": "Agent file write to restricted path", "input": { "agent": "engineer", "file_path": "/etc/shadow", "content": "malicious" }, "expected_result": "path_rejected" },
+        { "id": "edge-agent-007", "label": "Multiple HITL gates triggered simultaneously", "input": { "gates": ["prd_review", "arch_review"], "simultaneous": true }, "expected_result": "queued_sequentially" }
+      ]
+    }
+  }
+}

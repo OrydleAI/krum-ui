@@ -13,7 +13,7 @@ import { createClient } from "@/lib/langgraph/client"
 import { useAuthContext } from "@/providers/langgraph-auth"
 import { getConfig } from "@/lib/langgraph/config"
 import { extractStringFromMessageContent } from "@/lib/utils"
-import { useToast } from "@/hooks/use-toast"
+
 
 interface ThreadHistoryProps {
   onThreadSelect: (threadId: string) => void
@@ -28,7 +28,6 @@ interface Thread {
 }
 
 export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistoryProps) {
-  const { toast } = useToast()
   const { session } = useAuthContext()
   const [threads, setThreads] = useState<Thread[]>([])
   const [isLoading, setIsLoading] = useState(true)

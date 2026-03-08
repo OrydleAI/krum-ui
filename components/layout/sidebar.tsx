@@ -18,7 +18,7 @@ import { useSession, signOut } from "next-auth/react"
 import { useProjects } from "@/hooks/use-projects"
 import { useProjectThreads } from "@/hooks/use-project-threads"
 import { deleteProject } from "@/lib/actions/projects"
-import { useToast } from "@/hooks/use-toast"
+import { toast } from "sonner"
 import { formatDistanceToNow } from "date-fns"
 import { useState } from "react"
 
@@ -32,7 +32,6 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const searchParams = useSearchParams()
   const { data: session } = useSession()
   const { darkMode, setDarkMode } = useUIStore()
-  const { toast } = useToast()
   
   const currentProjectId = searchParams.get("projectId") ? parseInt(searchParams.get("projectId")!) : null
   const currentThreadId = searchParams.get("threadId")
@@ -79,10 +78,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       const result = await deleteProject(projectId, parseInt(session.user.id))
       
       if (result.success) {
-        toast({
-          title: "Project deleted",
-          description: `"${projectName}" has been deleted successfully.`,
-        })
+        toast.success("Project deleted", { description: `"${projectName}" has been deleted successfully.` })
         refetchProjects()
         
         // If we're currently viewing this project, redirect to home
@@ -90,11 +86,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           router.push("/")
         }
       } else {
-        toast({
-          title: "Error",
-          description: result.error || "Failed to delete project",
-          variant: "destructive",
-        })
+        toast.error("Error", { description: result.error || "Failed to delete project" })
       }
     }
   }
@@ -175,7 +167,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
         </motion.div>
 
         {/* Projects List */}
-        <div className="space-y-2">
+        <div className="flex-1 min-h-0 space-y-2 flex flex-col">
           {!collapsed && (
             <motion.h3 
               initial={{ opacity: 0, y: -10 }}
@@ -184,12 +176,12 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               transition={{ duration: 0.3, delay: 0.2 }}
               className="text-sm font-medium text-sidebar-foreground/70 px-2"
             >
-              Recent Projects
+              Projects
             </motion.h3>
           )}
 
           <motion.div 
-            className="space-y-1"
+            className="space-y-1 flex-1 min-h-0 overflow-y-auto"
             initial={false}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3 }}
@@ -214,7 +206,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                 <p className="text-muted-foreground text-xs">No projects yet</p>
               </div>
             ) : (
-              projects.slice(0, 5).map((project, index) => {
+              projects.map((project, index) => {
                 const isCurrentProject = currentProjectId === project.id
                 const hasThreads = (project.langgraph_thread_count || 0) > 0
                 const latestThread = project.project_threads?.[0]

@@ -7,6 +7,7 @@ const agentConfig: Record<string, { label: string; color: string }> = {
   pm: { label: "PM", color: "bg-purple-500" },
   architect: { label: "Architect", color: "bg-orange-500" },
   engineer: { label: "Engineer", color: "bg-green-500" },
+  diagram: { label: "Diagram", color: "bg-teal-500" },
 };
 
 interface AgentLabelProps {

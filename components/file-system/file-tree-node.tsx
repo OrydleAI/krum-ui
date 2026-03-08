@@ -14,43 +14,16 @@ import { prefetchSubfolders, prefetchFileContents } from '@/lib/utils/file-tree-
 import { 
   getFileIcon, 
   getFolderIcon, 
-  formatFileSize 
+  formatFileSize,
+  iconComponents,
 } from '@/lib/utils/file-tree';
 import { cn } from '@/lib/utils';
 import { 
   ChevronRight, 
   ChevronDown, 
   Loader2,
-  Folder,
-  FolderOpen,
   File,
-  FileText,
-  FileCode,
-  Image,
-  Settings,
-  Braces,
-  Lock,
-  ScrollText,
-  GitBranch
 } from 'lucide-react';
-
-// Icon component mapper
-const iconComponents: Record<string, any> = {
-  'folder': Folder,
-  'folder-open': FolderOpen,
-  'file': File,
-  'file-text': FileText,
-  'code': FileCode,
-  'javascript': FileCode,
-  'typescript': FileCode,
-  'react': FileCode,
-  'image': Image,
-  'settings': Settings,
-  'braces': Braces,
-  'lock': Lock,
-  'scroll-text': ScrollText,
-  'git-branch': GitBranch,
-};
 
 interface FileTreeNodeProps {
   node: FileNode;

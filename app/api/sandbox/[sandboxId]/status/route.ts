@@ -11,7 +11,7 @@ import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
  */
 export async function GET(
   request: NextRequest,
-  { params }: { params: { sandboxId: string } }
+  { params }: { params: Promise<{ sandboxId: string }> }
 ) {
   try {
     // Authenticate user
@@ -23,7 +23,7 @@ export async function GET(
       );
     }
 
-    const { sandboxId } = params;
+    const { sandboxId } = await params;
 
     // Lookup sandbox by sandbox ID (this also refreshes status)
     const sandbox = await sandboxApi.lookupBySandboxId(sandboxId);

@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Loader2, FileText, Search, File, Check } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
@@ -49,6 +49,12 @@ export function ProjectCreationLoading({ onComplete }: ProjectCreationLoadingPro
   const [currentStepIndex, setCurrentStepIndex] = useState(0)
   const [progress, setProgress] = useState(0)
   const [completedSteps, setCompletedSteps] = useState<Set<string>>(new Set())
+  const onCompleteRef = useRef(onComplete)
+
+  // Keep the ref in sync with the latest callback without triggering re-renders
+  useEffect(() => {
+    onCompleteRef.current = onComplete
+  })
 
   useEffect(() => {
     const totalDuration = steps.reduce((acc, step) => acc + step.duration, 0)
@@ -81,13 +87,13 @@ export function ProjectCreationLoading({ onComplete }: ProjectCreationLoadingPro
         setCompletedSteps((prev) => new Set([...prev, ...steps.map((s) => s.id)]))
         clearInterval(interval)
         setTimeout(() => {
-          onComplete?.()
+          onCompleteRef.current?.()
         }, 500)
       }
     }, 100)
 
     return () => clearInterval(interval)
-  }, [onComplete])
+  }, [])
 
   return (
     <div className="fixed inset-0 bg-background/90 backdrop-blur-sm flex items-center justify-center z-50">

@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Icons } from "@/components/ui/icons"
-import { useToast } from "@/hooks/use-toast"
+import { toast } from "sonner"
 
 export default function SignUpPage() {
   const [name, setName] = useState("")
@@ -20,7 +20,6 @@ export default function SignUpPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const router = useRouter()
-  const { toast } = useToast()
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -59,22 +58,11 @@ export default function SignUpPage() {
         return
       }
 
-      // Auto sign in after successful registration
-      const result = await signIn("credentials", {
-        email,
-        password,
-        redirect: false,
+      // Redirect to login with verification notice
+      toast.success("Account created!", {
+        description: "Please check your email to verify your account before signing in.",
       })
-
-      if (result?.error) {
-        setErrors(["Account created but sign in failed. Please try signing in manually."])
-      } else {
-        toast({
-          title: "Welcome to Krum AI!",
-          description: "Your account has been created successfully.",
-        })
-        router.push("/chat")
-      }
+      router.push("/login?verify=true")
     } catch (error) {
       setErrors(["An unexpected error occurred"])
     } finally {

@@ -3,6 +3,7 @@ import { Adapter, AdapterAccount, AdapterSession, AdapterUser } from "next-auth/
 import GoogleProvider from "next-auth/providers/google"
 import GitHubProvider from "next-auth/providers/github"
 import CredentialsProvider from "next-auth/providers/credentials"
+import { encryptIfNeeded, decryptIfNeeded } from "./encryption"
 import { prisma } from "@/lib/db"
 import { verifyPassword } from "./password"
 import "./types" // Import type extensions
@@ -106,12 +107,12 @@ function createCustomPrismaAdapter(): Adapter {
           type: account.type,
           provider: account.provider,
           provider_account_id: account.providerAccountId,
-          refresh_token: account.refresh_token,
-          access_token: account.access_token,
+          refresh_token: encryptIfNeeded(account.refresh_token),
+          access_token: encryptIfNeeded(account.access_token),
           expires_at: account.expires_at,
           token_type: account.token_type,
           scope: account.scope,
-          id_token: account.id_token,
+          id_token: encryptIfNeeded(account.id_token),
           session_state: account.session_state,
         },
       })
@@ -223,12 +224,10 @@ export const authOptions: AuthOptions = {
     GoogleProvider({
       clientId: process.env.GOOGLE_ID!,
       clientSecret: process.env.GOOGLE_SECRET!,
-      allowDangerousEmailAccountLinking: true,
     }),
     GitHubProvider({
       clientId: process.env.GH_ID!,
       clientSecret: process.env.GH_SECRET!,
-      allowDangerousEmailAccountLinking: true,
     }),
     CredentialsProvider({
       name: "credentials",
@@ -258,6 +257,11 @@ export const authOptions: AuthOptions = {
 
         if (!isPasswordValid) {
           return null
+        }
+
+        // Block login for unverified email accounts
+        if (!user.email_verified) {
+          throw new Error("EMAIL_NOT_VERIFIED")
         }
 
         return {

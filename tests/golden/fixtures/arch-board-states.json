@@ -1,0 +1,196 @@
+{
+  "states": [
+    {
+      "id": "arch-state-001",
+      "project_id": 1,
+      "version": 7,
+      "label": "Krum MVP — Full Architecture",
+      "created_at": "2026-01-20T18:30:00.000Z",
+      "created_by": "user-002",
+      "nodes": [
+        {
+          "id": "arch-n-fe",
+          "type": "service",
+          "label": "Next.js Frontend",
+          "description": "Server-side rendered React application with App Router",
+          "position": { "x": 100, "y": 200 },
+          "size": { "width": 180, "height": 80 },
+          "style": { "backgroundColor": "#1e40af", "borderColor": "#3b82f6", "textColor": "#ffffff" },
+          "metadata": {
+            "techStack": ["Next.js 15", "React 19", "TypeScript 5", "Tailwind CSS"],
+            "port": 3000,
+            "healthEndpoint": "/api/health",
+            "dependencies": ["node-be", "node-lg"],
+            "environmentVariables": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_LANGGRAPH_URL", "NEXTAUTH_SECRET"]
+          }
+        },
+        {
+          "id": "arch-n-be",
+          "type": "service",
+          "label": "FastAPI Backend",
+          "description": "Async Python API with SQLAlchemy ORM and HMAC authentication",
+          "position": { "x": 400, "y": 200 },
+          "size": { "width": 180, "height": 80 },
+          "style": { "backgroundColor": "#065f46", "borderColor": "#10b981", "textColor": "#ffffff" },
+          "metadata": {
+            "techStack": ["FastAPI", "SQLAlchemy 2.0", "Pydantic v2", "Python 3.12"],
+            "port": 8000,
+            "healthEndpoint": "/health",
+            "dependencies": ["node-db", "node-dt", "node-redis"],
+            "environmentVariables": ["DATABASE_URL", "DAYTONA_API_KEY", "HMAC_SECRET"]
+          }
+        },
+        {
+          "id": "arch-n-lg",
+          "type": "service",
+          "label": "LangGraph Agent Service",
+          "description": "Multi-agent orchestration with Supervisor, PM, Architect, Engineer agents",
+          "position": { "x": 700, "y": 200 },
+          "size": { "width": 200, "height": 80 },
+          "style": { "backgroundColor": "#7e22ce", "borderColor": "#a855f7", "textColor": "#ffffff" },
+          "metadata": {
+            "techStack": ["LangGraph", "LangChain", "DeepAgents", "Python 3.12"],
+            "port": 8123,
+            "healthEndpoint": "/ok",
+            "dependencies": ["node-be"],
+            "environmentVariables": ["GOOGLE_API_KEY", "OPENAI_API_KEY", "KRUM_BACKEND_URL"]
+          }
+        },
+        {
+          "id": "arch-n-db",
+          "type": "database",
+          "label": "PostgreSQL",
+          "description": "Primary relational database for users, projects, sessions, and threads",
+          "position": { "x": 400, "y": 450 },
+          "size": { "width": 160, "height": 70 },
+          "style": { "backgroundColor": "#1e3a5f", "borderColor": "#60a5fa", "textColor": "#ffffff" },
+          "metadata": {
+            "engine": "PostgreSQL 16",
+            "port": 5432,
+            "tables": ["users", "accounts", "sessions", "verification_tokens", "projects", "project_threads", "project_sandboxes"],
+            "migrations": "dbmate"
+          }
+        },
+        {
+          "id": "arch-n-dt",
+          "type": "external",
+          "label": "Daytona Cloud",
+          "description": "Cloud sandbox provider for isolated code execution environments",
+          "position": { "x": 700, "y": 450 },
+          "size": { "width": 160, "height": 70 },
+          "style": { "backgroundColor": "#78350f", "borderColor": "#f59e0b", "textColor": "#ffffff" },
+          "metadata": {
+            "provider": "Daytona",
+            "apiBase": "https://app.daytona.io/api",
+            "capabilities": ["workspace creation", "file operations", "process execution", "port forwarding"]
+          }
+        },
+        {
+          "id": "arch-n-redis",
+          "type": "database",
+          "label": "Redis Cache",
+          "description": "In-memory cache and pub/sub for real-time updates and session data",
+          "position": { "x": 100, "y": 450 },
+          "size": { "width": 140, "height": 70 },
+          "style": { "backgroundColor": "#7f1d1d", "borderColor": "#ef4444", "textColor": "#ffffff" },
+          "metadata": {
+            "engine": "Redis 7",
+            "port": 6379,
+            "usage": ["session cache", "rate limiting", "pub/sub"]
+          }
+        }
+      ],
+      "connections": [
+        { "id": "arch-c-1", "source": "arch-n-fe", "target": "arch-n-be", "label": "REST API (HMAC Auth)", "type": "http", "style": { "strokeColor": "#3b82f6", "dashed": false } },
+        { "id": "arch-c-2", "source": "arch-n-fe", "target": "arch-n-lg", "label": "SSE Streaming", "type": "websocket", "style": { "strokeColor": "#a855f7", "dashed": true } },
+        { "id": "arch-c-3", "source": "arch-n-be", "target": "arch-n-db", "label": "Async SQLAlchemy", "type": "database", "style": { "strokeColor": "#60a5fa", "dashed": false } },
+        { "id": "arch-c-4", "source": "arch-n-lg", "target": "arch-n-be", "label": "Tool Execution RPCs", "type": "http", "style": { "strokeColor": "#10b981", "dashed": false } },
+        { "id": "arch-c-5", "source": "arch-n-be", "target": "arch-n-dt", "label": "Sandbox REST API", "type": "http", "style": { "strokeColor": "#f59e0b", "dashed": false } },
+        { "id": "arch-c-6", "source": "arch-n-be", "target": "arch-n-redis", "label": "Cache Reads/Writes", "type": "database", "style": { "strokeColor": "#ef4444", "dashed": false } }
+      ],
+      "stickyNotes": [
+        { "id": "arch-s-1", "content": "HMAC authentication between frontend BFF and backend. Shared secret in env.", "position": { "x": 200, "y": 50 }, "color": "yellow", "width": 250 },
+        { "id": "arch-s-2", "content": "Agent pipeline: Supervisor → PM (PRD) → Architect (Design) → Engineer (Code). HITL approval gates between stages.", "position": { "x": 600, "y": 50 }, "color": "green", "width": 300 }
+      ],
+      "meta": {
+        "zoom": 1.0,
+        "panX": 0,
+        "panY": 0,
+        "gridEnabled": true,
+        "snapToGrid": true,
+        "gridSize": 20
+      }
+    },
+    {
+      "id": "arch-state-002",
+      "project_id": 2,
+      "version": 3,
+      "label": "E-Commerce — Initial Design",
+      "created_at": "2026-01-10T12:00:00.000Z",
+      "created_by": "user-003",
+      "nodes": [
+        {
+          "id": "ecom-n-store",
+          "type": "service",
+          "label": "Storefront SPA",
+          "description": "React-based single page application for product browsing and checkout",
+          "position": { "x": 150, "y": 150 },
+          "size": { "width": 160, "height": 70 },
+          "style": { "backgroundColor": "#1e40af", "borderColor": "#3b82f6", "textColor": "#ffffff" },
+          "metadata": { "techStack": ["React 19", "Vite", "TypeScript"], "port": 5173 }
+        },
+        {
+          "id": "ecom-n-api",
+          "type": "service",
+          "label": "API Gateway",
+          "description": "Express.js API with GraphQL for product and order management",
+          "position": { "x": 450, "y": 150 },
+          "size": { "width": 160, "height": 70 },
+          "style": { "backgroundColor": "#065f46", "borderColor": "#10b981", "textColor": "#ffffff" },
+          "metadata": { "techStack": ["Node.js", "Express", "GraphQL"], "port": 4000 }
+        },
+        {
+          "id": "ecom-n-mongo",
+          "type": "database",
+          "label": "MongoDB",
+          "description": "Document store for products, orders, and user profiles",
+          "position": { "x": 450, "y": 400 },
+          "size": { "width": 140, "height": 60 },
+          "style": { "backgroundColor": "#1e3a5f", "borderColor": "#60a5fa", "textColor": "#ffffff" },
+          "metadata": { "engine": "MongoDB 7", "collections": ["products", "orders", "users", "carts"] }
+        },
+        {
+          "id": "ecom-n-stripe",
+          "type": "external",
+          "label": "Stripe Payments",
+          "description": "Payment processing for checkout and subscription billing",
+          "position": { "x": 700, "y": 150 },
+          "size": { "width": 150, "height": 60 },
+          "style": { "backgroundColor": "#78350f", "borderColor": "#f59e0b", "textColor": "#ffffff" },
+          "metadata": { "provider": "Stripe", "webhookEndpoint": "/api/webhooks/stripe" }
+        }
+      ],
+      "connections": [
+        { "id": "ecom-c-1", "source": "ecom-n-store", "target": "ecom-n-api", "label": "GraphQL Queries", "type": "http", "style": { "strokeColor": "#3b82f6", "dashed": false } },
+        { "id": "ecom-c-2", "source": "ecom-n-api", "target": "ecom-n-mongo", "label": "Mongoose ODM", "type": "database", "style": { "strokeColor": "#60a5fa", "dashed": false } },
+        { "id": "ecom-c-3", "source": "ecom-n-api", "target": "ecom-n-stripe", "label": "Stripe SDK", "type": "http", "style": { "strokeColor": "#f59e0b", "dashed": false } }
+      ],
+      "stickyNotes": [
+        { "id": "ecom-s-1", "content": "Add Stripe webhook handler for payment confirmations", "position": { "x": 700, "y": 300 }, "color": "yellow", "width": 200 }
+      ],
+      "meta": { "zoom": 0.8, "panX": -50, "panY": 0, "gridEnabled": true, "snapToGrid": false, "gridSize": 20 }
+    },
+    {
+      "id": "arch-state-empty",
+      "project_id": 99,
+      "version": 0,
+      "label": "Empty Board — New Project",
+      "created_at": "2026-01-21T08:00:00.000Z",
+      "created_by": "user-001",
+      "nodes": [],
+      "connections": [],
+      "stickyNotes": [],
+      "meta": { "zoom": 1.0, "panX": 0, "panY": 0, "gridEnabled": true, "snapToGrid": true, "gridSize": 20 }
+    }
+  ]
+}

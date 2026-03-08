@@ -89,57 +89,32 @@ export const useLangGraphStore = create<LangGraphStore>()((set, get) => ({
   branches: [],
   activeBranchId: null,
   
-  availableAgents: ['manager', 'analyst', 'pm', 'ux_expert', 'architect', 'planner', 'scrum_master', 'po', 'programmer', 'qa'],
+  availableAgents: ['supervisor', 'pm', 'architect', 'engineer', 'diagram'],
   agentConfigs: {
-    manager: {
-      name: 'Manager',
+    supervisor: {
+      name: 'Supervisor',
       description: 'Coordinates workflow and manages agent routing',
       capabilities: ['coordination', 'routing', 'oversight'],
-    },
-    analyst: {
-      name: 'Business Analyst',
-      description: 'Analyzes requirements and creates detailed specifications',
-      capabilities: ['requirement_analysis', 'user_story_creation', 'stakeholder_mapping'],
     },
     pm: {
       name: 'Product Manager',
       description: 'Manages product strategy and roadmap planning',
       capabilities: ['project_planning', 'roadmap_creation', 'stakeholder_communication'],
     },
-    ux_expert: {
-      name: 'UX Expert',
-      description: 'Designs user experiences and interfaces',
-      capabilities: ['user_research', 'wireframing', 'prototyping', 'usability_testing'],
-    },
     architect: {
       name: 'Solutions Architect',
       description: 'Designs technical architecture and system integration',
       capabilities: ['system_design', 'architecture_planning', 'technology_selection'],
     },
-    planner: {
-      name: 'Planner',
-      description: 'Plans implementation strategy and task breakdown',
-      capabilities: ['task_planning', 'estimation', 'dependency_analysis'],
-    },
-    scrum_master: {
-      name: 'Scrum Master',
-      description: 'Manages sprint planning and agile ceremonies',
-      capabilities: ['sprint_planning', 'backlog_management', 'velocity_tracking'],
-    },
-    po: {
-      name: 'Product Owner',
-      description: 'Validates requirements and prioritizes backlog',
-      capabilities: ['backlog_prioritization', 'acceptance_criteria', 'stakeholder_liaison'],
-    },
-    programmer: {
-      name: 'Programmer',
+    engineer: {
+      name: 'Engineer',
       description: 'Implements features and writes code',
       capabilities: ['coding', 'code_review', 'debugging', 'testing'],
     },
-    qa: {
-      name: 'QA Engineer',
-      description: 'Tests software and ensures quality',
-      capabilities: ['test_planning', 'test_execution', 'bug_tracking', 'quality_assurance'],
+    diagram: {
+      name: 'Diagram Agent',
+      description: 'Generates C4 architecture diagrams on the visual canvas',
+      capabilities: ['diagram_generation', 'c4_modeling', 'canvas_updates'],
     },
   },
   

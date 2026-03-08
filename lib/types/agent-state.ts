@@ -3,12 +3,13 @@
  * These types synchronize frontend state handling with the krum-langgraph workflow
  */
 
-// Agent types matching krum-langgraph agents (4 agents)
+// Agent types matching krum-langgraph agents (5 agents)
 export type AgentType =
   | "supervisor"
   | "pm"
   | "architect"
-  | "engineer";
+  | "engineer"
+  | "diagram";
 
 // Simplified workflow status for krum-langgraph
 export type WorkflowStatus =

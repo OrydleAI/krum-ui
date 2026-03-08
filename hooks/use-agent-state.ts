@@ -84,7 +84,7 @@ function determineAgentStatus(
 
 /**
  * Hook to extract and manage agent state from LangGraph stream
- * Simplified for krum-langgraph (4 agents: supervisor, pm, architect, engineer)
+ * Simplified for krum-langgraph (5 agents: supervisor, pm, architect, engineer, diagram)
  */
 export function useAgentState(
   streamState: StreamStateType | null | undefined,
@@ -99,62 +99,66 @@ export function useAgentState(
   const [approvalCheckpoints, setApprovalCheckpoints] = useState<ApprovalCheckpoint[]>([])
   const [isWaitingApproval, setIsWaitingApproval] = useState(false)
 
-  // Process stream state updates
+  // Extract primitive/stable values from streamState to avoid infinite re-renders.
+  // streamState is a new object reference on every render, so using it as a
+  // dependency would trigger the effect on every render → setState → re-render → loop.
+  const nextAgent = streamState?.next_agent ?? null
+  const errorMessage = streamState?.error_message ?? null
+  const requiresApproval = streamState?.requires_human_approval ?? false
+  const implStatus = streamState?.artifacts?.implementation?.status ?? null
+  const reqStatus = streamState?.artifacts?.requirements?.status ?? null
+  const lastMsgContent = (() => {
+    if (!streamState?.messages?.length) return null
+    const last = streamState.messages[streamState.messages.length - 1]
+    return (last?.content && typeof last.content === "string")
+      ? last.content.substring(0, 100)
+      : null
+  })()
+
+  // Process stream state updates using stable primitive dependencies
   useEffect(() => {
-    if (!streamState) return
+    if (!nextAgent && !errorMessage && !requiresApproval && !isLoading) return
 
     // Extract next_agent (krum-langgraph uses next_agent instead of current_agent)
-    if (streamState.next_agent) {
-      const nextAgentStr = streamState.next_agent as string;
-      if (nextAgentStr !== 'FINISH') {
-        const mappedAgent = mapAgentName(nextAgentStr)
-        if (mappedAgent) {
-          setCurrentAgent(mappedAgent)
-        }
+    if (nextAgent && nextAgent !== 'FINISH') {
+      const mappedAgent = mapAgentName(nextAgent as string)
+      if (mappedAgent) {
+        setCurrentAgent(mappedAgent)
       }
     }
 
     // Determine workflow status based on state
-    if (streamState.next_agent === 'FINISH') {
+    if (nextAgent === 'FINISH') {
       setWorkflowStatus('completed')
-    } else if (streamState.error_message) {
+    } else if (errorMessage) {
       setWorkflowStatus('error')
     } else if (isLoading) {
       setWorkflowStatus('working')
     }
 
     // Check for approval requirement from state
-    const hasInterrupt = Boolean(
-      pendingInterrupt ||
-      streamState.requires_human_approval
-    )
+    const hasInterrupt = Boolean(pendingInterrupt || requiresApproval)
     setIsWaitingApproval(hasInterrupt)
 
     // Determine agent status
-    const nextAgentStr = streamState.next_agent as string || null;
+    const nextAgentStr = (nextAgent as string) || null;
     const status = determineAgentStatus(nextAgentStr, hasInterrupt, isLoading)
     setAgentStatus(status)
 
     // Extract status message from artifacts or messages
-    if (streamState.artifacts) {
-      const artifacts = streamState.artifacts;
-      if (artifacts.implementation?.status) {
-        setStatusMessage(`Implementation: ${artifacts.implementation.status}`)
-      } else if (artifacts.requirements?.status) {
-        setStatusMessage(`Requirements: ${artifacts.requirements.status}`)
-      }
-    } else if (streamState.messages && streamState.messages.length > 0) {
-      const lastMessage = streamState.messages[streamState.messages.length - 1]
-      if (lastMessage?.content && typeof lastMessage.content === "string") {
-        setStatusMessage(lastMessage.content.substring(0, 100))
-      }
+    if (implStatus) {
+      setStatusMessage(`Implementation: ${implStatus}`)
+    } else if (reqStatus) {
+      setStatusMessage(`Requirements: ${reqStatus}`)
+    } else if (lastMsgContent) {
+      setStatusMessage(lastMsgContent)
     }
 
-    // Extract error message if present
-    if (streamState.error_message) {
-      setStatusMessage(`Error: ${streamState.error_message}`)
+    // Extract error message if present (overrides other status messages)
+    if (errorMessage) {
+      setStatusMessage(`Error: ${errorMessage}`)
     }
-  }, [streamState, isLoading, pendingInterrupt])
+  }, [nextAgent, errorMessage, requiresApproval, implStatus, reqStatus, lastMsgContent, isLoading, pendingInterrupt])
 
   // Handle pending interrupt -> approval checkpoint conversion (for future HITL support)
   useEffect(() => {

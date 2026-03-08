@@ -18,7 +18,7 @@ import { FileUploadModal } from "./file-upload-modal"
 import { ToolsModal } from "./tools-modal"
 import { useProjectStore } from "@/lib/stores/app-store"
 import { useRouter } from "next/navigation"
-import { useToast } from "@/hooks/use-toast"
+import { toast } from "sonner"
 import { useSession, signOut } from "next-auth/react"
 import Link from "next/link"
 import { createProject } from "@/lib/actions/projects"
@@ -36,7 +36,6 @@ import {
 
 export function Homepage() {
   const router = useRouter()
-  const { toast } = useToast()
   const { data: session, status } = useSession()
   const { session: authSession } = useAuthContext()
   const agentRuntimeEnabled = isAgentRuntimeEnabled
@@ -210,12 +209,7 @@ export function Homepage() {
       )
 
       if (!threadResult.success) {
-        toast({
-          title: "Thread Metadata Warning",
-          description:
-            "Thread was created but metadata storage failed. Chat will still open for retry.",
-          variant: "destructive",
-        })
+        toast.error("Thread Metadata Warning", { description: "Thread was created but metadata storage failed. Chat will still open for retry." })
       }
 
       const pendingPayload: PendingInitialMessagePayload = {
@@ -235,11 +229,7 @@ export function Homepage() {
 
     } catch (error) {
       console.error("Error creating project:", error)
-      toast({
-        title: "Error",
-        description: "Failed to create project. Please try again.",
-        variant: "destructive",
-      })
+      toast.error("Error", { description: "Failed to create project. Please try again." })
       // Reset refs on error to allow retry
       isSubmittingRef.current = false
       hasNavigatedRef.current = false
