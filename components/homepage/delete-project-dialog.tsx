@@ -74,18 +74,18 @@ export function DeleteProjectDialog({
 
   return (
     <AlertDialog open={isOpen} onOpenChange={onClose}>
-      <AlertDialogContent className="max-w-md">
+        <AlertDialogContent className="max-w-md bg-panel border-border">
         <AlertDialogHeader>
           <div className="flex items-center gap-3 mb-2">
-            <div className="flex items-center justify-center w-10 h-10 rounded-full bg-destructive/10">
-              <AlertTriangle className="w-5 h-5 text-destructive" />
+            <div className="flex items-center justify-center w-8 h-8 rounded-sm bg-destructive/10 shrink-0">
+              <AlertTriangle className="w-4 h-4 text-destructive" />
             </div>
-            <AlertDialogTitle className="text-xl">
+            <AlertDialogTitle className="text-sm font-semibold text-foreground">
               Delete Project?
             </AlertDialogTitle>
           </div>
           <AlertDialogDescription asChild>
-            <div className="space-y-3 text-sm">
+            <div className="space-y-3 text-xs text-muted-foreground">
               <p>
                 Are you sure you want to delete{' '}
                 <span className="font-semibold text-foreground">
@@ -94,7 +94,7 @@ export function DeleteProjectDialog({
                 ?
               </p>
               
-              <div className="p-3 rounded-lg bg-muted/50 border border-border">
+              <div className="p-3 rounded-sm bg-muted/30 border border-border">
                 <p className="font-medium text-foreground mb-2 text-xs">
                   This will permanently delete:
                 </p>
@@ -118,25 +118,25 @@ export function DeleteProjectDialog({
                 </ul>
               </div>
 
-              <p className="text-destructive font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4" />
+              <p className="text-destructive font-medium flex items-center gap-2 text-xs">
+                <AlertTriangle className="w-3 h-3" />
                 This action cannot be undone
               </p>
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isDeleting}>
+          <AlertDialogCancel disabled={isDeleting} className="h-8 text-xs">
             Cancel
           </AlertDialogCancel>
           <AlertDialogAction
             onClick={handleDelete}
             disabled={isDeleting}
-            className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+            className="h-8 text-xs bg-destructive hover:bg-destructive/90 text-destructive-foreground"
           >
             {isDeleting ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="mr-2 h-3 w-3 animate-spin" />
                 Deleting...
               </>
             ) : (

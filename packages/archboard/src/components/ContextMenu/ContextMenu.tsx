@@ -50,17 +50,17 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
   const iconClass = 'h-3.5 w-3.5';
   const classes = {
     contextMenu:
-      'fixed z-[9999] min-w-[200px] rounded-lg border px-0 py-1 shadow-lg',
+      'fixed z-[9999] min-w-[200px] border rounded-none px-0 py-1 shadow-lg',
     separator: 'my-1 h-px',
     menuItem:
-      'flex w-full cursor-pointer items-center justify-between rounded-md border-none bg-transparent px-3 py-1.5 text-left text-sm transition-colors',
-    menuItemDanger: 'text-red-400 hover:text-red-300',
+      'flex w-full cursor-pointer items-center justify-between border-none bg-transparent px-3 py-1.5 text-left text-sm transition-colors',
+    menuItemDanger: 'text-[#FF4A4A] hover:bg-[rgba(255,74,74,0.08)] hover:text-[#FF4A4A]',
     menuItemSafe: 'text-[var(--dashboard-text)] hover:bg-[var(--dashboard-surface-subtle)]',
     menuItemIcon: 'shrink-0',
     menuItemLabel: 'ml-2 flex-1 text-left',
     shortcutContainer: 'ml-auto text-xs text-[var(--dashboard-text-muted)]',
     shortcutKey:
-      'rounded bg-[var(--dashboard-surface-elevated)] px-1 py-0.5 font-mono text-xs text-[var(--dashboard-text)]',
+      'bg-[var(--dashboard-surface-elevated)] px-1 py-0.5 font-mono text-xs text-[var(--dashboard-text)]',
     shortcutSeparator: 'mx-1',
   } as const;
 
@@ -146,11 +146,7 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
   }
 
   function handleSpecialAction(action: string): void {
-    if (action === 'add-node-here' && contextMenu.id) {
-      handleMenuAction('add-node');
-    } else {
-      handleMenuAction(action);
-    }
+    handleMenuAction(action);
   }
 
   const globalMenuItems: MenuItem[] = [
@@ -166,8 +162,6 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
   ];
 
   const nodeMenuItems: MenuItem[] = [
-    { action: 'add-node-here', label: 'Add Node', icon: <Plus className={iconClass} /> },
-    { type: 'separator' },
     { action: 'rename', label: 'Rename', shortcut: 'F2', icon: <Pencil className={iconClass} /> },
     { action: 'copy', label: 'Copy', shortcut: ['Ctrl', 'C'], icon: <Copy className={iconClass} /> },
     { action: 'cut', label: 'Cut', shortcut: ['Ctrl', 'X'], icon: <Scissors className={iconClass} /> },
@@ -180,6 +174,28 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
     ...(canUngroup || canDetach || canCollapse || canExpand ? [{ type: 'separator' } as MenuItem] : []),
     ...(isDrillableNode ? [{ action: 'drill', label: 'Drill into', icon: <GitFork className={iconClass} /> } as MenuItem] : []),
     ...(isDrillableNode ? [{ type: 'separator' } as MenuItem] : []),
+    { action: 'delete', label: 'Delete', shortcut: 'Del', icon: <Trash2 className={iconClass} />, danger: true },
+  ];
+
+  const groupMenuItems: MenuItem[] = [
+    { action: 'add-node-here', label: 'Add node inside', icon: <Plus className={iconClass} /> },
+    { type: 'separator' },
+    { action: 'rename', label: 'Rename', shortcut: 'F2', icon: <Pencil className={iconClass} /> },
+    ...(canCollapse ? [{ action: 'collapse', label: 'Collapse', icon: <FolderClosed className={iconClass} /> } as MenuItem] : []),
+    { type: 'separator' },
+    { action: 'delete', label: 'Delete', shortcut: 'Del', icon: <Trash2 className={iconClass} />, danger: true },
+  ];
+
+  const collapsedGroupMenuItems: MenuItem[] = [
+    { action: 'rename', label: 'Rename', shortcut: 'F2', icon: <Pencil className={iconClass} /> },
+    { action: 'expand', label: 'Expand', icon: <FolderOpen className={iconClass} /> },
+    { type: 'separator' },
+    { action: 'delete', label: 'Delete', shortcut: 'Del', icon: <Trash2 className={iconClass} />, danger: true },
+  ];
+
+  const edgeMenuItems: MenuItem[] = [
+    { action: 'rename', label: 'Rename', shortcut: 'F2', icon: <Pencil className={iconClass} /> },
+    { type: 'separator' },
     { action: 'delete', label: 'Delete', shortcut: 'Del', icon: <Trash2 className={iconClass} />, danger: true },
   ];
 
@@ -218,6 +234,15 @@ function ContextMenu({ onAction, selectedNodes = [] }: ContextMenuProps): React.
       break;
     case 'node':
       menuItems = nodeMenuItems;
+      break;
+    case 'group':
+      menuItems = groupMenuItems;
+      break;
+    case 'collapsed-group':
+      menuItems = collapsedGroupMenuItems;
+      break;
+    case 'edge':
+      menuItems = edgeMenuItems;
       break;
     case 'selection':
       menuItems = selectionMenuItems;

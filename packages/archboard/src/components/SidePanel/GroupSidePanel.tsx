@@ -13,10 +13,11 @@ import { renderHeaderIcon } from '../../utils/nodeIcons';
 import type { StatusType } from '../../types/workflow';
 import {
   FieldRow,
-  FieldDivider,
+  FieldGrid,
   SectionBlock,
   StatusBadge,
   ChipInput,
+  TechChipInput,
   LinkInput,
 } from './shared';
 
@@ -41,7 +42,14 @@ export function GroupSidePanel({ nodeId }: GroupSidePanelProps) {
   const data = node?.data;
 
   if (!node || !data) {
-    return <div className="text-xs text-slate-500 pt-2">Group not found.</div>;
+    return (
+      <div
+        className="text-xs pt-4 px-4"
+        style={{ color: '#888888', fontFamily: "'JetBrains Mono', monospace" }}
+      >
+        Group not found.
+      </div>
+    );
   }
 
   // Direct children count: nodes where parentId === nodeId
@@ -58,30 +66,38 @@ export function GroupSidePanel({ nodeId }: GroupSidePanelProps) {
   const scopeNodeId = activeView?.scopeNodeId ?? null;
   let belongsToContent: React.ReactNode;
   if (scopeNodeId === nodeId) {
-    belongsToContent = <span className="text-sm text-slate-400 italic">This view's scope</span>;
+    belongsToContent = (
+      <span style={{ color: '#888888', fontStyle: 'italic', fontSize: '12px', fontFamily: "'JetBrains Mono', monospace" }}>
+        This view&apos;s scope
+      </span>
+    );
   } else if (scopeNodeId) {
     const scopeNode = nodes[scopeNodeId];
     const scopeLabel = scopeNode?.data.label ?? scopeNodeId;
     const scopeC4Type = scopeNode?.data.c4Type ?? (scopeNode?.data.registryType as string | undefined);
     const scopeIcon = scopeC4Type ? renderHeaderIcon(scopeC4Type) : null;
     belongsToContent = (
-      <span className="inline-flex items-center gap-1.5 text-sm text-slate-300">
-        {scopeIcon && <span className="text-slate-400 shrink-0">{scopeIcon}</span>}
+      <span className="inline-flex items-center gap-1.5" style={{ color: '#E5E5E5', fontSize: '12px', fontFamily: "'JetBrains Mono', monospace" }}>
+        {scopeIcon && <span style={{ color: '#888888' }}>{scopeIcon}</span>}
         {scopeLabel}
       </span>
     );
   } else {
-    belongsToContent = <span className="text-sm text-slate-500">Context</span>;
+    belongsToContent = (
+      <span style={{ color: '#888888', fontSize: '12px', fontFamily: "'JetBrains Mono', monospace" }}>
+        Context
+      </span>
+    );
   }
 
-  // Diagrams: all views this group node appears in (via resolveVisibleSets for accuracy)
+  // Diagrams: all views this group node appears in
   const nodeViews = Object.values(views).filter((v) => {
     const { nodeIds } = resolveVisibleSets(nodes, edges, v, viewConfig);
     return nodeIds.has(nodeId);
   });
 
   const scope = data.scope ?? 'internal';
-  const status = (data.status ?? 'future') as StatusType;
+  const status = (data.status ?? 'live') as StatusType;
   const tags = Array.isArray(data.tags) ? data.tags : [];
   const technologies = Array.isArray(data.technologies) ? data.technologies : [];
   const links = Array.isArray(data.links) ? data.links : [];
@@ -90,13 +106,14 @@ export function GroupSidePanel({ nodeId }: GroupSidePanelProps) {
 
   function mutate(updates: Partial<typeof data>) {
     updateModelNodeData(nodeId, updates);
+    rederiveFromModel();
     markDirty();
   }
 
-  function toggleScope() {
-    if (!scope) return mutate({ scope: 'external' }), saveToHistory();
-    if (scope === 'external') return mutate({ scope: 'internal' }), saveToHistory();
-    mutate({ scope: undefined });
+  function toggleScope(e: React.MouseEvent) {
+    e.stopPropagation();
+    const next = scope === 'internal' ? 'external' : 'internal';
+    mutate({ scope: next });
     saveToHistory();
   }
 
@@ -135,86 +152,93 @@ export function GroupSidePanel({ nodeId }: GroupSidePanelProps) {
     saveToHistory();
   }
 
-  return (
-    <div className="text-slate-300">
-      {/* Type */}
-      <FieldRow label="Type">
-        <span className="text-sm text-slate-300">Group</span>
-      </FieldRow>
+  const valueStyle: React.CSSProperties = {
+    color: '#E5E5E5',
+    fontFamily: "'JetBrains Mono', monospace",
+    fontSize: '12px',
+  };
 
-      {/* Scope — plain text toggle */}
-      <FieldRow label="Scope">
-        {scope ? (
+  const mutedStyle: React.CSSProperties = {
+    color: '#888888',
+    fontFamily: "'JetBrains Mono', monospace",
+    fontSize: '12px',
+  };
+
+  return (
+    <div>
+      <FieldGrid>
+        {/* Type */}
+        <FieldRow label="Type">
+          <span style={valueStyle}>Group</span>
+        </FieldRow>
+
+        {/* Scope — binary toggle: Internal ↔ External */}
+        <FieldRow label="Scope">
           <button
             onClick={toggleScope}
-            className="text-sm text-slate-200 capitalize hover:text-slate-100 transition-colors"
-            title="Click to change scope"
+            className="capitalize transition-colors"
+            style={valueStyle}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#ffffff'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = '#E5E5E5'; }}
+            title="Click to toggle scope"
           >
             {scope}
           </button>
-        ) : (
-          <button
-            onClick={toggleScope}
-            className="text-sm text-slate-500 hover:text-slate-400 transition-colors"
-            title="Set scope"
-          >
-            —
-          </button>
-        )}
-      </FieldRow>
+        </FieldRow>
 
-      {/* Belongs to — active view's scope */}
-      <FieldRow label="Belongs to">
-        {belongsToContent}
-      </FieldRow>
+        {/* Belongs to */}
+        <FieldRow label="Belongs to">
+          {belongsToContent}
+        </FieldRow>
 
-      {/* Status — cycling pill badge */}
-      <FieldRow label="Status">
-        <StatusBadge value={status} onChange={setStatus} />
-      </FieldRow>
+        {/* Status */}
+        <FieldRow label="Status">
+          <StatusBadge value={status} onChange={setStatus} />
+        </FieldRow>
 
-      {/* Contains — direct children count */}
-      <FieldRow label="Contains">
-        <span className="text-sm text-slate-400">
-          {directChildCount} {directChildCount === 1 ? 'object' : 'objects'}
-        </span>
-      </FieldRow>
+        {/* Contains */}
+        <FieldRow label="Contains">
+          <span style={mutedStyle}>
+            {directChildCount} {directChildCount === 1 ? 'object' : 'objects'}
+          </span>
+        </FieldRow>
 
-      {/* In groups — read-only */}
-      <FieldRow label="In groups">
-        <span className="text-sm text-slate-400">{parentLabel ?? '—'}</span>
-      </FieldRow>
+        {/* In groups — read-only */}
+        <FieldRow label="In groups">
+          <span style={parentLabel ? valueStyle : mutedStyle}>{parentLabel ?? '—'}</span>
+        </FieldRow>
 
-      {/* Diagrams — navigable list of views this group appears in */}
-      <FieldRow label="Diagrams">
-        {nodeViews.length === 0 ? (
-          <span className="text-sm text-slate-500">Not in any diagram</span>
-        ) : (
-          <div className="flex flex-col gap-0.5">
-            {nodeViews.map((v) => (
-              <button
-                key={v.id}
-                onClick={() => { setActiveView(v.id); rederiveFromModel(); }}
-                className={`text-sm text-left transition-colors ${
-                  v.id === activeViewId
-                    ? 'text-slate-200 font-medium'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {v.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </FieldRow>
-
-      <FieldDivider />
+        {/* Diagrams */}
+        <FieldRow label="Diagrams">
+          {nodeViews.length === 0 ? (
+            <span style={mutedStyle}>—</span>
+          ) : (
+            <div className="flex flex-col gap-0.5 items-end">
+              {nodeViews.map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => { setActiveView(v.id); rederiveFromModel(); }}
+                  className="transition-colors text-right"
+                  style={v.id === activeViewId ? valueStyle : mutedStyle}
+                  onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#E5E5E5'; }}
+                  onMouseLeave={(e) => {
+                    (e.currentTarget as HTMLElement).style.color =
+                      v.id === activeViewId ? '#E5E5E5' : '#888888';
+                  }}
+                >
+                  {v.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </FieldRow>
+      </FieldGrid>
 
       {/* Tags */}
       <SectionBlock label="Tags">
         <ChipInput
           values={tags}
-          placeholder="Add tag"
+          placeholder="tag"
           onAdd={addTag}
           onRemove={removeTag}
         />
@@ -222,9 +246,9 @@ export function GroupSidePanel({ nodeId }: GroupSidePanelProps) {
 
       {/* Technology */}
       <SectionBlock label="Technology">
-        <ChipInput
+        <TechChipInput
           values={technologies}
-          placeholder="Add technology"
+          placeholder="technology"
           onAdd={addTech}
           onRemove={removeTech}
         />

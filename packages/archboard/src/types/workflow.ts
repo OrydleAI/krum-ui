@@ -66,6 +66,7 @@ export type WorkflowNodeType =
   | 'default'
   | 'custom'
   | 'group'
+  | 'collapsed-group'
   | 'sticky-note';
 
 // Properly typed React Flow Node with our data shape
@@ -165,6 +166,10 @@ export interface WorkflowCanvasRef {
   importWorkflow: (json: WorkflowJSON) => void;
   exportWorkflow: () => WorkflowJSON;
   forceSaveNow?: () => Promise<boolean>;
+  /** Close the side panel with the normal slide-out animation. */
+  closePanel?: () => void;
+  /** Close the side panel instantly (no animation) — use when switching contexts like chat opening. */
+  closePanelInstant?: () => void;
 }
 
 export interface ClipboardData {

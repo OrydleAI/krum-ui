@@ -28,6 +28,8 @@ export interface ContextMenuUI {
   setIsPaletteOpen: (open: boolean) => void;
   setContextMenuAddPosition: (pos: { x: number; y: number } | null) => void;
   setAutoConnectSourceNodeId: (id: string | null) => void;
+  setContextMenuTargetGroupId: (id: string | null) => void;
+  handleEdgeDelete: (edgeId: string) => void;
 }
 
 /** Grouped actions */
@@ -43,7 +45,6 @@ export interface ContextMenuActions {
 export interface ContextMenuDialogs {
   openGroupDeleteDialog: (groupId: string, childCount: number) => void;
   openNodeDeleteDialog: (nodeIds: string[], otherViewCount: number) => void;
-  openRenameDialog: (nodeId: string, currentValue: string) => void;
   openColorPicker: (nodeIds: string[], currentColor: string, position: { x: number; y: number }) => void;
 }
 
@@ -77,9 +78,9 @@ export function useContextMenuActions(
 ): UseContextMenuActionsReturn {
   const { refs, ui, actions, dialogs, config } = options;
   const { reactFlowInstance, isDeletingRef } = refs;
-  const { setIsPaletteOpen, setContextMenuAddPosition, setAutoConnectSourceNodeId } = ui;
+  const { setIsPaletteOpen, setContextMenuAddPosition, setAutoConnectSourceNodeId, setContextMenuTargetGroupId, handleEdgeDelete } = ui;
   const { addNode, saveToHistory, autoLayout, closeMenu } = actions;
-  const { openGroupDeleteDialog, openNodeDeleteDialog, openRenameDialog, openColorPicker } = dialogs;
+  const { openGroupDeleteDialog, openNodeDeleteDialog, openColorPicker } = dialogs;
   const { selectionClearDelayMs } = config;
 
   // Get store actions - these are stable references
@@ -102,6 +103,8 @@ export function useContextMenuActions(
     detachNodeFromGroup,
     pushViewToStack,
     rederiveFromModel,
+    setPendingInlineEditNodeId,
+    setPendingEdgeLabelEditId,
   } = useWorkflowStore();
 
   const handlePaneContextMenu = useCallback((event: MouseEvent | React.MouseEvent) => {
@@ -132,8 +135,15 @@ export function useContextMenuActions(
     if (!isThisNodeSelected) {
       setNodes(nodes.map(n => ({ ...n, selected: n.id === node.id })));
     }
-    
-    openMenu('node', { x: event.clientX, y: event.clientY }, node.id);
+
+    // Emit specialised menu types for group and collapsed-group nodes
+    if (node.type === 'collapsed-group') {
+      openMenu('collapsed-group', { x: event.clientX, y: event.clientY }, node.id);
+    } else if (node.type === 'group') {
+      openMenu('group', { x: event.clientX, y: event.clientY }, node.id);
+    } else {
+      openMenu('node', { x: event.clientX, y: event.clientY }, node.id);
+    }
   }, [openMenu, setNodes]);
 
   const handleEdgeContextMenu = useCallback((event: React.MouseEvent, edge: Edge) => {
@@ -144,7 +154,7 @@ export function useContextMenuActions(
     if (!isEdgeSelected) {
       setEdges(edges.map(e => ({ ...e, selected: e.id === edge.id })));
     }
-    openMenu('selection', { x: event.clientX, y: event.clientY }, edge.id);
+    openMenu('edge', { x: event.clientX, y: event.clientY }, edge.id);
   }, [openMenu, setEdges]);
 
   const handleContextMenuAction = useCallback((action: string) => {
@@ -219,11 +229,20 @@ export function useContextMenuActions(
         break;
         
       case 'rename': {
-        const selectedNodesList = nodes.filter(n => n.selected);
-        if (selectedNodesList.length > 0) {
-          const nodeToRename = selectedNodesList[0];
-          if (nodeToRename && nodeToRename.data?.label) {
-            openRenameDialog(nodeToRename.id, String(nodeToRename.data.label));
+        const { contextMenu: cm } = useWorkflowStore.getState();
+        const targetId = cm.id;
+        if (cm.menuType === 'edge') {
+          // Inline edge label edit
+          if (targetId) {
+            setPendingEdgeLabelEditId(targetId);
+          }
+        } else if (targetId) {
+          setPendingInlineEditNodeId(targetId);
+        } else {
+          // Fallback: rename the first selected node
+          const selectedNodesList = nodes.filter(n => n.selected);
+          if (selectedNodesList.length > 0 && selectedNodesList[0]) {
+            setPendingInlineEditNodeId(selectedNodesList[0].id);
           }
         }
         closeMenu();
@@ -244,6 +263,19 @@ export function useContextMenuActions(
         break;
       }
       
+      case 'add-node-here': {
+        // Used by the group context menu: open palette and attach created node inside this group
+        const { contextMenu: cm } = useWorkflowStore.getState();
+        if (cm.id && cm.position) {
+          setContextMenuTargetGroupId(cm.id);
+          setContextMenuAddPosition(cm.position);
+          setAutoConnectSourceNodeId(null);
+          setIsPaletteOpen(true);
+        }
+        closeMenu();
+        break;
+      }
+
       case 'group': {
         groupSelectedNodes();
         saveToHistory();
@@ -254,7 +286,7 @@ export function useContextMenuActions(
         const selectedNodes = nodes.filter(n => n.selected);
         
         const groupNodes = selectedNodes.filter(node => 
-          node.type === 'group' || (node.type === 'custom' && node.data?.originalType === 'group')
+          node.type === 'group'
         );
         
         const groupedNodes = selectedNodes.filter(node => 
@@ -313,8 +345,7 @@ export function useContextMenuActions(
           if (selectedNode.data?.c4Level && selectedNode.data?.children && 
               Array.isArray(selectedNode.data.children) && selectedNode.data.children.length > 0) {
             collapseC4Node(selectedNode.id);
-          } else if (selectedNode.type === 'group' || 
-                     (selectedNode.type === 'custom' && selectedNode.data?.originalType === 'group')) {
+          } else if (selectedNode.type === 'group') {
             collapseGroup(selectedNode.id);
           }
 
@@ -329,7 +360,7 @@ export function useContextMenuActions(
         if (selectedNode) {
           if (selectedNode.data?.c4Level && selectedNode.data?.collapsed) {
             expandC4Node(selectedNode.id);
-          } else if (selectedNode.data?.isCollapsed === true) {
+          } else if (selectedNode.type === 'collapsed-group') {
             expandCollapsedNode(selectedNode.id);
           }
 
@@ -339,12 +370,20 @@ export function useContextMenuActions(
       }
       
       case 'delete': {
+        const { contextMenu: cm } = useWorkflowStore.getState();
+        // Edge deletion via context menu
+        if (cm.menuType === 'edge' && cm.id) {
+          handleEdgeDelete(cm.id);
+          closeMenu();
+          break;
+        }
+
         const selectedNodeIds = nodes.filter(n => n.selected).map(n => n.id);
         
-        // Check for group with children
+        // Check for group with children (also covers collapsed-group — it still has parentId children in the model)
         const groupWithChildren = nodes.find(n => 
           selectedNodeIds.includes(n.id) && 
-          n.type === 'group' && 
+          (n.type === 'group' || n.type === 'collapsed-group') && 
           nodes.some(child => child.parentId === n.id)
         );
         
@@ -420,10 +459,13 @@ export function useContextMenuActions(
     setIsPaletteOpen,
     setContextMenuAddPosition,
     setAutoConnectSourceNodeId,
+    setContextMenuTargetGroupId,
+    handleEdgeDelete,
     openGroupDeleteDialog,
     openNodeDeleteDialog,
-    openRenameDialog,
     openColorPicker,
+    setPendingInlineEditNodeId,
+    setPendingEdgeLabelEditId,
     setNodes,
     setEdges,
     copy,

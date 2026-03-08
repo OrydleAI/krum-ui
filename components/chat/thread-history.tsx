@@ -110,7 +110,7 @@ export function ThreadHistory({ onThreadSelect, currentThreadId }: ThreadHistory
   }
 
   return (
-    <div className="flex flex-col h-full bg-card border rounded-lg">
+    <div className="flex flex-col h-full bg-card border rounded-none">
       {/* Header */}
       <div className="p-4 border-b">
         <div className="flex items-center justify-between">
@@ -215,7 +215,7 @@ const ThreadItem = React.memo<{
     <div
       onClick={onClick}
       className={`
-        p-3 rounded-lg cursor-pointer transition-all hover:bg-muted/50
+        p-3 rounded-none cursor-pointer transition-all hover:bg-muted/50
         ${isActive ? 'bg-primary/10 border border-primary/20' : 'hover:bg-muted'}
       `}
     >

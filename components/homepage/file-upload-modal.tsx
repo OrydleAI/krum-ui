@@ -59,25 +59,25 @@ export function FileUploadModal({ open, onOpenChange }: FileUploadModalProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md bg-panel border-border">
         <DialogHeader>
-          <DialogTitle>Upload Project Files</DialogTitle>
-          <DialogDescription>
+          <DialogTitle className="text-sm font-semibold">Upload Project Files</DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground">
             Add existing documentation, requirements, or connect your GitHub repository
           </DialogDescription>
         </DialogHeader>
 
         <Tabs defaultValue="files" className="w-full">
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="files">Upload Files</TabsTrigger>
-            <TabsTrigger value="github">GitHub</TabsTrigger>
+          <TabsList className="grid w-full grid-cols-2 bg-muted/40 h-8 rounded-sm p-0.5">
+            <TabsTrigger value="files" className="text-xs rounded-sm h-7">Upload Files</TabsTrigger>
+            <TabsTrigger value="github" className="text-xs rounded-sm h-7">GitHub</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="files" className="space-y-4">
+          <TabsContent value="files" className="space-y-3 mt-3">
             {/* File drop zone */}
             <div
-              className={`relative border-2 border-dashed rounded-lg p-6 transition-colors ${
-                dragActive ? "border-primary bg-primary/5" : "border-border"
+              className={`relative border border-dashed rounded-sm p-6 transition-colors ${
+                dragActive ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"
               }`}
               onDragEnter={handleDrag}
               onDragLeave={handleDrag}
@@ -85,9 +85,9 @@ export function FileUploadModal({ open, onOpenChange }: FileUploadModalProps) {
               onDrop={handleDrop}
             >
               <div className="text-center">
-                <Upload className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-                <p className="text-sm text-muted-foreground mb-2">Drag and drop files here, or click to browse</p>
-                <p className="text-xs text-muted-foreground">Supports: .md, .txt, .pdf, .docx</p>
+                <Upload className="mx-auto h-8 w-8 text-muted-foreground mb-3" />
+                <p className="text-xs text-muted-foreground mb-1">Drag and drop files here, or click to browse</p>
+                <p className="text-[10px] text-muted-foreground/60">Supports: .md, .txt, .pdf, .docx</p>
               </div>
               <input
                 type="file"
@@ -100,21 +100,21 @@ export function FileUploadModal({ open, onOpenChange }: FileUploadModalProps) {
 
             {/* File list */}
             {files.length > 0 && (
-              <div className="space-y-2">
-                <Label>Selected Files</Label>
-                <div className="space-y-2 max-h-32 overflow-y-auto">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Selected Files</Label>
+                <div className="space-y-1 max-h-32 overflow-y-auto">
                   {files.map((file, index) => (
                     <motion.div
                       key={index}
-                      initial={{ opacity: 0, x: -20 }}
+                      initial={{ opacity: 0, x: -10 }}
                       animate={{ opacity: 1, x: 0 }}
-                      className="flex items-center justify-between p-2 bg-muted rounded-md"
+                      className="flex items-center justify-between p-2 bg-muted/40 rounded-sm border border-border"
                     >
                       <div className="flex items-center gap-2">
-                        <File className="h-4 w-4" />
-                        <span className="text-sm truncate">{file.name}</span>
+                        <File className="h-3 w-3 text-muted-foreground" />
+                        <span className="text-xs truncate">{file.name}</span>
                       </div>
-                      <Button variant="ghost" size="sm" onClick={() => removeFile(index)} className="h-6 w-6 p-0">
+                      <Button variant="ghost" size="sm" onClick={() => removeFile(index)} className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground">
                         <X className="h-3 w-3" />
                       </Button>
                     </motion.div>
@@ -124,34 +124,34 @@ export function FileUploadModal({ open, onOpenChange }: FileUploadModalProps) {
             )}
           </TabsContent>
 
-          <TabsContent value="github" className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="github-url">Repository URL</Label>
+          <TabsContent value="github" className="space-y-3 mt-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="github-url" className="text-xs text-muted-foreground">Repository URL</Label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
-                  <Github className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Github className="absolute left-3 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
                   <Input
                     id="github-url"
                     placeholder="https://github.com/username/repository"
                     value={githubUrl}
                     onChange={(e) => setGithubUrl(e.target.value)}
-                    className="pl-10"
+                    className="pl-8 h-8 text-xs"
                   />
                 </div>
-                <Button variant="outline">Connect</Button>
+                <Button variant="outline" className="h-8 text-xs">Connect</Button>
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[10px] text-muted-foreground">
               We'll analyze your repository structure and existing documentation
             </p>
           </TabsContent>
         </Tabs>
 
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => onOpenChange(false)}>Continue</Button>
+          <Button size="sm" onClick={() => onOpenChange(false)}>Continue</Button>
         </div>
       </DialogContent>
     </Dialog>

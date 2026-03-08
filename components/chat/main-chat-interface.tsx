@@ -5,7 +5,6 @@ import {
   Send,
   Plus,
   Zap,
-  GripVertical,
   RotateCcw,
   ChevronDown,
   User,
@@ -16,11 +15,10 @@ import {
   AlertTriangle,
   PanelLeftClose,
   PanelLeftOpen,
+  History,
 } from "lucide-react"
 import dynamic from "next/dynamic"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,9 +28,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ChatMessage } from "./chat-messages"
 import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
-import { TodoList } from "./todo-list"
+
 import { TodoPanel } from "./todo-panel"
-import { ScrumTab } from "./scrum-tab"
 import { PreviewTab } from "./preview-tab"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
@@ -51,6 +48,7 @@ import type { Project, ProjectThread } from "@/lib/types/database";
 import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync";
 import { isTaskToolCall, normalizeNodeName } from "@/lib/utils/subagent-events";
 import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message";
+import { cn } from "@/lib/utils";
 
 const LazyArchTab = dynamic(
   () => import("./arch-tab").then((mod) => mod.ArchTab),
@@ -75,6 +73,7 @@ interface ChatInterfaceProps {
   onFilesUpdate: (files: Record<string, string>) => void;
   onNewThread: () => void;
   isLoadingThreadState: boolean;
+  isCreatingThread?: boolean;
   todos: TodoItem[];
   files: Record<string, string>;
   authError?: string | null;
@@ -101,6 +100,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     onFilesUpdate,
     onNewThread,
     isLoadingThreadState,
+    isCreatingThread = false,
     todos,
     files,
     authError,
@@ -141,8 +141,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
   // URL state management for thread persistence
   const [input, setInput] = useState("")
-  const [leftPanelWidth, setLeftPanelWidth] = useState(35)
-  const [isDragging, setIsDragging] = useState(false)
   const [initialDispatchError, setInitialDispatchError] = useState<string | null>(null)
   
   // Files and todos state from agent memory
@@ -151,6 +149,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   const [agentSubAgents, setAgentSubAgents] = useState<SubAgent[]>([])
   const [agentToolCalls, setAgentToolCalls] = useState<ToolCall[]>([])
   const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false);
+
+  // Chat panel resize state
+  const [chatPanelWidth, setChatPanelWidth] = useState(360)
+  const isResizingChatRef = useRef(false)
+  const resizeChatStartX = useRef(0)
+  const resizeChatStartWidth = useRef(0)
+
   const taskHistoryRef = useRef<Map<string, Array<{
     id: string;
     content: string;
@@ -424,6 +429,15 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     setIsChatPanelCollapsed(!isChatPanelCollapsed);
   }, [isChatPanelCollapsed, setIsChatPanelCollapsed]);
 
+  const handleResizeChatStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    isResizingChatRef.current = true
+    resizeChatStartX.current = e.clientX
+    resizeChatStartWidth.current = chatPanelWidth
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }, [chatPanelWidth])
+
   const handleProjectSelect = (projectId: number) => {
     router.push(`/chat?projectId=${projectId}`)
   }
@@ -437,22 +451,34 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     });
   }, [processedMessages, isLoading, scrollMessagesToBottom]);
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setInput(e.target.value)
+  const floatingTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const sidebarTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    // Auto-grow
+    e.target.style.height = 'auto';
+    e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
   }
+
+  const handleSend = useCallback(() => {
+    if (isRuntimeDisabled || !threadId) return;
+    const messageText = input.trim();
+    if (!messageText || isLoading) return;
+    shouldAutoScrollRef.current = true;
+    sendMessage(messageText);
+    setInput("");
+    // Reset textarea heights
+    if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = 'auto';
+    if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = 'auto';
+  }, [input, isLoading, sendMessage, isRuntimeDisabled, threadId]);
 
   const handleSubmit = useCallback(
       (e: FormEvent) => {
         e.preventDefault();
-        if (isRuntimeDisabled) return;
-        if (!threadId) return;
-        const messageText = input.trim();
-        if (!messageText || isLoading) return;
-        shouldAutoScrollRef.current = true;
-        sendMessage(messageText);
-        setInput("");
+        handleSend();
       },
-      [input, isLoading, sendMessage, isRuntimeDisabled, threadId],
+      [handleSend],
     );
 
   const handleStopStream = useCallback(() => {
@@ -555,6 +581,28 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     };
   }, [threadId, processedMessages.length, scrollMessagesToBottom, isLoadingThreadState]);
 
+  // Chat panel drag-to-resize mouse event handlers
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingChatRef.current) return
+      const delta = resizeChatStartX.current - e.clientX
+      const newWidth = Math.min(450, Math.max(240, resizeChatStartWidth.current + delta))
+      setChatPanelWidth(newWidth)
+    }
+    const handleMouseUp = () => {
+      if (!isResizingChatRef.current) return
+      isResizingChatRef.current = false
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+    document.addEventListener('mousemove', handleMouseMove)
+    document.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove)
+      document.removeEventListener('mouseup', handleMouseUp)
+    }
+  }, [])
+
   // Watch for completed file operation tool calls and queue updates
   // Uses allToolCalls from useChat which properly tracks tool call status
   useEffect(() => {
@@ -650,38 +698,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
     previousFileContentsRef.current = new Map(Object.entries(files));
   }, [files, currentProject?.sandbox_id, queueFileOperation, isRuntimeDisabled]);
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    setIsDragging(true)
-    e.preventDefault()
-  }
-
-  const handleMouseMove = (e: MouseEvent) => {
-    if (!isDragging || !containerRef.current) return
-
-    const containerRect = containerRef.current.getBoundingClientRect()
-    const newWidth = ((e.clientX - containerRect.left) / containerRect.width) * 100
-
-    // Constrain between 30% and 70%
-    const constrainedWidth = Math.min(Math.max(newWidth, 30), 70)
-    setLeftPanelWidth(constrainedWidth)
-  }
-
-  const handleMouseUp = () => {
-    setIsDragging(false)
-  }
-
-  useEffect(() => {
-    if (isDragging) {
-      document.addEventListener("mousemove", handleMouseMove)
-      document.addEventListener("mouseup", handleMouseUp)
-
-      return () => {
-        document.removeEventListener("mousemove", handleMouseMove)
-        document.removeEventListener("mouseup", handleMouseUp)
-      }
-    }
-  }, [isDragging])
-
   // Agent display mapping for labels (krum-langgraph: 4 agents)
   const agentLabels: Record<string, string> = {
     supervisor: "Supervisor",
@@ -706,6 +722,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
       message: (typeof processedMessages)[number]["message"];
       toolCalls: (typeof processedMessages)[number]["toolCalls"];
       showAvatar?: boolean;
+      showAgentLabel?: boolean;
       messageMetadata?: { streamMetadata?: Record<string, unknown> };
       executionContext?: ReturnType<typeof messageExecutionContexts.get>;
       nestedMessages: NestedMessage[];
@@ -1025,7 +1042,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
   }, [processedMessages, messageExecutionContexts, getMessagesMetadata, messages, isLoading]);
 
   const orderedMessagesForRender = useMemo(() => {
-    return messagesForRender
+    const sorted = messagesForRender
       .map((item, index) => ({ item, index }))
       .sort((left, right) => {
         const leftRaw = (left.item.message as any)?.created_at;
@@ -1043,6 +1060,25 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
         return left.index - right.index;
       })
       .map(({ item }) => item);
+
+    // Post-process: compute showAgentLabel (true only when agent type changes from previous AI message)
+    let lastAgentType: string | null = null;
+    return sorted.map((item) => {
+      if (item.message.type === "human") {
+        return { ...item, showAgentLabel: false };
+      }
+      const streamNode = item.messageMetadata?.streamMetadata?.langgraph_node;
+      const rawAgentName =
+        (typeof streamNode === "string" && streamNode) ||
+        item.executionContext?.sourceNode ||
+        ((item.message as any).name as string | undefined) ||
+        ((item.message as any).agent as string | undefined) ||
+        "supervisor";
+      const agentType = normalizeNodeName(rawAgentName) || "supervisor";
+      const showAgentLabel = agentType !== lastAgentType;
+      lastAgentType = agentType;
+      return { ...item, showAgentLabel };
+    });
   }, [messagesForRender]);
 
   useEffect(() => {
@@ -1080,56 +1116,42 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
 
   return (
     <div className="h-full flex flex-col">
-      {/* Header Navbar */}
-      <div className="border-b border-border bg-card p-4">
-        <div className="flex items-center justify-between">
-          {/* Left Side - Krum Logo/Brand */}
-          <div className="flex items-center gap-4">
-            <Button 
-              variant="ghost" 
-              onClick={() => router.push("/")}
-              className="flex items-center gap-2 text-xl font-bold hover:bg-transparent"
-            >
-              <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-primary-foreground font-bold">
-                K
-              </div>
-              Krum
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={toggleChatPanel}
-              title={isChatPanelCollapsed ? "Open chat panel" : "Collapse chat panel"}
-              aria-label={isChatPanelCollapsed ? "Open chat panel" : "Collapse chat panel"}
-            >
-              {isChatPanelCollapsed ? (
-                <PanelLeftOpen className="h-4 w-4" />
-              ) : (
-                <PanelLeftClose className="h-4 w-4" />
-              )}
-            </Button>
-          </div>
+      {/* ── Header Navbar ─────────────────────────────────────────────────────── */}
+      <div className="border-b border-border bg-panel h-12 px-3 grid grid-cols-[1fr_auto_1fr] items-center shrink-0">
 
-          {/* Center - Project and Thread Selectors */}
-          <div className="flex items-center gap-2">
-            {/* Project Selector */}
+        {/* Left — Logo + project selector */}
+        <div className="flex items-center gap-2 xl:gap-40 min-w-0 overflow-hidden">
+          <Button
+            variant="ghost"
+            onClick={() => router.push("/")}
+            className="flex items-center gap-2 h-8 px-2 text-sm font-semibold hover:bg-muted/40 shrink-0"
+          >
+            <div className="w-7 h-7 bg-primary rounded-sm flex items-center justify-center text-primary-foreground font-bold text-sm">
+              K
+            </div>
+            Krum
+          </Button>
+
+          {/* Project Selector */}
+          <div className="min-w-0 shrink">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="flex items-center gap-2 text-lg font-semibold">
-                  {currentProject?.name || "Select Project"}
-                  <ChevronDown className="h-4 w-4" />
+                <Button variant="ghost" className="h-8 px-2 text-sm gap-1 font-medium max-w-52 min-w-0 overflow-hidden">
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{currentProject?.name || "Select Project"}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="center" className="w-64">
+              <DropdownMenuContent align="start" sideOffset={0} className="w-60 rounded-none">
                 {projects.map((project) => (
                   <DropdownMenuItem
                     key={project.id}
                     onClick={() => handleProjectSelect(project.id)}
-                    className="flex items-center gap-2"
+                    className="flex items-center gap-2 text-sm"
                   >
-                    <FolderOpen className="h-4 w-4" />
-                    <div className="flex-1">
-                      <div className="font-medium">{project.name}</div>
+                    <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="font-medium truncate">{project.name}</div>
                       {project.project_threads?.[0]?.last_message_at && (
                         <div className="text-xs text-muted-foreground">
                           {formatDistanceToNow(new Date(project.project_threads[0].last_message_at), { addSuffix: true })}
@@ -1139,413 +1161,88 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleNewProject}>
-                  <Plus className="mr-2 h-4 w-4" />
+                <DropdownMenuItem onClick={handleNewProject} className="text-sm">
+                  <Plus className="mr-2 h-3.5 w-3.5" />
                   New Project
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-
-            {/* Thread Selector */}
-            {currentProject && (
-              <>
-                <span className="text-muted-foreground">/</span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" className="flex items-center gap-2">
-                      {currentThread?.title || "Select Thread"}
-                      <ChevronDown className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="center" className="w-64">
-                    {threads.map((thread) => (
-                      <DropdownMenuItem
-                        key={thread.langgraph_thread_id}
-                        onClick={() => handleThreadSelect(thread.langgraph_thread_id)}
-                        className="flex items-center justify-between"
-                      >
-                        <div className="flex-1">
-                          <div className="font-medium">{thread.title || `Thread ${thread.langgraph_thread_id.slice(0, 8)}`}</div>
-                          {thread.last_message_at && (
-                            <div className="text-xs text-muted-foreground">
-                              {formatDistanceToNow(new Date(thread.last_message_at), { addSuffix: true })}
-                            </div>
-                          )}
-                        </div>
-                        {thread.is_latest && (
-                          <span className="text-xs bg-primary/10 text-primary px-2 py-1 rounded-full">
-                            Latest
-                          </span>
-                        )}
-                      </DropdownMenuItem>
-                    ))}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={handleNewThread}
-                      disabled={isRuntimeDisabled}
-                    >
-                      <Plus className="mr-2 h-4 w-4" />
-                      {isRuntimeDisabled ? "New Thread (disabled)" : "New Thread"}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
-            )}
           </div>
+        </div>
 
-          {/* Right Side - Profile */}
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="h-8 w-8 rounded-full">
-                  <Avatar className="h-8 w-8">
-                    <AvatarImage src={session?.user?.image || ""} alt={session?.user?.name || ""} />
-                    <AvatarFallback>
-                      {session?.user?.name?.charAt(0) || session?.user?.email?.charAt(0) || "U"}
-                    </AvatarFallback>
-                  </Avatar>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem className="flex-col items-start">
-                  <div className="font-medium">{session?.user?.name}</div>
-                  <div className="text-sm text-muted-foreground">{session?.user?.email}</div>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem>
-                  <Settings className="mr-2 h-4 w-4" />
-                  Settings
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => signOut()}>
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Sign Out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+        {/* Center — Tab strip: Files / Arch / Preview (grid center column, always centered) */}
+        <nav className="flex h-full items-center gap-6">
+          {(["files", "arch", "preview"] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`relative h-12 flex items-center font-medium text-xs uppercase tracking-wide border-b-2 px-1 transition-colors whitespace-nowrap ${
+                activeTab === tab
+                  ? "text-white border-primary"
+                  : "text-muted-foreground hover:text-white border-transparent hover:border-border"
+              }`}
+            >
+              {tab === "files" ? "Files" : tab === "arch" ? "Architecture" : "Preview"}
+            </button>
+          ))}
+        </nav>
+
+        {/* Right — User menu */}
+        <div className="flex items-center justify-end">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="h-8 w-8 p-0 rounded-sm">
+                <div className="h-7 w-7 rounded-sm bg-muted flex items-center justify-center">
+                  <User className="h-4 w-4 text-muted-foreground" />
+                </div>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem className="flex-col items-start text-sm">
+                <div className="font-medium">{session?.user?.name}</div>
+                <div className="text-xs text-muted-foreground">{session?.user?.email}</div>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-sm">
+                <Settings className="mr-2 h-4 w-4" />
+                Settings
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => signOut()} className="text-sm">
+                <LogOut className="mr-2 h-4 w-4" />
+                Sign Out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
-      {/* Main Content */}
+      {/* ── Main Content ──────────────────────────────────────────────────────── */}
       <div ref={containerRef} className="flex-1 flex overflow-hidden relative min-h-0">
-        {!isChatPanelCollapsed && (
-          <>
-        {/* Left Panel - Chat Area */}
-        <div className="flex flex-col border-r border-border overflow-hidden" style={{ width: `${leftPanelWidth}%` }}>
-          {isRuntimeDisabled && (
-            <div className="border-b border-amber-500/40 bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-              <div className="flex items-center gap-2 text-sm">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>LangGraph runtime is disabled in this environment. Chat execution is read-only.</span>
-              </div>
-            </div>
-          )}
 
-          {/* Current Agent Indicator */}
-          {agentRuntimeEnabled && (chatCurrentAgent || isLoading) && (
-            <div className="border-b border-border p-3">
-              <CurrentAgentIndicator
-                currentAgent={chatCurrentAgent || agentState.currentAgent}
-                status={isWaitingApproval ? "waiting_approval" : (isLoading ? "working" : agentState.agentStatus)}
-                statusMessage={agentState.statusMessage || undefined}
-                workingOnFile={pendingToolCall?.file_path}
-              />
-            </div>
-          )}
-          
-          {/* New DeepAgents Todo Panel - Replaces old TodoList */}
-          {todos && todos.length > 0 && (
-            <TodoPanel todos={todos} />
-          )}
-          
-          {/* Chat Messages */}
-          <div
-            ref={messagesScrollRef}
-            onScroll={handleMessagesScroll}
-            className="flex-1 overflow-y-auto p-4 space-y-4"
-          >
-            
-            {(chatError || (authError && messages.length > 0)) && (
-              <div className="bg-red-50 border border-red-200 p-3 rounded-lg">
-                <div className="flex items-center justify-between">
-                  <div className="text-red-700 text-sm">{chatError || authError}</div>
-                  <Button variant="ghost" size="sm" onClick={handleRetry} disabled={isRetrying}>
-                    <RotateCcw className={`h-3 w-3 mr-1 ${isRetrying ? 'animate-spin' : ''}`} />
-                    {isRetrying ? 'Retrying...' : 'Retry'}
-                  </Button>
-                </div>
-              </div>
-            )}
-            {hasPendingInitialForThread && initialDispatchStatus === "failed" && (
-              <div className="bg-card border border-border p-3 rounded-lg">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-medium text-foreground">
-                      Initial message was not confirmed
-                    </div>
-                    <div className="text-sm text-muted-foreground">
-                      {initialDispatchError ?? "Retry to send the first message for this thread."}
-                    </div>
-                  </div>
-                  <Button size="sm" variant="outline" onClick={handleRetryInitialDispatch}>
-                    Retry
-                  </Button>
-                </div>
-              </div>
-            )}
-            <div className="space-y-4 flex flex-col">
-              {showInitialDispatchLoader ? (
-                <div className="text-center text-muted-foreground py-12">
-                  <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <div className="animate-spin h-5 w-5 border-2 border-primary border-t-transparent rounded-full" />
-                  </div>
-                  <div className="text-lg font-medium mb-2">Sending initial message...</div>
-                  <div className="text-sm">
-                    Your thread is ready. Dispatching the first message now.
-                  </div>
-                </div>
-              ) : processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (
-                <div className="text-center text-muted-foreground py-12">
-                  {!threadId ? (
-                    // No thread selected - project has no threads
-                    <div>
-                      <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <Plus className="h-6 w-6 text-primary" />
-                      </div>
-                      <div className="text-lg font-medium mb-2">Start Your First Conversation</div>
-                      <div className="text-sm mb-4">
-                        {isRuntimeDisabled
-                          ? "Agent runtime is disabled, so new threads cannot be created in this environment."
-                          : "This project doesn't have any threads yet. Click \"New Thread\" to start your first conversation with Krum AI."}
-                      </div>
-                      <Button 
-                        onClick={handleNewThread} 
-                        className="mx-auto"
-                        disabled={!currentProject || isRuntimeDisabled}
-                      >
-                        <Plus className="h-4 w-4 mr-2" />
-                        {isRuntimeDisabled ? "Thread Creation Disabled" : "Start New Thread"}
-                      </Button>
-                    </div>
-                  ) : (
-                    // Thread selected but no messages
-                    <div>
-                      <div className="text-lg font-medium mb-2">Welcome to Krum AI</div>
-                      <div className="text-sm">
-                        Start a conversation with your AI assistant in "{currentProject?.name}". 
-                        Select an agent and type your message below.
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {orderedMessagesForRender.map((data) => {
-                    return (
-                      <ChatMessage
-                        key={data.messageId}
-                        message={data.message}
-                        toolCalls={data.toolCalls}
-                        nestedMessages={data.nestedMessages}
-                        messageMetadata={data.messageMetadata}
-                        executionContext={data.executionContext}
-                        showAvatar={data.showAvatar ?? true}
-                        onSelectSubAgent={handleSelectSubAgent}
-                        selectedSubAgent={selectedSubAgent}
-                      />
-                    );
-                  })}
-
-                  {/* Loading Indicator - pinned near message tail */}
-                  {(isLoading || isRetrying) && !isWaitingApproval && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                      <span className="text-sm">
-                        {isRetrying
-                          ? "Reconnecting to LangGraph..."
-                          : `${currentAgentLabel || "Agent"} is thinking...`}
-                      </span>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* Pending Approval Checkpoint */}
-              {pendingCheckpoint && (
-                <div className="mb-4">
-                  <ApprovalCheckpointCard
-                    checkpoint={pendingCheckpoint}
-                    onApprove={handleApproveCheckpoint}
-                    onReject={handleRejectCheckpoint}
-                  />
-                </div>
-              )}
-
-              {/* Waiting for Approval Indicator */}
-              {isWaitingApproval && !pendingCheckpoint && (
-                <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
-                  <PauseCircle className="h-5 w-5" />
-                  <span className="text-sm font-medium">
-                    Workflow paused - awaiting your approval
-                  </span>
-                </div>
-              )}
-
-              <div ref={messagesEndRef} />
-            </div>
+        {/* Persistent File Tree Sidebar — always visible across all tabs */}
+        {!isRuntimeDisabled && currentProject?.sandbox_id && (
+          <div className="flex shrink-0 border-r border-border h-full">
+            <SandboxFileExplorer
+              sandboxId={currentProject.sandbox_id}
+              sidebarOnly
+              className="h-full"
+            />
           </div>
-
-          {/* Chat Input */}
-          <div className="border-t border-border bg-card">
-            {isStopped && !isLoading && (
-              <div className="px-4 py-3 border-b border-border bg-muted/40">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-sm text-foreground">
-                    <PauseCircle className="h-4 w-4 text-muted-foreground" />
-                    <span className="font-medium">Workflow paused.</span>
-                    <span className="text-muted-foreground">
-                      Resume to continue from the last checkpoint.
-                    </span>
-                  </div>
-                  <Button onClick={handleResumeWorkflow} variant="outline" size="sm">
-                    <RotateCcw className="h-4 w-4 mr-2" />
-                    Resume
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="flex gap-2 p-4">
-              {/* Input Field */}
-              <div className="flex-1 relative">
-                <Input
-                  value={input}
-                  onChange={handleInputChange}
-                  placeholder={
-                    isRuntimeDisabled
-                      ? "Agent runtime disabled in this environment"
-                      : !threadId
-                        ? "Select or create a thread to start chatting"
-                      : isLoading
-                        ? "Agent is responding..."
-                        : "Type your message..."
-                  }
-                  className="pr-20"
-                  disabled={isLoading || isRuntimeDisabled || !threadId}
-                />
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 w-8 p-0"
-                    disabled={isRuntimeDisabled}
-                  >
-                    <Plus className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 w-8 p-0"
-                    disabled={isRuntimeDisabled}
-                  >
-                    <Zap className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-
-              {/* Stop/Send Button */}
-              {isLoading ? (
-                <Button 
-                  type="button" 
-                  size="default"
-                  variant="destructive"
-                  onClick={handleStopStream}
-                  disabled={isStopped}
-                  className="min-w-[90px]"
-                >
-                  <PauseCircle className="h-4 w-4 mr-2" />
-                  {isStopped ? "Stopping..." : "Stop"}
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="default"
-                  disabled={!input.trim() || isRuntimeDisabled || !threadId}
-                >
-                  <Send className="h-4 w-4" />
-                </Button>
-              )}
-            </form>
-          </div>
-        </div>
-
-        <div
-          className="w-1 bg-border hover:bg-primary/20 cursor-col-resize flex items-center justify-center group shrink-0"
-          onMouseDown={handleMouseDown}
-        >
-          <GripVertical className="h-4 w-4 text-muted-foreground group-hover:text-primary" />
-        </div>
-          </>
         )}
 
-        {/* Right Panel - Tabbed Content */}
-        <div className="flex flex-col overflow-hidden border-l border-border flex-1 min-w-0 p-2">
-          <div className="flex w-full bg-muted text-muted-foreground h-9 items-center justify-center rounded-lg p-[3px] shrink-0 mb-2">
-            <button
-              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
-                activeTab === "files" 
-                  ? "bg-background text-foreground shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => setActiveTab("files")}
-            >
-              Files
-            </button>
-            <button
-              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
-                activeTab === "scrum" 
-                  ? "bg-background text-foreground shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => setActiveTab("scrum")}
-            >
-              Scrum
-            </button>
-            <button
-              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
-                activeTab === "arch" 
-                  ? "bg-background text-foreground shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => setActiveTab("arch")}
-            >
-              Arch
-            </button>
-            <button
-              className={`flex-1 h-[calc(100%-1px)] items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] disabled:pointer-events-none disabled:opacity-50 inline-flex ${
-                activeTab === "preview" 
-                  ? "bg-background text-foreground shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => setActiveTab("preview")}
-            >
-              Preview
-            </button>
-          </div>
-
-          {activeTab === "files" && (
-            <div className="flex h-full min-h-0 flex-col">
-              {isRuntimeDisabled && (
-                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    <span>Sandbox-dependent features are disabled in this environment.</span>
-                  </div>
+        {/* Center Panel — Canvas (flex-1) */}
+        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+          {/* Files tab — always mounted, hidden when inactive to preserve tab state */}
+          <div className={cn("flex h-full min-h-0 flex-col", activeTab !== "files" && "hidden")}>
+            {isRuntimeDisabled && (
+              <div className="m-2 rounded-sm border border-amber-600/30 bg-amber-950/10 px-3 py-2 text-xs text-amber-400">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Sandbox-dependent features are disabled in this environment.</span>
                 </div>
-              )}
-              <div className="flex-1 overflow-hidden min-h-0">
+              </div>
+            )}
+            <div className="flex-1 overflow-hidden min-h-0">
               {isRuntimeDisabled ? (
                 <div className="flex items-center justify-center h-full">
                   <div className="text-center space-y-2 max-w-sm">
@@ -1556,22 +1253,20 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                   </div>
                 </div>
               ) : currentProject?.sandbox_id ? (
-                <SandboxFileExplorer 
-                  sandboxId={currentProject.sandbox_id} 
-                  className="h-full" 
+                <SandboxFileExplorer
+                  sandboxId={currentProject.sandbox_id}
+                  hideSidebar
+                  className="h-full"
                 />
               ) : (
                 <div className="flex items-center justify-center h-full">
                   <div className="text-center space-y-2">
                     <FolderOpen className="h-12 w-12 mx-auto text-muted-foreground/50" />
-                    <p className="text-sm text-muted-foreground">
-                      No sandbox connected to this project
-                    </p>
+                    <p className="text-sm text-muted-foreground">No sandbox connected to this project</p>
                     <p className="text-xs text-muted-foreground/70">
                       Create a Daytona sandbox for this project to view files
                     </p>
-                    {/* Debug info */}
-                    {process.env.NODE_ENV === 'development' && (
+                    {process.env.NODE_ENV === "development" && (
                       <p className="text-xs text-muted-foreground/50 mt-4">
                         Debug: sandbox_id = {JSON.stringify(currentProject?.sandbox_id)}
                       </p>
@@ -1580,59 +1275,445 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(
                 </div>
               )}
             </div>
-            </div>
-          )}
+          </div>
 
-          {activeTab === "scrum" && (
-            <div className="flex h-full min-h-0 flex-col">
+          <div className={cn("flex h-full min-h-0 flex-col", activeTab !== "preview" && "hidden")}>
               {isRuntimeDisabled && (
-                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                <div className="m-2 rounded-sm border border-amber-600/30 bg-amber-950/10 px-3 py-2 text-xs text-amber-400">
                   <div className="flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>Sandbox-dependent features are disabled in this environment.</span>
                   </div>
                 </div>
               )}
               <div className="flex-1 overflow-hidden min-h-0">
-              <ScrumTab />
+                {isRuntimeDisabled ? (
+                  <div className="flex items-center justify-center h-full">
+                    <div className="text-center space-y-2 max-w-sm">
+                      <p className="text-sm text-muted-foreground">
+                        Preview is unavailable while sandbox runtime is disabled.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <PreviewTab sandboxId={currentProject?.sandbox_id} />
+                )}
               </div>
             </div>
-          )}
-
-          {activeTab === "preview" && (
-            <div className="flex h-full min-h-0 flex-col">
-              {isRuntimeDisabled && (
-                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    <span>Sandbox-dependent features are disabled in this environment.</span>
-                  </div>
-                </div>
-              )}
-              <div className="flex-1 overflow-hidden min-h-0">
-              {isRuntimeDisabled ? (
-                <div className="flex items-center justify-center h-full">
-                  <div className="text-center space-y-2 max-w-sm">
-                    <p className="text-sm text-muted-foreground">
-                      Preview is unavailable while sandbox runtime is disabled.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <PreviewTab sandboxId={currentProject?.sandbox_id} />
-              )}
-              </div>
-            </div>
-          )}
 
           {activeTab === "arch" && (
-            <div className="flex-1 overflow-hidden min-h-0">
+            <div className="flex-1 overflow-hidden min-h-0 h-full">
               <LazyArchTab projectId={currentProject?.id ?? null} />
             </div>
           )}
         </div>
-      </div>
 
+        {/* Floating Chat Bar — visible only when chat panel is collapsed */}
+        {isChatPanelCollapsed && !isLoadingThreadState && (
+           <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1300] flex items-end gap-2 bg-card border border-border rounded-2xl shadow-[0_0_15px_rgba(255,255,255,0.05)] px-3 py-2 min-w-[480px] max-w-[640px] focus-within:border-primary transition-colors">
+            {/* Krum mark — sits at bottom */}
+            <div className="flex items-center justify-center w-5 h-5 rounded-sm bg-primary shrink-0 mb-0.5">
+              <span className="text-[10px] font-bold text-white font-mono leading-none">K</span>
+            </div>
+
+            {/* Input */}
+            <textarea
+              ref={floatingTextareaRef}
+              rows={1}
+              value={input}
+              onChange={handleInputChange}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault()
+                  handleSend()
+                  setIsChatPanelCollapsed(false)
+                }
+              }}
+              placeholder={
+                !threadId
+                  ? "Select a thread first..."
+                  : isLoading
+                    ? "Agent is responding..."
+                    : "Ask Krum..."
+              }
+              disabled={isLoading || isRuntimeDisabled || !threadId}
+              className="flex-1 bg-transparent font-mono text-[13px] text-foreground caret-primary placeholder:text-muted-foreground outline-none border-none resize-none overflow-hidden leading-5 py-0.5"
+              style={{ maxHeight: '200px', overflowY: 'auto' }}
+            />
+
+            {/* Right action: panel-open icon when empty, send button when typing */}
+            {input.trim() ? (
+              <button
+                type="button"
+                onClick={() => {
+                  handleSend()
+                  setIsChatPanelCollapsed(false)
+                }}
+                disabled={isLoading || isRuntimeDisabled || !threadId}
+                className={cn(
+                  "flex items-center justify-center w-7 h-7 rounded-lg transition-colors shrink-0 mb-0.5",
+                  !isLoading && !!threadId
+                    ? "bg-primary hover:bg-[#137fec] text-white"
+                    : "bg-[#262626] text-muted-foreground cursor-not-allowed"
+                )}
+                aria-label="Send message"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={toggleChatPanel}
+                title="Open chat panel"
+                aria-label="Open chat panel"
+                className="flex items-center justify-center w-7 h-7 rounded-lg transition-colors shrink-0 mb-0.5 text-muted-foreground hover:text-foreground hover:bg-muted/40"
+              >
+                <PanelLeftOpen className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Drag handle — grab left edge to resize chat panel */}
+        {!isChatPanelCollapsed && (
+          <div
+            onMouseDown={handleResizeChatStart}
+            className="w-1 shrink-0 cursor-col-resize bg-border hover:bg-primary/40 active:bg-primary/60 transition-colors"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize chat panel"
+            title="Drag to resize"
+          />
+        )}
+
+        {/* Right Column — Chat panel (resizable, collapsible) */}
+        {!isChatPanelCollapsed && (
+          <div
+            className="shrink-0 flex flex-col overflow-hidden bg-muted"
+            style={{ width: chatPanelWidth }}
+          >
+
+            {/* Thread heading bar */}
+            {currentProject && (
+              <div className="relative shrink-0">
+                <div className="border-b border-border bg-card/60 px-3 py-2 flex items-center gap-1">
+                  {/* Panel-close toggle */}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={toggleChatPanel}
+                    title="Collapse chat panel"
+                    aria-label="Collapse chat panel"
+                    className="h-7 w-7 shrink-0"
+                  >
+                    <PanelLeftClose className="h-4 w-4" />
+                  </Button>
+
+                  {/* Thread title — plain text, not a button */}
+                  <span className="flex-1 truncate text-sm font-medium text-foreground min-w-0 px-1">
+                    {currentThread?.title || "Chat"}
+                  </span>
+
+                  {/* New thread button */}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleNewThread}
+                    disabled={isRuntimeDisabled}
+                    title={isRuntimeDisabled ? "New thread (disabled)" : "New thread"}
+                    aria-label="New thread"
+                    className="h-7 w-7 shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+
+                  {/* Thread history toggle */}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={toggleThreadHistory}
+                    title="Thread history"
+                    aria-label="Thread history"
+                    aria-pressed={isThreadHistoryOpen}
+                    className={cn("h-7 w-7 shrink-0", isThreadHistoryOpen && "bg-muted text-foreground")}
+                  >
+                    <History className="h-4 w-4" />
+                  </Button>
+                </div>
+
+                {/* Floating thread history panel */}
+                {isThreadHistoryOpen && (
+                  <div className="absolute top-full left-0 right-0 z-50 border-x border-b border-border bg-card shadow-lg max-h-48 overflow-y-auto">
+                    {threads.length === 0 ? (
+                      <div className="px-3 py-4 text-xs text-muted-foreground text-center">No threads yet</div>
+                    ) : (
+                      threads.map((thread) => (
+                        <button
+                          key={thread.langgraph_thread_id}
+                          onClick={() => handleThreadSelect(thread.langgraph_thread_id)}
+                          className={cn(
+                            "w-full text-left px-3 py-2 text-sm flex items-center justify-between gap-2 transition-colors hover:bg-muted/60",
+                            thread.langgraph_thread_id === threadId && "bg-primary/10 text-primary"
+                          )}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="font-medium truncate text-xs">
+                              {thread.title || `Thread ${thread.langgraph_thread_id.slice(0, 8)}`}
+                            </div>
+                            {thread.last_message_at && (
+                              <div className="text-[10px] text-muted-foreground">
+                                {formatDistanceToNow(new Date(thread.last_message_at), { addSuffix: true })}
+                              </div>
+                            )}
+                          </div>
+                          {thread.is_latest && (
+                            <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 shrink-0">
+                              Latest
+                            </span>
+                          )}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Runtime disabled banner */}
+            {isRuntimeDisabled && (
+              <div className="border-b border-amber-600/30 bg-amber-950/10 px-3 py-2 text-amber-400 shrink-0">
+                <div className="flex items-center gap-2 text-xs">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>LangGraph runtime is disabled. Chat is read-only.</span>
+                </div>
+              </div>
+            )}
+
+            {/* Current Agent Indicator */}
+            {agentRuntimeEnabled && (chatCurrentAgent || isLoading) && (
+              <div className="border-b border-border p-3 shrink-0">
+                <CurrentAgentIndicator
+                  currentAgent={chatCurrentAgent || agentState.currentAgent}
+                  status={isWaitingApproval ? "waiting_approval" : (isLoading ? "working" : agentState.agentStatus)}
+                  statusMessage={agentState.statusMessage || undefined}
+                  workingOnFile={pendingToolCall?.file_path}
+                />
+              </div>
+            )}
+
+            {/* Todo Panel */}
+            {todos && todos.length > 0 && (
+              <TodoPanel todos={todos} />
+            )}
+
+            {/* Chat Messages */}
+            <div
+              ref={messagesScrollRef}
+              onScroll={handleMessagesScroll}
+              className="flex-1 overflow-y-auto p-3 space-y-3"
+            >
+              {(chatError || (authError && messages.length > 0)) && (
+                <div className="bg-red-950/10 border border-red-700/30 p-3 rounded-sm">
+                  <div className="flex items-center justify-between">
+                    <div className="text-red-400 text-xs">{chatError || authError}</div>
+                    <Button variant="ghost" size="sm" onClick={handleRetry} disabled={isRetrying}>
+                      <RotateCcw className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`} />
+                      {isRetrying ? "Retrying..." : "Retry"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {hasPendingInitialForThread && initialDispatchStatus === "failed" && (
+                <div className="bg-card border border-border p-3 rounded-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-medium text-foreground">Initial message not confirmed</div>
+                      <div className="text-xs text-muted-foreground">
+                        {initialDispatchError ?? "Retry to send the first message for this thread."}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={handleRetryInitialDispatch}>
+                      Retry
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2 flex flex-col">
+                {showInitialDispatchLoader ? (
+                  <div className="text-center text-muted-foreground py-8">
+                    <div className="animate-spin h-5 w-5 border-2 border-primary border-t-transparent rounded-full mx-auto mb-3" />
+                    <div className="text-sm font-medium mb-1">Sending initial message...</div>
+                    <div className="text-xs text-muted-foreground">Dispatching the first message now.</div>
+                  </div>
+                ) : processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (
+                  <div className="text-center text-muted-foreground py-8">
+                    {!threadId ? (
+                      isCreatingThread ? (
+                        <div>
+                          <div className="animate-spin h-5 w-5 border-2 border-primary border-t-transparent rounded-full mx-auto mb-3" />
+                          <div className="text-sm font-medium text-foreground">Hey, how may I help you?</div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-3">
+                            <Plus className="h-5 w-5 text-primary" />
+                          </div>
+                          <div className="text-sm font-medium mb-2">Start Your First Conversation</div>
+                          <div className="text-xs mb-4">
+                            {isRuntimeDisabled
+                              ? "Agent runtime is disabled."
+                              : "No threads yet. Create one to start chatting."}
+                          </div>
+                          <Button
+                            onClick={handleNewThread}
+                            size="sm"
+                            className="mx-auto"
+                            disabled={!currentProject || isRuntimeDisabled}
+                          >
+                            <Plus className="h-3.5 w-3.5 mr-1.5" />
+                            {isRuntimeDisabled ? "Disabled" : "New Thread"}
+                          </Button>
+                        </div>
+                      )
+                    ) : (
+                      <div>
+                        <div className="text-sm font-medium text-foreground">Hey, how may I help you?</div>
+                        <div className="text-xs mt-1">Type a message below to begin.</div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {orderedMessagesForRender.map((data) => (
+                      <ChatMessage
+                        key={data.messageId}
+                        message={data.message}
+                        toolCalls={data.toolCalls}
+                        nestedMessages={data.nestedMessages}
+                        messageMetadata={data.messageMetadata}
+                        executionContext={data.executionContext}
+                        showAvatar={data.showAvatar ?? true}
+                        showAgentLabel={data.showAgentLabel ?? true}
+                        onSelectSubAgent={handleSelectSubAgent}
+                        selectedSubAgent={selectedSubAgent}
+                      />
+                    ))}
+
+                    {(isLoading || isRetrying) && !isWaitingApproval && (
+                      <div className="flex items-center gap-2 text-muted-foreground">
+                        <div className="animate-spin h-3.5 w-3.5 border-2 border-primary border-t-transparent rounded-full" />
+                        <span className="text-xs">
+                          {isRetrying ? "Reconnecting..." : `${currentAgentLabel || "Agent"} is thinking...`}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {pendingCheckpoint && (
+                  <div className="mb-3">
+                    <ApprovalCheckpointCard
+                      checkpoint={pendingCheckpoint}
+                      onApprove={handleApproveCheckpoint}
+                      onReject={handleRejectCheckpoint}
+                    />
+                  </div>
+                )}
+
+                {isWaitingApproval && !pendingCheckpoint && (
+                  <div className="flex items-center gap-2 text-yellow-500 bg-yellow-950/10 px-3 py-2 rounded-sm border border-yellow-700/30">
+                    <PauseCircle className="h-4 w-4 shrink-0" />
+                    <span className="text-xs font-medium">Awaiting your approval</span>
+                  </div>
+                )}
+
+                <div ref={messagesEndRef} />
+              </div>
+            </div>
+
+            {/* Chat Input */}
+            <div className="border-t border-border bg-panel shrink-0">
+              {isStopped && !isLoading && (
+                <div className="px-3 py-2 border-b border-border bg-muted/30">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-1.5 text-xs text-foreground">
+                      <PauseCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span className="font-medium">Paused.</span>
+                      <span className="text-muted-foreground">Resume to continue.</span>
+                    </div>
+                    <Button onClick={handleResumeWorkflow} variant="outline" size="sm" className="h-7 text-xs px-2">
+                      <RotateCcw className="h-3 w-3 mr-1" />
+                      Resume
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="flex gap-2 p-3 items-end">
+                <div className="flex-1 relative">
+                  <textarea
+                    ref={sidebarTextareaRef}
+                    rows={1}
+                    value={input}
+                    onChange={handleInputChange}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSend();
+                      }
+                    }}
+                    placeholder={
+                      isRuntimeDisabled
+                        ? "Runtime disabled"
+                        : !threadId
+                          ? "Select a thread..."
+                          : isLoading
+                            ? "Agent responding..."
+                            : "Type a message..."
+                    }
+                    className="w-full bg-background border border-border rounded-md px-3 py-2 pr-16 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary resize-none overflow-hidden leading-5 transition-colors"
+                    style={{ minHeight: '36px', maxHeight: '200px', overflowY: 'auto' }}
+                    disabled={isLoading || isRuntimeDisabled || !threadId}
+                  />
+                  <div className="absolute right-1.5 bottom-1.5 flex gap-0.5">
+                    <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0" disabled={isRuntimeDisabled}>
+                      <Plus className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0" disabled={isRuntimeDisabled}>
+                      <Zap className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                {isLoading ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={handleStopStream}
+                    disabled={isStopped}
+                    className="h-9 text-xs px-3"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5 mr-1" />
+                    {isStopped ? "Stopping..." : "Stop"}
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-9 w-9 p-0"
+                    disabled={!input.trim() || isRuntimeDisabled || !threadId}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

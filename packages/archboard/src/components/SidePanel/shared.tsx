@@ -1,6 +1,7 @@
 /**
  * Shared UI primitives for the SidePanel component family.
- * Extracted to avoid duplication across NodeSidePanel, GroupSidePanel, EdgeSidePanel.
+ * Design: APP_DESIGN_GUIDE — solid #161616 surface, #333333 borders,
+ * monospace uppercase labels, sharp corners throughout.
  */
 
 import { useState } from 'react';
@@ -10,8 +11,9 @@ import type { StatusType } from '../../types/workflow';
 // ── Field row ──────────────────────────────────────────────────────────────
 
 /**
- * Two-column horizontal field row.
- * Left: muted label (~88px fixed); Right: value content.
+ * Horizontal key-value row matching the design spec:
+ * Rows are separated by 1px #333333 gaps on a #333333 bg (space-y-px trick).
+ * Each row: bg #161616, p-3, label left / value right.
  */
 export function FieldRow({
   label,
@@ -21,18 +23,46 @@ export function FieldRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[88px_1fr] items-start gap-2 py-2.5">
-      <span className="text-sm text-slate-500 pt-px leading-5 shrink-0">{label}</span>
-      <div className="min-w-0 leading-5">{children}</div>
+    <div
+      className="flex justify-between items-center p-3"
+      style={{ backgroundColor: '#161616' }}
+    >
+      <span
+        className="text-[11px] uppercase tracking-widest font-bold shrink-0"
+        style={{ color: '#888888', fontFamily: "'Inter', sans-serif" }}
+      >
+        {label}
+      </span>
+      <div
+        className="text-right leading-5 min-w-0"
+        style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '12px', color: '#E5E5E5' }}
+      >
+        {children}
+      </div>
     </div>
   );
 }
 
 /**
- * A subtle hairline divider between the data rows and section blocks.
+ * Container that wraps FieldRows with the "space-y-px on a #333333 bg" grid effect.
+ * Wrap all FieldRows in this for the bordered key-value table look.
+ */
+export function FieldGrid({ children }: { children: React.ReactNode }) {
+  return (
+    <section
+      className="space-y-px"
+      style={{ backgroundColor: '#333333' }}
+    >
+      {children}
+    </section>
+  );
+}
+
+/**
+ * A subtle hairline divider between sections.
  */
 export function FieldDivider() {
-  return <div className="border-t mt-1 mb-0" style={{ borderColor: 'rgba(38,38,38,0.7)' }} />;
+  return <div style={{ borderTop: '1px solid #333333', margin: '0' }} />;
 }
 
 /**
@@ -47,8 +77,13 @@ export function SectionBlock({
   children: React.ReactNode;
 }) {
   return (
-    <div className="pt-3 pb-2">
-      <div className="text-sm text-slate-500 mb-2">{label}</div>
+    <div className="px-4 pt-4 pb-3" style={{ borderBottom: '1px solid #333333' }}>
+      <div
+        className="text-[11px] uppercase tracking-widest font-bold mb-3"
+        style={{ color: '#888888', fontFamily: "'Inter', sans-serif" }}
+      >
+        {label}
+      </div>
       {children}
     </div>
   );
@@ -58,15 +93,17 @@ export function SectionBlock({
 
 const STATUS_OPTIONS: StatusType[] = ['live', 'future', 'deprecated', 'removed'];
 
-const STATUS_STYLE: Record<StatusType, { dot: string; text: string; ring: string }> = {
-  live:       { dot: 'bg-emerald-400', text: 'text-emerald-300', ring: 'border-emerald-500/25 bg-emerald-500/10' },
-  future:     { dot: 'bg-blue-400',    text: 'text-blue-300',    ring: 'border-blue-500/25 bg-blue-500/10' },
-  deprecated: { dot: 'bg-amber-400',   text: 'text-amber-300',   ring: 'border-amber-500/25 bg-amber-500/10' },
-  removed:    { dot: 'bg-red-400',     text: 'text-red-300',     ring: 'border-red-500/25 bg-red-500/10' },
+// Aligned to APP_DESIGN_GUIDE palette tokens
+const STATUS_STYLE: Record<StatusType, { bg: string; color: string; border: string }> = {
+  live:       { bg: 'rgba(76,195,138,0.12)',  color: '#4CC38A', border: 'rgba(76,195,138,0.3)'  },
+  future:     { bg: 'rgba(59,130,246,0.12)',  color: '#3B82F6', border: 'rgba(59,130,246,0.3)'  },
+  deprecated: { bg: 'rgba(255,176,28,0.12)',  color: '#FFB01C', border: 'rgba(255,176,28,0.3)'  },
+  removed:    { bg: 'rgba(255,74,74,0.12)',   color: '#FF4A4A', border: 'rgba(255,74,74,0.3)'   },
 };
 
 /**
- * Compact status pill. Click cycles through: null → live → future → deprecated → removed → null.
+ * Compact status pill matching the design spec badge style.
+ * Click cycles through: null → live → future → deprecated → removed → null.
  */
 export function StatusBadge({
   value,
@@ -75,7 +112,8 @@ export function StatusBadge({
   value: StatusType | null;
   onChange: (value: StatusType | null) => void;
 }) {
-  function cycle() {
+  function cycle(e: React.MouseEvent) {
+    e.stopPropagation();
     if (!value) return onChange('live');
     const idx = STATUS_OPTIONS.indexOf(value);
     const next = idx === STATUS_OPTIONS.length - 1 ? null : STATUS_OPTIONS[idx + 1];
@@ -86,7 +124,8 @@ export function StatusBadge({
     return (
       <button
         onClick={cycle}
-        className="text-sm text-slate-500 hover:text-slate-400 transition-colors"
+        className="text-xs transition-colors"
+        style={{ color: '#888888', fontFamily: "'JetBrains Mono', monospace" }}
         title="Set status"
       >
         —
@@ -98,11 +137,19 @@ export function StatusBadge({
   return (
     <button
       onClick={cycle}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border transition-colors cursor-pointer ${s.ring} ${s.text}`}
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase cursor-pointer transition-colors"
+      style={{
+        backgroundColor: s.bg,
+        color: s.color,
+        border: `1px solid ${s.border}`,
+        fontFamily: "'JetBrains Mono', monospace",
+        letterSpacing: '0.05em',
+        // pill shape matching spec
+        borderRadius: '999px',
+      }}
       title="Click to change status"
     >
-      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${s.dot}`} />
-      <span className="capitalize">{value}</span>
+      {value}
     </button>
   );
 }
@@ -111,7 +158,7 @@ export function StatusBadge({
 
 /**
  * Tag / technology chip input.
- * Shows existing chips + a "+ Add X" pill button that expands to an input.
+ * Shows existing chips + dashed "+ Add X" button that expands to an input.
  */
 export function ChipInput({
   values,
@@ -135,45 +182,200 @@ export function ChipInput({
   }
 
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {values.map((v) => (
-        <span
-          key={v}
-          className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-lg text-xs bg-white/[0.06] border border-white/10 text-slate-300"
-        >
-          {v}
-          <button
-            onClick={() => onRemove(v)}
-            className="text-slate-500 hover:text-slate-300 transition-colors"
-            aria-label={`Remove ${v}`}
-          >
-            <X className="h-2.5 w-2.5" />
-          </button>
-        </span>
-      ))}
+    <div className="flex flex-col gap-2">
+      {/* Existing chips */}
+      {values.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {values.map((v) => (
+            <span
+              key={v}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium"
+              style={{
+                backgroundColor: 'rgba(255,255,255,0.05)',
+                border: '1px solid #333333',
+                color: '#E5E5E5',
+                fontFamily: "'JetBrains Mono', monospace",
+              }}
+            >
+              {v}
+              <button
+                onClick={() => onRemove(v)}
+                className="transition-colors ml-0.5"
+                style={{ color: '#888888' }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#E5E5E5'; }}
+                onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = '#888888'; }}
+                aria-label={`Remove ${v}`}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
+      {/* Add input or dashed button */}
       {isAdding ? (
         <input
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
-          className="bg-white/5 border border-white/15 rounded-lg px-2.5 py-0.5 text-xs text-slate-300 placeholder:text-slate-600 outline-none w-28"
+          className="text-xs outline-none px-3 py-2 w-full"
+          style={{
+            backgroundColor: '#0D0D0D',
+            border: '1px solid #333333',
+            color: '#E5E5E5',
+            fontFamily: "'JetBrains Mono', monospace",
+          }}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onFocus={(e) => { (e.currentTarget as HTMLElement).style.borderColor = '#3B82F6'; }}
+          onBlur={(e) => { (e.currentTarget as HTMLElement).style.borderColor = '#333333'; commit(); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); commit(); }
             if (e.key === 'Escape') { setDraft(''); setIsAdding(false); }
           }}
-          onBlur={commit}
           placeholder={placeholder}
           aria-label={`Add ${placeholder}`}
         />
       ) : (
         <button
           onClick={() => setIsAdding(true)}
-          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border border-white/10 text-xs text-slate-500 hover:text-slate-400 hover:border-white/20 transition-colors"
+          className="w-full flex items-center justify-center gap-2 py-2 text-xs uppercase tracking-wide transition-colors"
+          style={{
+            border: '1px dashed #333333',
+            color: '#888888',
+            fontFamily: "'Inter', sans-serif",
+            letterSpacing: '0.05em',
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget as HTMLElement).style.color = '#E5E5E5';
+            (e.currentTarget as HTMLElement).style.borderColor = '#888888';
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget as HTMLElement).style.color = '#888888';
+            (e.currentTarget as HTMLElement).style.borderColor = '#333333';
+          }}
         >
-          <Plus className="h-2.5 w-2.5" />
-          {placeholder}
+          <Plus className="h-3.5 w-3.5" />
+          Add {placeholder}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ── Technology item ────────────────────────────────────────────────────────
+
+/**
+ * Technology chip rendered as a bordered row item with an icon box.
+ * Used in the Technology SectionBlock.
+ */
+export function TechChipInput({
+  values,
+  placeholder,
+  onAdd,
+  onRemove,
+  icon,
+}: {
+  values: string[];
+  placeholder: string;
+  onAdd: (value: string) => void;
+  onRemove: (value: string) => void;
+  icon?: React.ReactNode;
+}) {
+  const [isAdding, setIsAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  function commit() {
+    const trimmed = draft.trim();
+    if (trimmed && !values.includes(trimmed)) onAdd(trimmed);
+    setDraft('');
+    setIsAdding(false);
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {/* Existing tech items as rows */}
+      {values.map((v) => (
+        <div
+          key={v}
+          className="flex items-center gap-3 p-2 transition-colors"
+          style={{
+            backgroundColor: '#0D0D0D',
+            border: '1px solid #333333',
+          }}
+          onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = '#141414'; }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = '#0D0D0D'; }}
+        >
+          {icon && (
+            <div
+              className="w-6 h-6 flex items-center justify-center shrink-0"
+              style={{ backgroundColor: 'rgba(19,127,236,0.2)' }}
+            >
+              <span style={{ color: '#137fec', fontSize: '14px' }}>{icon}</span>
+            </div>
+          )}
+          <span
+            className="text-xs flex-1"
+            style={{ color: '#E5E5E5', fontFamily: "'JetBrains Mono', monospace" }}
+          >
+            {v}
+          </span>
+          <button
+            onClick={() => onRemove(v)}
+            className="transition-colors"
+            style={{ color: '#888888' }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#E5E5E5'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = '#888888'; }}
+            aria-label={`Remove ${v}`}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      ))}
+
+      {/* Add input or dashed button */}
+      {isAdding ? (
+        <input
+          // eslint-disable-next-line jsx-a11y/no-autofocus
+          autoFocus
+          className="text-xs outline-none px-3 py-2 w-full"
+          style={{
+            backgroundColor: '#0D0D0D',
+            border: '1px solid #3B82F6',
+            color: '#E5E5E5',
+            fontFamily: "'JetBrains Mono', monospace",
+          }}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); commit(); }
+            if (e.key === 'Escape') { setDraft(''); setIsAdding(false); }
+          }}
+          placeholder={placeholder}
+          aria-label={`Add ${placeholder}`}
+        />
+      ) : (
+        <button
+          onClick={() => setIsAdding(true)}
+          className="w-full flex items-center justify-center gap-2 py-2 text-xs uppercase tracking-wide transition-colors"
+          style={{
+            border: '1px dashed #333333',
+            color: '#888888',
+            fontFamily: "'Inter', sans-serif",
+            letterSpacing: '0.05em',
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget as HTMLElement).style.color = '#E5E5E5';
+            (e.currentTarget as HTMLElement).style.borderColor = '#888888';
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget as HTMLElement).style.color = '#888888';
+            (e.currentTarget as HTMLElement).style.borderColor = '#333333';
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Add {placeholder}
         </button>
       )}
     </div>
@@ -183,9 +385,8 @@ export function ChipInput({
 // ── Link input ─────────────────────────────────────────────────────────────
 
 /**
- * Link list + paste-link input box.
- * Each saved link renders as a chip with external-link icon + remove button.
- * The input area is a full-width rounded box with a link icon inside.
+ * Link list + paste-link input box matching the design spec.
+ * Each saved link renders as a chip; input is a full-width box with link icon.
  */
 export function LinkInput({
   links,
@@ -201,7 +402,6 @@ export function LinkInput({
   function commit() {
     const trimmed = draft.trim();
     if (trimmed && !links.find((l) => l.url === trimmed)) {
-      // Ensure the URL is absolute so it opens to the real site, not a relative path
       const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
       onAdd({ url });
     }
@@ -209,24 +409,37 @@ export function LinkInput({
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2">
+      {/* Saved links */}
       {links.map((l) => (
         <span
           key={l.url}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-white/10 bg-white/[0.04] text-xs text-slate-300 max-w-full"
+          className="inline-flex items-center gap-2 px-3 py-2 text-xs max-w-full"
+          style={{
+            backgroundColor: 'rgba(255,255,255,0.04)',
+            border: '1px solid #333333',
+            color: '#E5E5E5',
+            fontFamily: "'JetBrains Mono', monospace",
+          }}
         >
-          <ExternalLink className="h-3 w-3 shrink-0 text-slate-500" />
+          <ExternalLink className="h-3 w-3 shrink-0" style={{ color: '#888888' }} />
           <a
             href={l.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="truncate hover:text-slate-100 flex-1 transition-colors"
+            className="truncate flex-1 transition-colors"
+            style={{ color: '#137fec' }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.textDecoration = 'underline'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.textDecoration = 'none'; }}
           >
             {l.label || l.url}
           </a>
           <button
             onClick={() => onRemove(l.url)}
-            className="text-slate-500 hover:text-slate-300 shrink-0 transition-colors"
+            className="shrink-0 transition-colors"
+            style={{ color: '#888888' }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#E5E5E5'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = '#888888'; }}
             aria-label={`Remove ${l.url}`}
           >
             <X className="h-2.5 w-2.5" />
@@ -236,19 +449,34 @@ export function LinkInput({
 
       {/* Paste-link input box */}
       <div
-        className="flex items-center gap-2 px-3 py-2 rounded-xl border border-white/10"
-        style={{ backgroundColor: 'rgba(255,255,255,0.03)' }}
+        className="flex items-center gap-2 px-3 py-2"
+        style={{
+          backgroundColor: '#0D0D0D',
+          border: '1px solid #333333',
+        }}
       >
-        <Link2 className="h-3.5 w-3.5 text-slate-600 shrink-0" />
+        <Link2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#137fec' }} />
         <input
-          className="bg-transparent text-xs text-slate-400 placeholder:text-slate-600 outline-none flex-1"
+          className="bg-transparent text-xs outline-none flex-1"
+          style={{
+            color: '#888888',
+            fontFamily: "'JetBrains Mono', monospace",
+          }}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onFocus={(e) => {
+            const parent = e.currentTarget.closest('div') as HTMLElement;
+            if (parent) parent.style.borderColor = '#3B82F6';
+          }}
+          onBlur={(e) => {
+            const parent = e.currentTarget.closest('div') as HTMLElement;
+            if (parent) parent.style.borderColor = '#333333';
+            commit();
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') { e.preventDefault(); commit(); }
           }}
-          onBlur={commit}
-          placeholder="Paste link"
+          placeholder="https://resource-url.com"
           aria-label="Paste link"
         />
       </div>

@@ -22,7 +22,7 @@ export const createGroupCollapseActions = (set: any, get: any) => ({
     const groupNode = state.nodes.find(
       (node: Node) =>
         node.id === groupId &&
-        (node.type === 'group' || (node.type === 'custom' && node.data?.originalType === 'group'))
+        (node.type === 'group' || node.type === 'collapsed-group' || (node.type === 'custom' && node.data?.originalType === 'group'))
     );
     if (!groupNode) return;
 
@@ -45,11 +45,11 @@ export const createGroupCollapseActions = (set: any, get: any) => ({
     const groupNode = state.nodes.find(
       (node: Node) =>
         node.id === groupId &&
-        (node.type === 'group' || (node.type === 'custom' && node.data?.originalType === 'group'))
+        (node.type === 'group' || node.type === 'collapsed-group' || (node.type === 'custom' && node.data?.originalType === 'group'))
     );
     if (!groupNode) return;
 
-    if (groupNode.data?.isCollapsed) {
+    if (groupNode.type === 'collapsed-group' || groupNode.data?.isCollapsed) {
       get().expandGroup(groupId);
     } else {
       get().collapseGroup(groupId);
@@ -60,11 +60,16 @@ export const createGroupCollapseActions = (set: any, get: any) => ({
     const state = get();
     const node = state.nodes.find((n: Node) => n.id === nodeId);
 
-    if (!node || !node.data?.isCollapsed) {
+    if (!node) return;
+
+    // New mechanism: 'collapsed-group' type
+    if (node.type === 'collapsed-group') {
+      get().expandGroup(nodeId);
       return;
     }
 
-    if (node.data?.originalType === 'group') {
+    // Legacy mechanism: 'custom' type with isCollapsed + originalType flags
+    if (node.type === 'custom' && node.data?.isCollapsed && node.data?.originalType === 'group') {
       get().expandGroup(nodeId);
     }
   },

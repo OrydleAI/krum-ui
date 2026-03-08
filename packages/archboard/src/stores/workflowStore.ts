@@ -33,7 +33,7 @@ import {
 } from '../utils/edgeHandles';
 
 interface ContextMenuState {
-  menuType: 'none' | 'node' | 'edge' | 'canvas' | 'sticky' | 'global' | 'selection';
+  menuType: 'none' | 'node' | 'edge' | 'canvas' | 'sticky' | 'global' | 'selection' | 'group' | 'collapsed-group';
   position: { x: number; y: number };
   id?: string; // ID of the node/edge/sticky note
 }
@@ -69,6 +69,9 @@ interface WorkflowState {
   wasDragging: boolean;
   wasResizing: boolean;
   pendingEdgeLabelEditId: string | null;
+  // When set to a node ID, that node's inline label editor should activate immediately.
+  // Set by context menu rename action; cleared by the node component after activating.
+  pendingInlineEditNodeId: string | null;
   
   // Actions
   setNodes: (nodes: AppNode[]) => void;
@@ -89,6 +92,8 @@ interface WorkflowState {
   onEdgesChange: (changes: EdgeChange[]) => void;
   onConnect: (connection: Connection) => string | null;
   setPendingEdgeLabelEditId: (edgeId: string | null) => void;
+  setPendingInlineEditNodeId: (nodeId: string | null) => void;
+  clearPendingInlineEditNodeId: () => void;
   
   // Grouping actions
   groupSelectedNodes: () => void;
@@ -293,9 +298,8 @@ export function appEdgeToModelEdge(edge: AppEdge): ModelEdge {
 function getNodeLayoutPosition(node: AppNode): WorkflowLayoutEntry {
   const originalPosition = node.data?.originalPosition as WorkflowPosition | undefined;
   const isCollapsedGroup =
-    node.type === 'custom' &&
-    node.data?.isCollapsed === true &&
-    node.data?.originalType === 'group' &&
+    node.type === 'collapsed-group' &&
+    node.data?.originalPosition &&
     originalPosition;
 
   const layoutEntry: WorkflowLayoutEntry = isCollapsedGroup
@@ -656,6 +660,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   wasDragging: false,
   wasResizing: false,
   pendingEdgeLabelEditId: null,
+  pendingInlineEditNodeId: null,
   
   // Context menu state
   contextMenu: {
@@ -747,8 +752,8 @@ removeNode: (id) => {
       };
     };
 
-    // If removing a group node, we need to handle its children
-    if (nodeToRemove.type === 'group' || (nodeToRemove.type === 'custom' && nodeToRemove.data?.originalType === 'group')) {
+    // If removing a group node (expanded or collapsed), reparent its children to root
+    if (nodeToRemove.type === 'group' || nodeToRemove.type === 'collapsed-group' || (nodeToRemove.type === 'custom' && nodeToRemove.data?.originalType === 'group')) {
       // Find all direct child nodes
       const childNodes = state.nodes.filter((n) => n.parentId === id);
       
@@ -1121,6 +1126,8 @@ removeNode: (id) => {
     }
   },
   setPendingEdgeLabelEditId: (edgeId: string | null) => set({ pendingEdgeLabelEditId: edgeId }),
+  setPendingInlineEditNodeId: (nodeId: string | null) => set({ pendingInlineEditNodeId: nodeId }),
+  clearPendingInlineEditNodeId: () => set({ pendingInlineEditNodeId: null }),
 
   // Context menu actions
   openMenu: (type, position, id) => set({
@@ -1234,10 +1241,13 @@ removeNode: (id) => {
 
   expandAll: () => {
     // 1) Expand ALL collapsed groups (may be nested). Use a safety cap.
+    // Supports both the new 'collapsed-group' node type and the legacy isCollapsed flag.
     const MAX_PASSES = 50;
     for (let i = 0; i < MAX_PASSES; i++) {
       const { nodes } = get();
-      const collapsedGroup = nodes.find((n) => n?.data?.isCollapsed === true);
+      const collapsedGroup = nodes.find(
+        (n) => n.type === 'collapsed-group' || n?.data?.isCollapsed === true
+      );
       if (!collapsedGroup) break;
       get().expandGroup(collapsedGroup.id);
     }
@@ -1480,8 +1490,22 @@ removeNode: (id) => {
     const ms = useModelStore.getState();
     const view = ms.views[ms.activeViewId];
     if (!view) return;
-    const nodes = deriveReactFlowNodes(ms.nodes, {}, view, ms.viewConfig);
-    const edges = deriveReactFlowEdges(ms.nodes, ms.edges, view, ms.viewConfig);
+
+    // Preserve current selection so side panel doesn't close during model mutations.
+    const prev = get();
+    const selectedNodeIds = new Set(prev.nodes.filter(n => n.selected).map(n => n.id));
+    const selectedEdgeIds = new Set(prev.edges.filter(e => e.selected).map(e => e.id));
+
+    const rawNodes = deriveReactFlowNodes(ms.nodes, {}, view, ms.viewConfig);
+    const rawEdges = deriveReactFlowEdges(ms.nodes, ms.edges, view, ms.viewConfig);
+
+    const nodes = selectedNodeIds.size > 0
+      ? rawNodes.map(n => selectedNodeIds.has(n.id) ? { ...n, selected: true } : n)
+      : rawNodes;
+    const edges = selectedEdgeIds.size > 0
+      ? rawEdges.map(e => selectedEdgeIds.has(e.id) ? { ...e, selected: true } : e)
+      : rawEdges;
+
     // Rebuild sticky notes from active view payload.
     const stickyNotes: StickyNote[] = Object.entries(view.stickyNotes ?? {}).map(([id, note]) => {
       const layoutEntry = view.layout[id] ?? { x: 0, y: 0 };

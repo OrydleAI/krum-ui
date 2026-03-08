@@ -18,26 +18,26 @@ const agentConfig: Record<AgentType, { name: string; initials: string; color: st
   analyst: {
     name: "Analyst",
     initials: "A",
-    color: "text-blue-600",
-    bgColor: "bg-blue-500",
+    color: "text-blue-400",
+    bgColor: "bg-blue-600",
   },
   pm: {
     name: "Product Manager",
     initials: "PM",
-    color: "text-green-600",
-    bgColor: "bg-green-500",
+    color: "text-emerald-400",
+    bgColor: "bg-emerald-700",
   },
   architect: {
     name: "Architect",
     initials: "AR",
-    color: "text-purple-600",
-    bgColor: "bg-purple-500",
+    color: "text-violet-400",
+    bgColor: "bg-violet-700",
   },
   sm: {
     name: "Scrum Master",
     initials: "SM",
-    color: "text-orange-600",
-    bgColor: "bg-orange-500",
+    color: "text-amber-400",
+    bgColor: "bg-amber-700",
   },
 }
 

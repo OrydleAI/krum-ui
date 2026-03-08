@@ -164,7 +164,7 @@ export function deriveReactFlowNodes(
     const isCollapsed = view.groupState[nodeId]?.collapsed ?? false;
 
     if (isCollapsed && modelNode.type === 'group') {
-      // Render collapsed group as 'custom' type with centered position
+      // Render collapsed group as 'collapsed-group' type with centered position
       const expandedWidth =
         (typeof layoutEntry.width === 'number' ? layoutEntry.width : undefined) ??
         DEFAULT_GROUP_WIDTH;
@@ -174,15 +174,21 @@ export function deriveReactFlowNodes(
       const collapsedX = position.x + (expandedWidth - COLLAPSED_NODE_WIDTH) / 2;
       const collapsedY = position.y + (expandedHeight - COLLAPSED_NODE_HEIGHT) / 2;
 
+      // Count direct children for the badge
+      const childCount = Object.values(modelNodes).filter(
+        (n) => n.parentId === nodeId
+      ).length;
+
       nodes.push({
         id: nodeId,
-        type: 'custom' as WorkflowNodeType,
+        type: 'collapsed-group' as WorkflowNodeType,
         position: { x: collapsedX, y: collapsedY },
         data: {
           ...modelNode.data,
           isCollapsed: true,
           originalType: 'group',
           originalPosition: { x: position.x, y: position.y },
+          childCount,
           collapsedSize: {
             width: COLLAPSED_NODE_WIDTH,
             height: COLLAPSED_NODE_HEIGHT,

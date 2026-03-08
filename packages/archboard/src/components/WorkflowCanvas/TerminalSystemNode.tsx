@@ -5,7 +5,6 @@ import { ZoomIn } from 'lucide-react';
 import { useWorkflowStore } from '../../stores/workflowStore';
 import { useModelStore } from '../../stores/modelStore';
 import { MagneticHandle } from './MagneticHandle';
-import { renderHeaderIcon } from '../../utils/nodeIcons';
 
 export interface TerminalSystemNodeData extends Record<string, unknown> {
   label?: string;
@@ -19,6 +18,20 @@ export interface TerminalSystemNodeData extends Record<string, unknown> {
   width?: number;
   height?: number;
   icon?: string;
+  scope?: 'external' | 'internal';
+  technologies?: string[];
+}
+
+const C4_TOP_COLORS: Record<string, string> = {
+  person: '#7c3aed',
+  container: '#10b981',
+  store: '#10b981',
+  component: '#f59e0b',
+};
+
+function getTopBorderColor(c4Type?: string, c4Level?: string): string {
+  const key = (c4Type ?? c4Level ?? '').trim().toLowerCase();
+  return C4_TOP_COLORS[key] ?? '#c8956a';
 }
 
 const DEFAULT_WIDTH = 280;
@@ -56,29 +69,9 @@ const formatTypeLabel = (raw?: string) => {
     .replace(/\b\w/g, (match) => match.toUpperCase());
 };
 
-const DefaultHeaderIcon = () => (
-  <svg
-    viewBox="0 0 20 20"
-    className="h-4 w-4 text-slate-300"
-    aria-hidden="true"
-    fill="currentColor"
-  >
-    <path
-      fillRule="evenodd"
-      d="M12.9 14.32a7 7 0 1 1 1.41-1.41l3.19 3.2a1 1 0 0 1-1.42 1.4l-3.18-3.19Zm-1.9-1.32a5 5 0 1 0-7.07-7.07A5 5 0 0 0 11 13Z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
-
-// Improved footer icon - slightly larger for better visibility
-const DefaultFooterIcon = () => (
-  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-fuchsia-500/80" aria-hidden="true" />
-);
-
 export function TerminalSystemNode({ data, id, selected }: NodeProps) {
   const { getNode } = useReactFlow();
-  const { updateNode, saveToHistory, navigateTo, rederiveFromModel } = useWorkflowStore();
+  const { updateNode, saveToHistory, navigateTo, rederiveFromModel, pendingInlineEditNodeId, clearPendingInlineEditNodeId } = useWorkflowStore();
   const nodeToChildView = useModelStore((s) => s.nodeToChildView);
   const openChildView = useModelStore((s) => s.openChildView);
   const [isEditing, setIsEditing] = useState(false);
@@ -108,17 +101,16 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
     }
   }, [id, navigateTo, openChildView, rederiveFromModel]);
 
-  const mappedHeaderIcon = renderHeaderIcon(
-    nodeData.icon ?? nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level
-  );
-  const headerIcon = nodeData.headerIcon ?? mappedHeaderIcon ?? <DefaultHeaderIcon />;
-  const footerIcon = nodeData.footerIcon ?? <DefaultFooterIcon />;
-  const label = nodeData.label ?? '1';
   const title = nodeData.title ?? nodeData.label ?? 'System';
   const resolvedTypeLabel = formatTypeLabel(
     nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level
   );
-  const subtitle = nodeData.subtitle ?? resolvedTypeLabel ?? 'System';
+  const typeLabel = nodeData.subtitle ?? resolvedTypeLabel ?? 'System';
+  const scopeLabel = nodeData.scope
+    ? nodeData.scope.charAt(0).toUpperCase() + nodeData.scope.slice(1)
+    : null;
+  const isPerson = nodeData.c4Type === 'person';
+  const technology = !isPerson ? (nodeData.technologies?.[0] ?? null) : null;
 
   // All handles are always interactive for XYFlow (no conditional pointer-events).
   // Visual feedback (show/hide) is purely CSS-driven via reactflow-overrides.css
@@ -159,8 +151,8 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
     [getNode, id, nodeData, updateNode]
   );
 
-  const startEditing = useCallback((event: React.MouseEvent) => {
-    event.stopPropagation();
+  const startEditing = useCallback((event?: React.MouseEvent) => {
+    event?.stopPropagation();
     setDraftTitle('');
     setIsEditing(true);
   }, [title]);
@@ -204,16 +196,26 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
     inputRef.current?.focus();
   }, [isEditing]);
 
+  // Respond to context-menu rename: activate inline edit immediately
+  useEffect(() => {
+    if (pendingInlineEditNodeId === id) {
+      startEditing();
+      clearPendingInlineEditNodeId();
+    }
+  }, [pendingInlineEditNodeId, id, startEditing, clearPendingInlineEditNodeId]);
+
   return (
     <div
       className={[
-        'group relative flex h-full w-full flex-col rounded-lg border bg-black/35 text-slate-100 shadow-lg',
+        'group relative flex h-full w-full flex-col border text-slate-100 shadow-lg',
         'opacity-95 transition-all duration-150 hover:opacity-100',
         selected
-          ? 'border-cyan-400/60 ring-2 ring-cyan-400/30 shadow-cyan-500/20'
-          : 'border-slate-700/50 hover:border-cyan-400/60',
+          ? 'border-blue-400/60 ring-2 ring-blue-400/30 shadow-blue-500/20'
+          : 'border-[#262626] hover:border-blue-400/60',
       ].join(' ')}
       style={{
+        backgroundColor: '#161616',
+        borderRadius: 0,
         width: nodeData.width ?? DEFAULT_WIDTH,
         height: nodeData.height ?? DEFAULT_HEIGHT,
       }}
@@ -222,6 +224,15 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
       aria-label={`${title} terminal node`}
       aria-selected={selected}
     >
+      {/* C4 type top-border strip */}
+      <div
+        style={{
+          height: 4,
+          backgroundColor: getTopBorderColor(nodeData.c4Type, nodeData.c4Level),
+          flexShrink: 0,
+        }}
+        aria-hidden="true"
+      />
       <NodeResizer
         isVisible={selected}
         minWidth={MIN_WIDTH}
@@ -229,8 +240,8 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
         onResize={handleResize}
         onResizeStart={handleResizeStart}
         onResizeEnd={handleResizeEnd}
-        handleClassName="!bg-cyan-500/40 !border-cyan-400/60"
-        lineClassName="!border-cyan-400/40"
+        handleClassName="!bg-blue-500/40 !border-blue-400/60"
+        lineClassName="!border-blue-400/40"
         keepAspectRatio={false}
       />
 
@@ -241,7 +252,7 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
             'group/drill nodrag absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded',
             'transition-colors duration-150',
             hasChildView
-              ? 'text-cyan-400 hover:text-cyan-300'
+              ? 'text-blue-400 hover:text-blue-300'
               : 'text-slate-500 hover:text-slate-300',
           ].join(' ')}
           title={hasChildView ? 'Open diagram' : `Create ${nodeData.c4Type === 'system' ? 'app' : 'component'} diagram`}
@@ -262,10 +273,9 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
       <MagneticHandle type="target" position={Position.Right} id="right-target" className={handleClasses} aria-label="Right input handle" />
       <MagneticHandle type="source" position={Position.Right} id="right" className={handleClasses} aria-label="Right output handle" />
 
-      {/* Header Section */}
-      <div className="flex items-center gap-2 px-4 py-3">
-        <span className="inline-flex items-center text-slate-300">{headerIcon}</span>
-        <span className="text-sm font-semibold text-slate-200">{label}</span>
+      {/* Header — fixed 32px height so content centers identically with or without technology */}
+      <div className="h-8 flex items-center px-4">
+        {technology && <span className="text-xs font-medium text-slate-500">{technology}</span>}
       </div>
 
       {/* Main Content Section */}
@@ -295,9 +305,11 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
       </div>
 
       {/* Footer Section */}
-      <div className="flex items-center gap-2 px-4 py-3 text-xs text-slate-500">
-        {footerIcon}
-        <span className="font-medium">{subtitle}</span>
+      <div className="flex items-center gap-1.5 px-4 py-3 text-xs text-slate-500">
+        {scopeLabel && (
+          <span className="font-medium">{scopeLabel}</span>
+        )}
+        <span className="font-medium">{typeLabel}</span>
       </div>
     </div>
   );

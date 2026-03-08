@@ -27,11 +27,24 @@ interface WorkflowNodeData {
   collapsed?: boolean;
   children?: string[];
   metadata?: Record<string, unknown>;
+  scope?: 'internal' | 'external';
   [key: string]: unknown;
 }
 
-// Node background color (slate-950 with 80% opacity)
-const nodeColor = 'rgb(2 6 23 / 0.8)';
+/** Map a c4Type / iconKey to the CSS modifier class for the top-border strip. */
+function getTopBorderClass(
+  data: WorkflowNodeData,
+  type: string | undefined,
+  styles: Record<string, string>,
+): string {
+  const c4Type = (data.c4Type as string | undefined) ?? (data.registryType as string | undefined) ?? type ?? '';
+  const key = c4Type.trim().toLowerCase();
+  if (key === 'person') return styles.nodeTopPerson ?? '';
+  if (key === 'container' || key === 'store') return styles.nodeTopContainer ?? '';
+  if (key === 'component') return styles.nodeTopComponent ?? '';
+  // system / context / code / default → blue (::before default in CSS)
+  return '';
+}
 
 export interface WorkflowNodeProps extends NodeProps {
   data: WorkflowNodeData;
@@ -99,7 +112,7 @@ function renderNodeIcon(iconKey: string | undefined): React.JSX.Element | null {
 }
 
 const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: WorkflowNodeProps) {
-  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goToParentView } = useWorkflowStore();
+  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goToParentView, pendingInlineEditNodeId, clearPendingInlineEditNodeId } = useWorkflowStore();
   const [isEditing, setIsEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(data.label);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -132,33 +145,52 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
     );
     if (!dom) return;
 
-    const BORDER = 4;
-    // TOP covers the label area (top: 6px + ~20px icon/text height + 10px buffer = ~36px).
-    // Clicks in this zone are NOT swallowed so the label remains clickable/double-clickable.
-    const TOP = 36;
-
     const isInterior = (e: MouseEvent) => {
       const rect = dom.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const w = rect.width;
       const h = rect.height;
+      const scaleX = w / dom.offsetWidth;
+      const scaleY = h / dom.offsetHeight;
+      const BORDER_X = 4 * scaleX;
+      const BORDER_Y = 4 * scaleY;
+      // TOP covers the label area (top: 6px + ~20px icon/text height + 10px buffer = ~36px).
+      const TOP = 36 * scaleY;
+      
       return (
-        x > BORDER &&
-        x < w - BORDER &&
+        x > BORDER_X &&
+        x < w - BORDER_X &&
         y > TOP &&
-        y < h - BORDER
+        y < h - BORDER_Y
       );
     };
 
+    // Returns true if the event's target belongs to a child React Flow node inside this group.
+    // In that case we must NOT stop propagation — the child node's own click handler should fire.
+    const targetIsChildNode = (e: MouseEvent): boolean => {
+      const targetEl = e.target as HTMLElement | null;
+      if (!targetEl) return false;
+      const closestNode = targetEl.closest<HTMLElement>('.react-flow__node');
+      // If the closest RF node wrapper is NOT this group's wrapper, it is a child node.
+      return !!closestNode && closestNode.dataset.id !== id;
+    };
+
+    // Explicitly allow interacting with buttons or inputs (e.g. the drill-out button)
+    const targetIsExempt = (e: MouseEvent): boolean => {
+      const targetEl = e.target as HTMLElement | null;
+      if (!targetEl) return false;
+      return !!targetEl.closest('button') || !!targetEl.closest('input');
+    };
+
     const guardMouseDown = (e: MouseEvent) => {
-      if (isInterior(e)) {
+      if (isInterior(e) && !targetIsChildNode(e) && !targetIsExempt(e)) {
         e.stopImmediatePropagation();
       }
     };
 
     const guardClick = (e: MouseEvent) => {
-      if (isInterior(e)) {
+      if (isInterior(e) && !targetIsChildNode(e) && !targetIsExempt(e)) {
         e.stopImmediatePropagation();
       }
     };
@@ -188,11 +220,11 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
     }
   }
 
-  const startEditing = useCallback((event: React.MouseEvent) => {
-    event.stopPropagation();
+  const startEditing = useCallback((event?: React.MouseEvent) => {
+    event?.stopPropagation();
     setDraftLabel('');
     setIsEditing(true);
-  }, [data.label]);
+  }, []);
 
   const cancelEditing = useCallback(() => {
     setIsEditing(false);
@@ -238,15 +270,23 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
     }
   }, [data.label, isEditing]);
 
+  // Respond to context-menu rename: activate inline edit immediately
+  useEffect(() => {
+    if (pendingInlineEditNodeId === id) {
+      startEditing();
+      clearPendingInlineEditNodeId();
+    }
+  }, [pendingInlineEditNodeId, id, startEditing, clearPendingInlineEditNodeId]);
+
   if (isCollapsed) {
     const collapsedWidth = data.collapsedSize?.width ?? COLLAPSED_NODE_WIDTH;
     const collapsedHeight = data.collapsedSize?.height ?? COLLAPSED_NODE_HEIGHT;
+    const topBorderClass = getTopBorderClass(data, type, styles);
 
     return (
       <div
-        className={`${styles.node} ${selected ? styles.nodeSelected : ''}`}
+        className={[styles.node, topBorderClass, selected ? styles.nodeSelected : ''].filter(Boolean).join(' ')}
         style={{
-          backgroundColor: nodeColor,
           width: collapsedWidth,
           height: collapsedHeight,
           minWidth: COLLAPSED_NODE_WIDTH,
@@ -260,35 +300,40 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         aria-label={`Collapsed ${data.c4Level || 'group'} ${data.label} with ${childCount} children (double-click to expand)`}
         aria-selected={selected}
       >
-        <MagneticHandle
-          type="source"
-          position={Position.Top}
-          id="top-source"
-          className={styles.handle}
-          aria-label={`Top output handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="target"
-          position={Position.Top}
-          id="top"
-          className={styles.handle}
-          aria-label={`Top input handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="source"
-          position={Position.Left}
-          id="left-source"
-          className={styles.handle}
-          aria-label={`Left output handle for ${data.label}`}
-        />
-        <MagneticHandle
-          type="target"
-          position={Position.Left}
-          id="left"
-          className={styles.handle}
-          aria-label={`Left input handle for ${data.label}`}
-        />
-        <div className={styles.nodeContent}>
+      <MagneticHandle
+        type="source"
+        position={Position.Top}
+        id="top-source"
+        className={styles.handle}
+        aria-label={`Top output handle for ${data.label}`}
+      />
+      <MagneticHandle
+        type="target"
+        position={Position.Top}
+        id="top"
+        className={styles.handle}
+        aria-label={`Top input handle for ${data.label}`}
+      />
+      <MagneticHandle
+        type="source"
+        position={Position.Left}
+        id="left-source"
+        className={styles.handle}
+        aria-label={`Left output handle for ${data.label}`}
+      />
+      <MagneticHandle
+        type="target"
+        position={Position.Left}
+        id="left"
+        className={styles.handle}
+        aria-label={`Left input handle for ${data.label}`}
+      />
+      {(data.technologies as string[] | undefined)?.[0] && (
+        <span className={styles.nodeTechBadge} aria-hidden="true">
+          {(data.technologies as string[])[0]}
+        </span>
+      )}
+      <div className={styles.nodeContent}>
           {nodeIconElement ? <span className={styles.nodeIcon} aria-hidden="true">{nodeIconElement}</span> : null}
           {isEditing ? (
             <input
@@ -412,16 +457,37 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
             title="Drill out to parent view"
             aria-label="Drill out to parent view"
           >
-            <ZoomOut className="h-4 w-4 text-slate-400 transition-transform group-hover/drill:scale-110 group-hover/drill:text-cyan-400" />
+            <ZoomOut className="h-4 w-4 text-slate-400 transition-transform group-hover/drill:scale-110 group-hover/drill:text-blue-400" />
           </button>
         )}
+        {/* Scope + type footer — pinned to bottom-left */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 6,
+            left: 10,
+            pointerEvents: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+          }}
+        >
+          {data.scope && (
+            <span className="text-xs font-medium text-slate-500" style={{ textTransform: 'capitalize' }}>
+              {data.scope}
+            </span>
+          )}
+          <span className="text-xs font-medium text-slate-500">Group</span>
+        </div>
       </div>
     );
   }
 
   // Regular node
+  const topBorderClass = getTopBorderClass(data, type, styles);
   const nodeClasses = [
     styles.node,
+    topBorderClass,
     selected ? styles.nodeSelected : '',
   ].filter(Boolean).join(' ');
 
@@ -429,7 +495,6 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
     <div
       className={nodeClasses}
       style={{
-        backgroundColor: nodeColor,
         minWidth: NODE_MIN_WIDTH,
         maxWidth: NODE_MAX_WIDTH,
       }}
@@ -468,6 +533,11 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         className={styles.handle}
         aria-label={`Left input handle for ${data.label}`}
       />
+      {(data.technologies as string[] | undefined)?.[0] && (
+        <span className={styles.nodeTechBadge} aria-hidden="true">
+          {(data.technologies as string[])[0]}
+        </span>
+      )}
       <div className={styles.nodeContent}>
         {nodeIconElement ? <span className={styles.nodeIcon} aria-hidden="true">{nodeIconElement}</span> : null}
         {isEditing ? (

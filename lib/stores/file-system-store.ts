@@ -87,7 +87,7 @@ interface FileSystemState {
 }
 
 export const useFileSystemStore = create<FileSystemState>()(
-  immer((set) => ({
+  immer((set, get) => ({
     // Initial state
     fileTrees: new Map(),
     isLoadingTree: false,
@@ -126,7 +126,28 @@ export const useFileSystemStore = create<FileSystemState>()(
 
         const updateNode = (node: FileNode): FileNode => {
           if (node.path === folderPath) {
-            return { ...node, children };
+            // Merge children to preserve deeply expanded subfolders when shallow fetching
+            const oldChildren = node.children || [];
+            const newChildren = children;
+
+            const oldChildMap = new Map<string, FileNode>(
+              oldChildren.map((c) => [c.path, c])
+            );
+
+            const mergedChildren = newChildren.map((newChild) => {
+              const oldChild = oldChildMap.get(newChild.path);
+              // If it's an existing folder, preserve its structure (children and expansion)
+              if (oldChild && oldChild.type === 'folder' && newChild.type === 'folder') {
+                return { 
+                  ...newChild, 
+                  children: oldChild.children,
+                  isExpanded: oldChild.isExpanded 
+                };
+              }
+              return newChild;
+            });
+
+            return { ...node, children: mergedChildren };
           }
           if (node.children) {
             return {

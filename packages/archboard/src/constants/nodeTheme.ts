@@ -27,34 +27,34 @@ export const NODE_PADDING_Y = 8; // px
 export const TERMINAL_COLORS = {
   // Background colors
   bg: {
-    primary: 'bg-slate-950/80',
-    hover: 'hover:bg-slate-900/90',
-    selected: 'selected:bg-slate-900/95',
+    primary: 'bg-[#161616]',
+    hover: 'hover:bg-[#1a1a1a]',
+    selected: 'selected:bg-[#1e1e1e]',
   },
   // Border colors
   border: {
-    default: 'border-slate-700/50',
-    hover: 'hover:border-slate-600/60',
-    selected: 'border-cyan-400/60',
+    default: 'border-[#262626]',
+    hover: 'hover:border-[#3a3a3a]',
+    selected: 'border-blue-400/60',
   },
   // Ring/glow effects
   ring: {
-    selected: 'ring-2 ring-cyan-400/30 shadow-cyan-500/20',
+    selected: 'ring-2 ring-blue-400/30 shadow-blue-500/20',
   },
   // Text colors
   text: {
     primary: 'text-slate-100',
     secondary: 'text-slate-500',
-    header: 'text-cyan-300',
-    headerIcon: 'text-cyan-400',
+    header: 'text-blue-300',
+    headerIcon: 'text-blue-400',
     footer: 'text-slate-500',
     footerIcon: 'text-fuchsia-500/80',
     title: 'text-slate-50',
   },
   // Handle colors
   handle: {
-    border: 'border-cyan-300/40',
-    bg: 'bg-cyan-500/50',
+    border: 'border-blue-300/40',
+    bg: 'bg-blue-500/50',
   },
 } as const;
 
@@ -81,7 +81,7 @@ export const SPACING = {
     y: 'py-3',
   },
   gap: 'gap-2',
-  borderRadius: 'rounded-lg',
+  borderRadius: 'rounded-none',
 } as const;
 
 // Animation and transition settings

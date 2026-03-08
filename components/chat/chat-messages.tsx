@@ -1,8 +1,6 @@
 "use client"
 
 import React, { useEffect, useMemo } from "react";
-import { motion } from "framer-motion"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Copy, User, Bot } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
@@ -37,6 +35,7 @@ interface ChatMessageProps {
   };
   executionContext?: MessageExecutionContext;
   showAvatar: boolean;
+  showAgentLabel?: boolean;
   onSelectSubAgent: (subAgent: SubAgent) => void;
   selectedSubAgent: SubAgent | null;
 }
@@ -81,7 +80,7 @@ function getThinkingContent(toolCall: ToolCall): string {
 }
 
 export const ChatMessage = React.memo<ChatMessageProps>(
-  ({ message, toolCalls, nestedMessages = [], messageMetadata, executionContext, showAvatar, onSelectSubAgent, selectedSubAgent }) => {
+  ({ message, toolCalls, nestedMessages = [], messageMetadata, executionContext, showAvatar, showAgentLabel = true, onSelectSubAgent, selectedSubAgent }) => {
     const isUser = message.type === "human";
     const messageContent = extractStringFromMessageContent(message);
     const hasContent = messageContent && messageContent.trim() !== "";
@@ -370,35 +369,28 @@ export const ChatMessage = React.memo<ChatMessageProps>(
     }, [selectedSubAgent, onSelectSubAgent, subAgentsString]);
 
     return (
-      <motion.div
+      <div
             key={message.id}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3 }}
-            className={`flex gap-3 group ${isUser ? "flex-row-reverse" : ""}`}
+            className={`flex gap-2.5 group ${isUser ? "flex-row-reverse" : ""}`}
           >
-            <div className={`flex-shrink-0 ${!showAvatar ? "invisible" : ""}`}>
+            <div className={`flex-shrink-0 mt-0.5 ${!showAvatar ? "invisible" : ""}`}>
               {isUser ? (
-                <Avatar className="h-8 w-8">
-                  <AvatarFallback className="bg-primary text-primary-foreground text-xs">
-                    <User className="h-4 w-4" />
-                  </AvatarFallback>
-                </Avatar>
+                <div className="h-7 w-7 rounded-sm bg-primary/10 flex items-center justify-center">
+                  <User className="h-3.5 w-3.5 text-primary" />
+                </div>
               ) : (
-                <Avatar className="h-8 w-8">
-                  <AvatarFallback className={`text-white text-xs ${"bg-gray-500"}`}>
-                    {<Bot className="h-4 w-4" />}
-                  </AvatarFallback>
-                </Avatar>
+                <div className="h-7 w-7 rounded-sm bg-muted flex items-center justify-center">
+                  <Bot className="h-3.5 w-3.5 text-muted-foreground" />
+                </div>
               )}
             </div>
         {/* Message Content */}
-            <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} min-w-0 max-w-[70%]`}>
+            <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} min-w-0 max-w-[72%]`}>
               {/* Agent Label - show for AI messages */}
-              {!isUser && (
+              {!isUser && showAgentLabel && (
                 <div className="flex items-center gap-2 mb-1">
                   <AgentLabel agent={agentType} />
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-[10px] text-muted-foreground">
                     {(message as any).created_at ? formatDistanceToNow(new Date((message as any).created_at), { addSuffix: true }) : ""}
                   </span>
                 </div>
@@ -407,15 +399,15 @@ export const ChatMessage = React.memo<ChatMessageProps>(
               {/* Message Bubble - Only show if there's actual content (Deep Agents pattern) */}
               {hasContent && (
                 <div
-                  className={`relative px-4 py-2 rounded-2xl ${
+                  className={`relative px-3 py-2 rounded-sm text-xs ${
                     isUser
-                      ? "bg-primary text-primary-foreground rounded-tr-sm"
+                      ? "bg-primary text-primary-foreground"
                       : isSupervisorMessage
-                        ? "bg-zinc-950 text-white border border-zinc-700 rounded-sm"
-                        : "bg-muted text-muted-foreground rounded-md"
+                        ? "bg-panel text-foreground border border-border"
+                        : "bg-muted/60 text-foreground"
                   }`}
                 >
-                  <div className="text-sm whitespace-pre-wrap">
+                  <div className={isUser ? "whitespace-pre-wrap leading-relaxed" : ""}>
                     {isUser ? (
                       messageContent
                     ) : (
@@ -427,7 +419,7 @@ export const ChatMessage = React.memo<ChatMessageProps>(
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="absolute -top-8 right-0 opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 p-0"
+                    className="absolute -top-7 right-0 opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 p-0"
                     onClick={() => copyMessage(messageContent)}
                   >
                     <Copy className="h-3 w-3" />
@@ -475,7 +467,7 @@ export const ChatMessage = React.memo<ChatMessageProps>(
             </div>
           )}
         </div>
-      </motion.div>
+      </div>
     );
   },
 );

@@ -8,6 +8,7 @@ import { FileNode } from '@/lib/types/sandbox';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
 import { getCachedFileTree, fileTreeCache } from '@/lib/utils/file-tree-cache';
 import { buildFileTreeArray } from '@/lib/utils/file-tree';
+import { mergeFileTrees } from '@/lib/utils/file-tree-merge';
 
 interface UseFileTreeOptions {
   sandboxId: string;
@@ -43,10 +44,47 @@ export function useFileTree({
   const tree = fileTrees.get(sandboxId) || null;
 
   /**
-   * Fetch file tree from API (core logic)
+   * Fetch full file tree in one shot via find (primary path).
+   * Returns a virtual-root FileNode identical in shape to fetchViaApi output.
    */
-  const fetchFromApi = useCallback(async (): Promise<FileNode> => {
-    // Fetch from API
+  const fetchViaFullTree = useCallback(async (): Promise<FileNode> => {
+    const response = await fetch(`/api/sandbox/${sandboxId}/files/tree/full`);
+
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || 'Failed to fetch full file tree');
+    }
+
+    const data = await response.json();
+
+    if (!data.success) {
+      throw new Error(data.error || 'Failed to fetch full file tree');
+    }
+
+    const workDir: string = data.work_dir || '/home/krum';
+
+    // Store work_dir for agents
+    localStorage.setItem(`sandbox_workdir_${sandboxId}`, workDir);
+
+    // entries is a flat list — reuse existing buildFileTreeArray
+    const fileTreeArray = buildFileTreeArray(data.entries, workDir);
+
+    const fileTree: FileNode = {
+      name: 'root',
+      path: workDir,
+      type: 'folder',
+      children: fileTreeArray,
+      isExpanded: true,
+    };
+
+    fileTreeCache.set(sandboxId, basePath, fileTree);
+    return fileTree;
+  }, [sandboxId, basePath]);
+
+  /**
+   * Fetch file tree from the per-folder API (fallback path).
+   */
+  const fetchViaApi = useCallback(async (): Promise<FileNode> => {
     const response = await fetch(
       `/api/sandbox/${sandboxId}/files/tree?path=${encodeURIComponent(basePath)}`
     );
@@ -62,15 +100,12 @@ export function useFileTree({
       throw new Error(data.error || 'Failed to fetch file tree');
     }
 
-    // Store work_dir in localStorage for reference (agents use this path)
     if (data.workDir) {
       localStorage.setItem(`sandbox_workdir_${sandboxId}`, data.workDir);
     }
 
-    // Build hierarchical tree from flat list (as array of root-level nodes)
     const fileTreeArray = buildFileTreeArray(data.tree, data.workDir || data.basePath);
     
-    // Wrap in a virtual root for cache storage
     const fileTree: FileNode = {
       name: 'root',
       path: data.workDir || data.basePath,
@@ -79,11 +114,27 @@ export function useFileTree({
       isExpanded: true,
     };
     
-    // Update cache
     fileTreeCache.set(sandboxId, basePath, fileTree);
-    
     return fileTree;
   }, [sandboxId, basePath]);
+
+  /**
+   * Try full-tree find first; on any error fall back to per-folder API.
+   * Returns { tree, fromFullTree } so callers know which path was used.
+   */
+  const fetchWithFallback = useCallback(async (): Promise<{
+    tree: FileNode;
+    fromFullTree: boolean;
+  }> => {
+    try {
+      const result = await fetchViaFullTree();
+      return { tree: result, fromFullTree: true };
+    } catch {
+      // Silent fall back to per-folder API
+      const result = await fetchViaApi();
+      return { tree: result, fromFullTree: false };
+    }
+  }, [fetchViaFullTree, fetchViaApi]);
 
   /**
    * Standard fetch with loading states
@@ -95,23 +146,37 @@ export function useFileTree({
     setTreeError(null);
 
     try {
-      const fileTree = forceRefresh
-        ? await (async () => {
-            fileTreeCache.invalidate(sandboxId, basePath);
-            const freshTree = await fetchFromApi();
-            fileTreeCache.set(sandboxId, basePath, freshTree);
-            return freshTree;
-          })()
-        : await getCachedFileTree(sandboxId, basePath, fetchFromApi);
+      let fileTree: FileNode;
+      let fromFullTree = false;
 
-      // Update store
+      if (forceRefresh) {
+        fileTreeCache.invalidate(sandboxId, basePath);
+        const result = await fetchWithFallback();
+        fileTree = result.tree;
+        fromFullTree = result.fromFullTree;
+        fileTreeCache.set(sandboxId, basePath, fileTree);
+      } else {
+        // Check cache first; on miss use fetchWithFallback
+        const cached = await getCachedFileTree(sandboxId, basePath, async () => {
+          const result = await fetchWithFallback();
+          fromFullTree = result.fromFullTree;
+          return result.tree;
+        });
+        fileTree = cached;
+      }
+
       setFileTree(sandboxId, fileTree);
       
-      // Prefetch root-level subfolders after initial load
+      // Prefetch files regardless of whether it's from fullTree or shallow API
       if (fileTree.children && fileTree.children.length > 0) {
-        // Import prefetch function dynamically to avoid circular deps
-        import('@/lib/utils/file-tree-prefetch').then(({ prefetchSubfolders }) => {
-          prefetchSubfolders(sandboxId, fileTree.children);
+        import('@/lib/utils/file-tree-prefetch').then(({ prefetchSubfolders, prefetchFileContents }) => {
+          if (!fromFullTree) {
+            // Shallow API: prefetch subfolders which then recursively prefetches files
+            prefetchSubfolders(sandboxId, fileTree.children);
+          } else {
+            // Full tree API: all folders already populated, just prefetch root files
+            prefetchFileContents(sandboxId, fileTree.children);
+          }
         });
       }
     } catch (err) {
@@ -122,23 +187,29 @@ export function useFileTree({
       setIsLoading(false);
       setLoadingTree(false);
     }
-  }, [sandboxId, basePath, setFileTree, setLoadingTree, setTreeError, fetchFromApi]);
+  }, [sandboxId, basePath, setFileTree, setLoadingTree, setTreeError, fetchWithFallback]);
 
   /**
-   * Silent refetch - no loading state changes (for background refresh)
+   * Silent refetch — spins the refresh icon but no skeleton.
+   * Uses structural sharing merge so React only re-renders changed nodes.
    */
   const silentRefetch = useCallback(async () => {
+    setIsLoading(true);
     try {
       fileTreeCache.invalidate(sandboxId, basePath);
-      const fileTree = await fetchFromApi();
-      fileTreeCache.set(sandboxId, basePath, fileTree);
-      
-      // Update store silently (no loading state)
-      setFileTreeSilently(sandboxId, fileTree);
-    } catch (err) {
+      const { tree: freshTree } = await fetchWithFallback();
+      fileTreeCache.set(sandboxId, basePath, freshTree);
+
+      const currentTree = useFileSystemStore.getState().fileTrees.get(sandboxId);
+      const mergedTree = currentTree ? mergeFileTrees(currentTree, freshTree) : freshTree;
+
+      setFileTreeSilently(sandboxId, mergedTree);
+    } catch {
       // Silent fail for background refresh
+    } finally {
+      setIsLoading(false);
     }
-  }, [sandboxId, basePath, fetchFromApi, setFileTreeSilently]);
+  }, [sandboxId, basePath, fetchWithFallback, setFileTreeSilently]);
 
   const invalidate = useCallback(() => {
     fileTreeCache.invalidate(sandboxId, basePath);
@@ -186,18 +257,17 @@ export function useFileContent({
   filePath,
   autoLoad = true,
 }: UseFileContentOptions): UseFileContentReturn {
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   
-  const { openFiles, setFileContent, setLoadingFile, setFileError } = useFileSystemStore();
+  const { openFiles, setFileContent, setFileError, inFlightFilesByPath, setFileInFlight } = useFileSystemStore();
   
   const fileContent = filePath ? openFiles.get(filePath) : null;
+  const isLoading = filePath ? (inFlightFilesByPath.get(filePath) || false) : false;
 
   const fetchFileContent = useCallback(async () => {
     if (!filePath) return;
 
-    setIsLoading(true);
-    setLoadingFile(true);
+    setFileInFlight(filePath, true);
     setError(null);
     setFileError(null);
 
@@ -231,10 +301,9 @@ export function useFileContent({
       setFileError(errorMessage);
       console.error('Error reading file:', err);
     } finally {
-      setIsLoading(false);
-      setLoadingFile(false);
+      setFileInFlight(filePath, false);
     }
-  }, [sandboxId, filePath, setFileContent, setLoadingFile, setFileError]);
+  }, [sandboxId, filePath, setFileContent, setFileInFlight, setFileError]);
 
   // Auto-load when file path changes
   useEffect(() => {

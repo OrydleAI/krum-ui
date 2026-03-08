@@ -41,22 +41,22 @@ const WorkflowEdge = memo(function WorkflowEdge({
   const [isHovered, setIsHovered] = useState(false);
   const [isEditingLabel, setIsEditingLabel] = useState(false);
   const [draftLabel, setDraftLabel] = useState('');
-  
+
   // Get handlers from context (stable reference, prevents edge remounts)
   const {
     onUpdateEdgeLabel,
     pendingEdgeLabelEditId,
     onConsumePendingEdgeLabelEdit,
   } = useEdgeContext();
-  
+
   // Type-safe data access
   const edgeData = data as WorkflowEdgeData | undefined;
   const edgeStyle = style as CSSProperties;
   const edgeLabel = normalizeEdgeLabel(String(edgeData?.label ?? ''));
-  
+
   // Check if this is a tunneled edge (from collapsed group)
   const isTunneled = edgeData?.isTunneled || false;
-  
+
   const [edgePath, labelX, labelY] = getRoundedStubPath({
     sourceX,
     sourceY,
@@ -89,7 +89,7 @@ const WorkflowEdge = memo(function WorkflowEdge({
 
   const enhancedStyle: CSSProperties = {
     ...edgeStyle,
-    stroke: isHovered || selected ? '#22d3ee' : (edgeStyle.stroke as string) || '#d4d4d8',
+    stroke: isHovered || selected ? '#3B82F6' : (edgeStyle.stroke as string) || '#d4d4d8',
     strokeWidth: isHovered || selected ? 3 : (edgeStyle.strokeWidth as number) || 2,
     opacity: isHovered || selected ? 1 : 0.8,
     strokeDasharray: shouldShowTunnelDash ? tunnelDashPattern : undefined,
@@ -191,12 +191,10 @@ const WorkflowEdge = memo(function WorkflowEdge({
         markerEnd={`url(#${arrowMarkerId})`}
         pointerEvents="none"
       />
+
       <EdgeLabelRenderer>
-        {/*
-         * Source dot in EdgeLabelRenderer — HTML overlay, always above all nodes.
-         * Coordinates are in graph space (same as sourceX/Y from getBezierPath).
-         * The -50%/-50% centering accounts for the div's own 6px size.
-         */}
+        {/* Source dot — EdgeLabelRenderer is now at z-index 2100 (above nodes at 2000)
+         * so this div will correctly appear above the node boundary. */}
         <div
           style={{
             position: 'absolute',
@@ -206,14 +204,14 @@ const WorkflowEdge = memo(function WorkflowEdge({
             borderRadius: '50%',
             backgroundColor: markerColor,
             pointerEvents: 'none',
-            zIndex: 99999,
+            zIndex: 1,
           }}
         />
         {(edgeLabel || (isEditingLabel && !isTunneled)) && (
           <div
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY - 1}px)`,
+              transform: `translate(-50%, -100%) translate(${labelX}px,${labelY + 12}px)`,
               pointerEvents: isTunneled ? 'none' : 'all',
               zIndex: 10001,
             }}
@@ -226,11 +224,12 @@ const WorkflowEdge = memo(function WorkflowEdge({
             {isEditingLabel && !isTunneled ? (
               <input
                 autoFocus
-                className="h-6 min-w-[72px] max-w-[180px] rounded-md border px-2 text-xs outline-none"
+                className="h-6 min-w-[72px] max-w-[180px] border px-2 text-xs outline-none"
                 style={{
-                  background: 'rgba(45, 50, 58, 0.72)',
-                  borderColor: 'rgba(129, 139, 152, 0.38)',
+                  background: '#161616',
+                  borderColor: '#262626',
                   color: '#c3cad3',
+                  borderRadius: 0,
                 }}
                 value={draftLabel}
                 onChange={(event) => setDraftLabel(event.target.value)}
@@ -252,11 +251,12 @@ const WorkflowEdge = memo(function WorkflowEdge({
               />
             ) : (
               <span
-                className={`inline-flex max-w-[220px] rounded-md border px-2 py-1 text-xs shadow-sm ${isTunneled ? 'cursor-default' : 'cursor-text'}`}
+                className={`inline-flex max-w-[220px] border px-2 py-1 text-xs shadow-sm ${isTunneled ? 'cursor-default' : 'cursor-text'}`}
                 style={{
-                  background: 'rgba(45, 50, 58, 0.68)',
-                  borderColor: 'rgba(129, 139, 152, 0.34)',
+                  background: '#161616',
+                  borderColor: '#262626',
                   color: '#c3cad3',
+                  borderRadius: 0,
                 }}
                 title={edgeLabel ?? undefined}
               >

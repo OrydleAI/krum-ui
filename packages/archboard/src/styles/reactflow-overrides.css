@@ -1,13 +1,13 @@
-﻿/* ReactFlow Dark Theme Overrides */
+/* ReactFlow Dark Theme Overrides */
 /* This file contains aggressive overrides for ReactFlow components to ensure dark theme */
 /* Uses dashboard theme variables for consistency */
 
 /* Scoped dashboard tokens so host apps don't need a separate theme import. */
 .archboard-scope {
-  --dashboard-bg: #050505;
-  --dashboard-surface: #101010;
-  --dashboard-surface-subtle: #151515;
-  --dashboard-surface-elevated: #181818;
+  --dashboard-bg: #0D0D0D;
+  --dashboard-surface: #161616;
+  --dashboard-surface-subtle: #1F1F1F;
+  --dashboard-surface-elevated: #161616;
   --dashboard-border-subtle: #262626;
   --dashboard-border-strong: #3a3a3a;
   --dashboard-border-soft: #1f1f1f;
@@ -20,17 +20,17 @@
   --dashboard-accent-strong: #f9fafb;
   --dashboard-gradient-start: #3b82f6;
   --dashboard-gradient-end: #22c55e;
-  --node-system: #2563eb;
+  --node-system: #c8956a;
   --node-person: #7c3aed;
   --node-container: #10b981;
   --node-component: #f59e0b;
-  --dashboard-canvas-bg: #242323;
+  --dashboard-canvas-bg: #0D0D0D;
   --group-bg: rgba(72, 71, 71, 0.3);
   --group-border: var(--dashboard-border-strong);
   --group-bg-nested: rgba(72, 71, 71, 0.3);
   --group-border-nested: var(--dashboard-border-strong);
-  --group-border-selected: #22d3ee;
-  --group-shadow-selected: 0 0 0 2px rgba(34, 211, 238, 0.3);
+  --group-border-selected: #3B82F6;
+  --group-shadow-selected: 0 0 0 2px rgba(59, 130, 246, 0.3);
 }
 
 /* Force all ReactFlow node types to have consistent styling */
@@ -84,7 +84,7 @@
 .archboard-scope .react-flow__node-group {
   background-color: var(--group-bg) !important;
   border: 2px dashed var(--group-border) !important;
-  border-radius: 8px !important;
+  border-radius: 0 !important;
   padding: 0 !important;
   z-index: 100 !important; /* Below edges, below regular nodes */
   /* Allow ReactFlow to use the style prop width/height - don't override */
@@ -94,6 +94,7 @@
 .archboard-scope .react-flow__node-group.selected {
   border-color: var(--group-border-selected) !important;
   box-shadow: var(--group-shadow-selected) !important;
+  z-index: 100 !important; /* Prevent selected group from jumping above regular nodes (z:2001) and blocking clicks */
 }
 
 /* Nested group styling - inner groups should have different styling */
@@ -141,7 +142,7 @@
   fill: var(--dashboard-text) !important;
   width: 36px !important;
   height: 36px !important;
-  border-radius: 6px !important;
+  border-radius: 0 !important;
   margin: 0 !important;
   transition: all 0.2s ease-in-out !important;
   box-shadow: var(--dashboard-shadow-soft) !important;
@@ -220,7 +221,7 @@
  * This causes the "edges connect to wrong nodes after reload" bug.
  * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 .archboard-scope .react-flow__handle {
-  background-color: #22d3ee !important;
+  background-color: #3B82F6 !important;
   /* No border — border expands visual size beyond the 6px RF uses for edge path math */
   border: none !important;
   opacity: 0 !important;
@@ -296,12 +297,12 @@
 
 /* Edge hover and selected states */
 .archboard-scope .react-flow__edge:hover .react-flow__edge-path {
-  stroke: #22d3ee !important;
+  stroke: #3B82F6 !important;
   stroke-width: 3 !important;
 }
 
 .archboard-scope .react-flow__edge.selected .react-flow__edge-path {
-  stroke: #22d3ee !important;
+  stroke: #3B82F6 !important;
   stroke-width: 3 !important;
 }
 
@@ -313,8 +314,8 @@
  * Does NOT trigger node:hover rules — handles stay hidden.
  */
 .archboard-scope .react-flow__node.edge-node-highlight > :first-child {
-  border-color: rgba(34, 211, 238, 0.6) !important;
-  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.3) !important;
+  border-color: rgba(59, 130, 246, 0.6) !important;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3) !important;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -360,8 +361,8 @@
   width: 14px;
   height: 14px;
   transform: translate(-50%, -50%);
-  /* Solid teal fill + white plus — IcePanel-style inverted fill */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%2322d3ee'/%3E%3Cpath d='M8 12h8M12 8v8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  /* Solid blue fill + white plus — IcePanel-style inverted fill */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%233B82F6'/%3E%3Cpath d='M8 12h8M12 8v8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
@@ -395,18 +396,30 @@
 }
 /* Show dot on the source handle being dragged from (it is no longer a target) */
 .archboard-scope[data-connecting] .react-flow__handle.connecting {
-  background-color: #22d3ee !important;
-  border-color: rgba(34, 211, 238, 0.4) !important;
+  background-color: #3B82F6 !important;
+  border-color: rgba(59, 130, 246, 0.4) !important;
 }
 
 /* Brighter fill when hovering a valid target during drag */
 .archboard-scope[data-connecting] .react-flow__handle:hover::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%2367e8f9'/%3E%3Cpath d='M8 12h8M12 8v8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%2393c5fd'/%3E%3Cpath d='M8 12h8M12 8v8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   opacity: 1;
 }
 
 /* Never show the icon on sticky note handles */
 .archboard-scope .react-flow__node-sticky-note .react-flow__handle::before {
+  display: none !important;
+}
+
+/* Locked mode (isInteractive=false): suppress handle visibility on hover.
+   The archboard-scope gets data-interactive="false" when the canvas is locked. */
+.archboard-scope[data-interactive="false"] .react-flow__node:hover .react-flow__handle,
+.archboard-scope[data-interactive="false"] .react-flow__node.connecting .react-flow__handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.archboard-scope[data-interactive="false"] .react-flow__handle::before,
+.archboard-scope[data-interactive="false"] .react-flow__handle::after {
   display: none !important;
 }
 
@@ -424,13 +437,20 @@
   z-index: 200 !important; /* Higher than edges */
 }
 
-/* EdgeLabelRenderer content should be above everything */
-.archboard-scope .react-flow__edge-label-renderer {
-  z-index: 10000 !important;
+/* Dragging nodes must be above EdgeLabelRenderer (2100) so the dragged node
+ * covers source dots and edge labels while being moved. */
+.archboard-scope .react-flow__node.dragging {
+  z-index: 2200 !important;
+}
+
+/* EdgeLabelRenderer: z-index 4000 — strictly above selected nodes (3000) and dragging nodes (2200).
+ * Prevents labels from going behind nodes when selected, especially child nodes. */
+.archboard-scope .react-flow__edgelabel-renderer {
+  z-index: 4000 !important;
   pointer-events: none;
 }
 
-.archboard-scope .react-flow__edge-label-renderer > * {
+.archboard-scope .react-flow__edgelabel-renderer > * {
   pointer-events: auto;
 }
 

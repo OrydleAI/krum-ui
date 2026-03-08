@@ -77,19 +77,18 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   },
 ] as const;
 
-/** Styling constants for glassy, frosted theme matching WorkflowNodes */
+/** Styling constants matching the SidePanel design system */
 const STYLES = {
-  container: 'text-slate-100',
-  header: 'border-b border-[rgba(38,38,38,0.5)] px-4 py-2 flex flex-col justify-center mb-4',
-  headerSubtitle: 'text-xs font-semibold uppercase tracking-wide text-slate-400',
-  headerTitle: 'text-base font-semibold text-slate-100',
+  container: '',
+  header: 'px-4 py-3 flex items-center',
+  headerTitle: 'text-sm font-bold tracking-tight uppercase',
   content: 'space-y-2',
-  item: 'flex cursor-pointer items-center gap-3 rounded-lg border border-[rgba(38,38,38,0.4)] px-5 py-5 transition-all duration-200 hover:border-[rgba(58,58,58,0.7)] hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)]',
+  item: 'flex cursor-pointer items-center gap-3 px-5 py-5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)]',
   itemIcon: 'text-xl',
   itemTextContainer: 'flex flex-col text-left',
-  itemLabel: 'text-sm font-semibold text-slate-100',
-  itemDescription: 'text-xs text-slate-400',
-  sectionHeader: 'mt-4 border-b border-[rgba(38,38,38,0.5)] px-4 py-2 flex flex-col justify-center mb-2',
+  itemLabel: 'text-sm font-semibold',
+  itemDescription: 'text-xs',
+  sectionHeader: 'mt-4 px-4 py-3 flex items-center',
 } as const;
 
 function renderPaletteIcon(iconKey: PaletteItem['iconKey']): React.JSX.Element {
@@ -114,15 +113,16 @@ function renderPaletteIcon(iconKey: PaletteItem['iconKey']): React.JSX.Element {
 }
 
 function renderSmallIcon(c4Type: string): React.JSX.Element {
-  const iconClass = 'h-3.5 w-3.5 text-slate-400 shrink-0';
+  const iconStyle = { color: '#808080', flexShrink: 0 as const };
+  const cls = 'h-3.5 w-3.5';
   switch (c4Type) {
-    case 'system': return <Globe className={iconClass} />;
-    case 'person': return <User className={iconClass} />;
-    case 'container': return <Package className={iconClass} />;
-    case 'store': return <Database className={iconClass} />;
-    case 'component': return <Cog className={iconClass} />;
-    case 'group': return <BoxSelect className={iconClass} />;
-    default: return <Package className={iconClass} />;
+    case 'system': return <Globe className={cls} style={iconStyle} />;
+    case 'person': return <User className={cls} style={iconStyle} />;
+    case 'container': return <Package className={cls} style={iconStyle} />;
+    case 'store': return <Database className={cls} style={iconStyle} />;
+    case 'component': return <Cog className={cls} style={iconStyle} />;
+    case 'group': return <BoxSelect className={cls} style={iconStyle} />;
+    default: return <Package className={cls} style={iconStyle} />;
   }
 }
 
@@ -213,16 +213,22 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
   return (
     <div>
       <div
-        className={`flex items-center gap-1.5 py-1.5 pr-2 rounded-md cursor-pointer transition-colors duration-150 group ${
-          isVisible
-            ? 'opacity-50 hover:opacity-75 hover:bg-white/5'
-            : 'hover:bg-white/5'
+        className={`flex items-center gap-1.5 py-1.5 pr-2 cursor-pointer transition-colors duration-150 group ${
+          isVisible ? 'opacity-50' : ''
         }`}
         style={{ paddingLeft: `${6 + depth * 14}px` }}
         role="menuitem"
         tabIndex={0}
         onClick={handleRowClick}
         onKeyDown={handleKeyDown}
+        onMouseEnter={(e) => {
+          (e.currentTarget as HTMLDivElement).style.backgroundColor = '#1a1a1a';
+          if (isVisible) (e.currentTarget as HTMLDivElement).style.opacity = '0.75';
+        }}
+        onMouseLeave={(e) => {
+          (e.currentTarget as HTMLDivElement).style.backgroundColor = 'transparent';
+          if (isVisible) (e.currentTarget as HTMLDivElement).style.opacity = '0.5';
+        }}
         aria-label={
           isVisible
             ? `Select ${label} on canvas`
@@ -231,19 +237,21 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
       >
         {/* Chevron — always takes space; only interactive if has children */}
         <button
-          className={`shrink-0 rounded p-0.5 transition-transform duration-150 ${
+          className={`shrink-0 rounded-none p-0.5 transition-transform duration-150 ${
             hasChildren
-              ? 'hover:bg-white/10 cursor-pointer'
+              ? 'cursor-pointer'
               : 'invisible pointer-events-none'
           }`}
+          style={{ borderRadius: 0 }}
+          onMouseEnter={(e) => { if (hasChildren) (e.currentTarget as HTMLElement).style.backgroundColor = '#282828'; }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent'; }}
           onClick={hasChildren ? handleChevronClick : undefined}
           tabIndex={-1}
           aria-hidden={!hasChildren}
         >
           <ChevronRight
-            className={`h-3 w-3 text-slate-500 transition-transform duration-150 ${
-              isExpanded ? 'rotate-90' : ''
-            }`}
+            className={`h-3 w-3 transition-transform duration-150 ${isExpanded ? 'rotate-90' : ''}`}
+            style={{ color: '#555555' }}
           />
         </button>
 
@@ -251,17 +259,27 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
         {renderSmallIcon(c4Type)}
 
         {/* Label */}
-        <span className="flex-1 truncate text-xs font-medium text-slate-200 min-w-0">
+        <span className="flex-1 truncate text-xs font-medium min-w-0" style={{ color: '#E5E5E5' }}>
           {label}
         </span>
 
         {/* Action indicator */}
         {isVisible ? (
-          <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-600 font-semibold pr-1">
+          <span className="shrink-0 text-[9px] uppercase tracking-wide font-semibold pr-1" style={{ color: '#555555' }}>
             on canvas
           </span>
         ) : (
-          <Plus className="shrink-0 h-3 w-3 text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity duration-100 mr-1" />
+          <button
+            className="shrink-0 flex items-center justify-center h-4 w-4 rounded-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 mr-1 cursor-pointer"
+            style={{ borderRadius: 0, color: '#808080' }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = '#282828'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent'; }}
+            tabIndex={-1}
+            aria-label={`Add ${label}`}
+            onClick={(e) => { e.stopPropagation(); onAdd?.(treeNode.node.id); }}
+          >
+            <Plus className="h-3 w-3" />
+          </button>
         )}
       </div>
 
@@ -403,18 +421,23 @@ const NodePalette: React.FC<NodePaletteProps> = ({
 
   return (
     <div
-      className={`${STYLES.container} ${className}`.trim()}
+      className={STYLES.container}
       role="menu"
       aria-label="Node palette"
+      style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
     >
-      {/* Header Section */}
-      <header className={STYLES.header}>
-        <div className={STYLES.headerSubtitle}>New node</div>
-        <h2 className={STYLES.headerTitle}>Choose a canonical type</h2>
+      {/* Header — fixed height, never shrinks */}
+      <header
+        className={STYLES.header}
+        style={{ borderBottom: '1px solid #333333' }}
+      >
+        <h2 className={STYLES.headerTitle} style={{ color: '#E5E5E5', fontFamily: "'Inter', sans-serif" }}>
+          Add Node
+        </h2>
       </header>
 
-      {/* Node Items */}
-      <div className={STYLES.content} role="group" aria-label="Available node types">
+      {/* Node type grid — intrinsic height */}
+      <div className="grid grid-cols-2 gap-2 px-3 py-3" role="group" aria-label="Available node types">
         {filteredPaletteItems.map((item) => {
           const nodeType = buildNodeType(item);
 
@@ -428,34 +451,42 @@ const NodePalette: React.FC<NodePaletteProps> = ({
               onDragStart={(event) => onNodeDragStart(event, nodeType)}
               onClick={() => onNodeSelect?.(nodeType)}
               onKeyDown={(event) => handleKeyDown(event, nodeType)}
-              aria-label={`Add ${item.label}: ${item.description}`}
+              onMouseEnter={(e) => { (e.currentTarget as HTMLDivElement).style.backgroundColor = '#1a1a1a'; (e.currentTarget as HTMLDivElement).style.borderColor = '#404040'; }}
+              onMouseLeave={(e) => { (e.currentTarget as HTMLDivElement).style.backgroundColor = 'transparent'; (e.currentTarget as HTMLDivElement).style.borderColor = '#333333'; }}
+              aria-label={`Add ${item.label}`}
               style={{
-                backgroundColor: 'rgba(32, 32, 32, 0.7)',
+                backgroundColor: 'transparent',
+                border: '1px solid #333333',
+                borderRadius: 0,
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                padding: '12px 8px',
               }}
             >
-              <span className={STYLES.itemIcon} aria-hidden="true">
+              <span className={STYLES.itemIcon} style={{ color: '#808080' }} aria-hidden="true">
                 {renderPaletteIcon(item.iconKey)}
               </span>
-              <div className={STYLES.itemTextContainer}>
-                <span className={STYLES.itemLabel}>{item.label}</span>
-                <span className={STYLES.itemDescription}>{item.description}</span>
-              </div>
+              <span className={STYLES.itemLabel} style={{ color: '#E5E5E5' }}>{item.label}</span>
             </div>
           );
         })}
       </div>
 
-      {/* Existing nodes section — hierarchical tree of all relevant model nodes */}
+      {/* Existing nodes — grows row-by-row; capped at 6 visible rows then scrolls */}
       {showExistingSection && (
         <>
-          <div className={STYLES.sectionHeader}>
-            <div className={STYLES.headerSubtitle}>Existing nodes</div>
-            <h2 className="text-sm font-semibold text-slate-100">Add or select</h2>
+          <div className={STYLES.sectionHeader} style={{ borderBottom: '1px solid #333333' }}>
+            <h3 className={STYLES.headerTitle} style={{ color: '#E5E5E5', fontFamily: "'Inter', sans-serif" }}>
+              Existing Nodes
+            </h3>
           </div>
           <div
-            className="space-y-0.5 px-1"
+            className="space-y-0.5 py-1"
             role="group"
             aria-label="Existing model nodes"
+            style={{ maxHeight: '186px', overflowY: 'auto' }}
           >
             {tree.map((treeNode) => (
               <TreeNodeRow

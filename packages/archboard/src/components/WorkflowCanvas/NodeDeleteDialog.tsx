@@ -40,40 +40,45 @@ export function NodeDeleteDialog({
 
   return (
     <div
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[9999]"
+      className="fixed inset-0 flex items-center justify-center z-[9999]"
+      style={{ background: 'rgba(0,0,0,0.25)', backdropFilter: 'blur(10px)' }}
       onKeyDown={handleKeyDown}
     >
-      <div className="bg-gray-800 border border-gray-600 rounded-lg p-6 min-w-[420px] max-w-[520px] shadow-xl">
-        <h3 className="text-lg font-semibold text-white mb-2">Delete {nodeCount === 1 ? 'Node' : 'Nodes'}</h3>
-        <p className="text-gray-300 mb-6">
+      <div
+        className="bg-[#171717] border border-[#333333] rounded-none p-8 min-w-[420px] max-w-[520px]"
+        style={{ boxShadow: '0 8px 48px rgba(0,0,0,0.5)' }}
+      >
+        <h3 className="text-base font-semibold text-[#E5E5E5] mb-1">
+          Delete {nodeCount === 1 ? 'Node' : 'Nodes'}
+        </h3>
+        <p className="text-sm text-[#888888] mb-6 leading-relaxed">
           {nodeCount === 1
             ? `This node also appears in ${viewLabel}.`
             : `These ${nodeCount} nodes also appear in ${viewLabel}.`}{' '}
-          Do you want to remove {nodeCount === 1 ? 'it' : 'them'} from this diagram only, or delete{' '}
-          {nodeCount === 1 ? 'it' : 'them'} from the model entirely?
+          Choose how to remove {nodeCount === 1 ? 'it' : 'them'}.
         </p>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
           <button
             onClick={onDeleteFromDiagram}
-            className="w-full px-4 py-3 bg-blue-500 hover:bg-blue-600 text-white rounded transition-colors text-left"
+            className="w-full px-4 py-3 bg-[#1F1F1F] border border-[#333333] rounded-none text-left transition-colors hover:border-[#404040] hover:bg-[#262626] group"
           >
-            <div className="font-semibold">Remove from this diagram</div>
-            <div className="text-sm text-blue-100 mt-1">
+            <div className="text-sm font-medium text-[#E5E5E5]">Remove from this diagram</div>
+            <div className="text-xs text-[#888888] mt-0.5">
               The {itemLabel} will still exist in {viewLabel} and the model
             </div>
           </button>
           <button
             onClick={onDeleteFromModel}
-            className="w-full px-4 py-3 bg-red-500 hover:bg-red-600 text-white rounded transition-colors text-left"
+            className="w-full px-4 py-3 bg-transparent border border-[rgba(255,74,74,0.25)] rounded-none text-left transition-colors hover:bg-[rgba(255,74,74,0.08)] hover:border-[rgba(255,74,74,0.45)]"
           >
-            <div className="font-semibold">Delete from model (all diagrams)</div>
-            <div className="text-sm text-red-100 mt-1">
-              Permanently removes the {itemLabel} from every diagram — this cannot be undone
+            <div className="text-sm font-medium text-[#FF4A4A]">Delete from model (all diagrams)</div>
+            <div className="text-xs text-[#888888] mt-0.5">
+              Permanently removes the {itemLabel} from every diagram — cannot be undone
             </div>
           </button>
           <button
             onClick={onCancel}
-            className="w-full px-4 py-2 text-gray-400 hover:text-white transition-colors"
+            className="w-full px-4 py-2 text-sm text-[#888888] hover:text-[#E5E5E5] transition-colors mt-1"
           >
             Cancel
           </button>

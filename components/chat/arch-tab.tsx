@@ -14,6 +14,7 @@ import {
 import { getProjectArch, saveProjectArch } from "@/lib/actions/arch";
 import { Button } from "@/components/ui/button";
 import { useArchCacheStore } from "@/lib/stores/arch-cache-store";
+import { useUIStore } from "@/lib/stores/app-store";
 
 interface ArchTabProps {
   projectId?: number | null;
@@ -34,6 +35,21 @@ export function ArchTab({ projectId }: ArchTabProps) {
   const [workflowToImport, setWorkflowToImport] = useState<ArchWorkflowJSON | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
+
+  // Mutual exclusion: node side panel ↔ chat panel
+  const isChatPanelCollapsed = useUIStore((s) => s.isChatPanelCollapsed);
+  const setIsChatPanelCollapsed = useUIStore((s) => s.setIsChatPanelCollapsed);
+
+  // When the chat panel re-opens, close the node side panel so both aren't visible at once.
+  useEffect(() => {
+    if (!isChatPanelCollapsed) {
+      canvasRef.current?.closePanelInstant?.();
+    }
+  }, [isChatPanelCollapsed]);
+
+  const handlePanelOpen = useCallback(() => {
+    setIsChatPanelCollapsed(true);
+  }, [setIsChatPanelCollapsed]);
 
   const resetWorkflowStore = useCallback(() => {
     useArchWorkflowStore.getState().resetWorkflow();
@@ -185,7 +201,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
             setConflictWarning(
               "Arch canvas conflict persisted after one retry. Local draft was kept; edit again to retry."
             );
-            throw new Error("version_conflict_terminal");
+            return;
           }
 
           continue;
@@ -240,8 +256,12 @@ export function ArchTab({ projectId }: ArchTabProps) {
       ) : null}
 
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-md border bg-background">
+        {/* Loading overlay — z-[1100] sits above the Plus button (z-[1000]) that
+            ReactFlow renders as soon as onInit fires, which happens before arch data
+            has been imported. Without a higher z-index the Plus button bleeds through
+            the semi-transparent loading screen. */}
         {isLoading ? (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/80">
+          <div className="absolute inset-0 z-[1200] flex items-center justify-center bg-background/80">
             <div className="inline-flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
               Loading Arch canvas...
@@ -255,6 +275,7 @@ export function ArchTab({ projectId }: ArchTabProps) {
           projectId={String(projectId)}
           onSave={handleSave}
           enableAutoSave={autoSaveEnabled}
+          onPanelOpen={handlePanelOpen}
           className="h-full"
         />
       </div>

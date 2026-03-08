@@ -50,9 +50,9 @@ const workflowSteps = {
 }
 
 const statusConfig = {
-  active: { color: "bg-green-100 text-green-800", label: "Active" },
-  completed: { color: "bg-blue-100 text-blue-800", label: "Completed" },
-  archived: { color: "bg-gray-100 text-gray-800", label: "Archived" },
+  active: { color: "bg-[rgba(76,195,138,0.12)] text-[#4CC38A] border border-[rgba(76,195,138,0.3)]", label: "Active" },
+  completed: { color: "bg-[rgba(59,130,246,0.12)] text-[#3B82F6] border border-[rgba(59,130,246,0.3)]", label: "Completed" },
+  archived: { color: "bg-[rgba(136,136,136,0.12)] text-[#888888] border border-[rgba(136,136,136,0.3)]", label: "Archived" },
 }
 
 export function ProjectCard({
@@ -88,7 +88,7 @@ export function ProjectCard({
         onHoverEnd={() => setIsHovered(false)}
       >
         <Card
-          className={cn("cursor-pointer transition-all duration-200 hover:shadow-md", className)}
+          className={cn("cursor-pointer transition-all duration-200 rounded-none", className)}
           onClick={handleCardClick}
         >
           <CardContent className="p-4">
@@ -170,7 +170,7 @@ export function ProjectCard({
       onHoverEnd={() => setIsHovered(false)}
     >
       <Card
-        className={cn("cursor-pointer transition-all duration-200 hover:shadow-lg", className)}
+        className={cn("cursor-pointer transition-all duration-200 rounded-none", className)}
         onClick={handleCardClick}
       >
         <CardHeader className="pb-3">
