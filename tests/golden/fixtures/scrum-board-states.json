@@ -1,0 +1,205 @@
+{
+  "sprints": [
+    {
+      "id": "sprint-001",
+      "name": "Sprint 1 — Foundation",
+      "project_id": 1,
+      "status": "completed",
+      "start_date": "2026-01-06T00:00:00.000Z",
+      "end_date": "2026-01-17T23:59:59.000Z",
+      "goal": "Establish core authentication, project CRUD, and sandbox integration. Deliver login, signup, and project creation flows.",
+      "velocity": 34,
+      "capacity": 40,
+      "columns": [
+        {
+          "id": "col-backlog",
+          "name": "Backlog",
+          "order": 0,
+          "tickets": []
+        },
+        {
+          "id": "col-todo",
+          "name": "To Do",
+          "order": 1,
+          "tickets": []
+        },
+        {
+          "id": "col-progress",
+          "name": "In Progress",
+          "order": 2,
+          "tickets": []
+        },
+        {
+          "id": "col-review",
+          "name": "In Review",
+          "order": 3,
+          "tickets": []
+        },
+        {
+          "id": "col-done",
+          "name": "Done",
+          "order": 4,
+          "tickets": [
+            {
+              "ticket_id": "TKT-001",
+              "moved_at": "2026-01-08T14:30:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 5
+            },
+            {
+              "ticket_id": "TKT-002",
+              "moved_at": "2026-01-10T16:00:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 8
+            },
+            {
+              "ticket_id": "TKT-003",
+              "moved_at": "2026-01-12T11:00:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 3
+            },
+            {
+              "ticket_id": "TKT-005",
+              "moved_at": "2026-01-14T09:00:00.000Z",
+              "moved_by": "user-002",
+              "story_points": 5
+            },
+            {
+              "ticket_id": "TKT-007",
+              "moved_at": "2026-01-15T15:30:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 5
+            },
+            {
+              "ticket_id": "TKT-008",
+              "moved_at": "2026-01-16T10:00:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 8
+            }
+          ]
+        }
+      ],
+      "burndown": [
+        { "date": "2026-01-06", "remaining": 34 },
+        { "date": "2026-01-07", "remaining": 34 },
+        { "date": "2026-01-08", "remaining": 29 },
+        { "date": "2026-01-09", "remaining": 29 },
+        { "date": "2026-01-10", "remaining": 21 },
+        { "date": "2026-01-11", "remaining": 21 },
+        { "date": "2026-01-12", "remaining": 18 },
+        { "date": "2026-01-13", "remaining": 18 },
+        { "date": "2026-01-14", "remaining": 13 },
+        { "date": "2026-01-15", "remaining": 8 },
+        { "date": "2026-01-16", "remaining": 0 },
+        { "date": "2026-01-17", "remaining": 0 }
+      ],
+      "retro_notes": {
+        "what_went_well": ["Fast sandbox integration", "Clean API contracts"],
+        "what_could_improve": ["Auth testing coverage", "Env configuration docs"],
+        "action_items": ["Add integration tests for auth flow", "Document all env vars in README"]
+      }
+    },
+    {
+      "id": "sprint-002",
+      "name": "Sprint 2 — Agent Pipeline",
+      "project_id": 1,
+      "status": "in_progress",
+      "start_date": "2026-01-20T00:00:00.000Z",
+      "end_date": "2026-01-31T23:59:59.000Z",
+      "goal": "Implement full agent pipeline (Supervisor → PM → Architect → Engineer) with HITL approval gates and real-time streaming.",
+      "velocity": null,
+      "capacity": 45,
+      "columns": [
+        {
+          "id": "col-backlog",
+          "name": "Backlog",
+          "order": 0,
+          "tickets": [
+            {
+              "ticket_id": "TKT-015",
+              "moved_at": "2026-01-20T09:00:00.000Z",
+              "moved_by": "user-003",
+              "story_points": 3
+            },
+            {
+              "ticket_id": "TKT-017",
+              "moved_at": "2026-01-20T09:00:00.000Z",
+              "moved_by": "user-003",
+              "story_points": 2
+            }
+          ]
+        },
+        {
+          "id": "col-todo",
+          "name": "To Do",
+          "order": 1,
+          "tickets": [
+            {
+              "ticket_id": "TKT-010",
+              "moved_at": "2026-01-20T09:15:00.000Z",
+              "moved_by": "user-003",
+              "story_points": 8
+            },
+            {
+              "ticket_id": "TKT-012",
+              "moved_at": "2026-01-20T09:15:00.000Z",
+              "moved_by": "user-003",
+              "story_points": 5
+            }
+          ]
+        },
+        {
+          "id": "col-progress",
+          "name": "In Progress",
+          "order": 2,
+          "tickets": [
+            {
+              "ticket_id": "TKT-009",
+              "moved_at": "2026-01-21T10:00:00.000Z",
+              "moved_by": "user-002",
+              "story_points": 8
+            },
+            {
+              "ticket_id": "TKT-011",
+              "moved_at": "2026-01-21T10:30:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 5
+            }
+          ]
+        },
+        {
+          "id": "col-review",
+          "name": "In Review",
+          "order": 3,
+          "tickets": [
+            {
+              "ticket_id": "TKT-004",
+              "moved_at": "2026-01-22T14:00:00.000Z",
+              "moved_by": "user-004",
+              "story_points": 5
+            }
+          ]
+        },
+        {
+          "id": "col-done",
+          "name": "Done",
+          "order": 4,
+          "tickets": [
+            {
+              "ticket_id": "TKT-006",
+              "moved_at": "2026-01-22T16:00:00.000Z",
+              "moved_by": "user-002",
+              "story_points": 8
+            }
+          ]
+        }
+      ],
+      "burndown": [
+        { "date": "2026-01-20", "remaining": 44 },
+        { "date": "2026-01-21", "remaining": 44 },
+        { "date": "2026-01-22", "remaining": 36 }
+      ],
+      "retro_notes": null
+    }
+  ]
+}

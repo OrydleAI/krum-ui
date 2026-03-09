@@ -2,7 +2,6 @@ import type React from "react"
 import type { Metadata } from "next"
 import { Work_Sans, Open_Sans } from "next/font/google"
 import "./globals.css"
-import { ToastProvider } from "@/components/providers/toast-provider"
 import { ClientLayout } from "@/components/providers/client-layout"
 import AuthProvider from "@/components/providers/auth-provider"
 import { Toaster } from "@/components/ui/sonner"
@@ -37,7 +36,6 @@ export default function RootLayout({
       <body className="min-h-screen bg-background font-sans antialiased">
         <AuthProvider>
           <ClientLayout>{children}</ClientLayout>
-          <ToastProvider />
           <Toaster />
         </AuthProvider>
       </body>

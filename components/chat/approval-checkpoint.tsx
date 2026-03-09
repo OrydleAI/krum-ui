@@ -15,16 +15,10 @@ export type { ApprovalCheckpoint }
 
 // Map agent type to display name
 const agentDisplayNames: Record<AgentType, string> = {
-  manager: "Manager",
-  analyst: "Business Analyst",
+  supervisor: "Supervisor",
   pm: "Product Manager",
-  ux_expert: "UX Expert",
   architect: "Technical Architect",
-  planner: "Planner",
-  scrum_master: "Scrum Master",
-  po: "Product Owner",
-  programmer: "Programmer",
-  qa: "QA Engineer"
+  engineer: "Engineer"
 }
 
 interface ApprovalCheckpointCardProps {

@@ -8,9 +8,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
-import { searchFileTree, getFileIcon, getFolderIcon } from '@/lib/utils/file-tree';
+import { searchFileTree, getFileIcon, getFolderIcon, iconComponents } from '@/lib/utils/file-tree';
 import { cn } from '@/lib/utils';
-import { Search, X } from 'lucide-react';
+import { Search, X, File } from 'lucide-react';
 
 interface FileSearchProps {
   tree: FileNode | null;
@@ -91,10 +91,17 @@ export function FileSearch({
                 onClick={() => handleSelectResult(result)}
                 className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-secondary rounded-md text-left transition-colors"
               >
-                <span className="text-base shrink-0">
-                  {result.type === 'folder'
-                    ? getFolderIcon(false)
-                    : getFileIcon(result.name)}
+                <span className="shrink-0">
+                  {(() => {
+                    const iconName = result.type === 'folder'
+                      ? getFolderIcon(false)
+                      : getFileIcon(result.name);
+                    const Icon = iconComponents[iconName] || File;
+                    return <Icon className={cn(
+                      "w-4 h-4",
+                      result.type === 'folder' ? "text-blue-400" : "text-muted-foreground"
+                    )} />;
+                  })()}
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">

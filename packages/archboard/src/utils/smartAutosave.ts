@@ -103,7 +103,13 @@ export function useSmartAutosave(
         clearDraftLocally(options.projectId);
       }
     } catch (error) {
-      console.error('❌ Auto-save failed:', error);
+      // Version conflicts are handled by the save handler (shows conflict warning)
+      // — don't log them as errors since they're expected in concurrent editing
+      if (error instanceof Error && error.message === 'version_conflict_terminal') {
+        console.info('ℹ️ Auto-save: version conflict handled, draft saved locally');
+      } else {
+        console.error('❌ Auto-save failed:', error);
+      }
       // Keep the draft locally if save fails (only if projectId still matches)
       if (currentProjectIdRef.current === options.projectId) {
         const workflow = exportWorkflow();

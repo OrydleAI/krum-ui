@@ -4,6 +4,38 @@
  */
 
 import { FileNode } from '@/lib/types/sandbox';
+import {
+  Folder,
+  FolderOpen,
+  File,
+  FileText,
+  FileCode,
+  Image,
+  Settings,
+  Braces,
+  Lock,
+  ScrollText,
+  GitBranch,
+  type LucideIcon,
+} from 'lucide-react';
+
+// Shared icon component map — keyed by the strings returned from getFileIcon / getFolderIcon
+export const iconComponents: Record<string, LucideIcon> = {
+  'folder': Folder,
+  'folder-open': FolderOpen,
+  'file': File,
+  'file-text': FileText,
+  'code': FileCode,
+  'javascript': FileCode,
+  'typescript': FileCode,
+  'react': FileCode,
+  'image': Image,
+  'settings': Settings,
+  'braces': Braces,
+  'lock': Lock,
+  'scroll-text': ScrollText,
+  'git-branch': GitBranch,
+};
 
 /**
  * Sort file nodes: folders first, then alphabetically
@@ -201,22 +233,46 @@ export function getFileIcon(fileName: string): string {
   
   // Return icon type identifier for Lucide icons
   const iconMap: Record<string, string> = {
-    // Code files
+    // JavaScript / TypeScript
     js: 'javascript',
+    mjs: 'javascript',
+    cjs: 'javascript',
     jsx: 'react',
     ts: 'typescript',
     tsx: 'react',
+
+    // Other languages
+    py: 'code',
+    rb: 'code',
+    rs: 'code',
+    go: 'code',
+    java: 'code',
+    c: 'code',
+    cpp: 'code',
+    h: 'code',
+    cs: 'code',
+    php: 'code',
+    swift: 'code',
+    kt: 'code',
+    sh: 'code',
+    bash: 'code',
+    zsh: 'code',
+    sql: 'code',
     
-    // Web
+    // Web / Markup
     html: 'code',
     css: 'code',
     scss: 'code',
-    json: 'braces',
-    xml: 'code',
-    yaml: 'code',
-    yml: 'code',
+    less: 'code',
+    vue: 'code',
+    svelte: 'code',
     
-    // Config
+    // Data / Config
+    json: 'braces',
+    jsonc: 'braces',
+    xml: 'code',
+    yaml: 'settings',
+    yml: 'settings',
     env: 'settings',
     config: 'settings',
     ini: 'settings',
@@ -229,11 +285,18 @@ export function getFileIcon(fileName: string): string {
     gif: 'image',
     svg: 'image',
     ico: 'image',
+    webp: 'image',
+    
+    // Docs / Text
+    md: 'file-text',
+    mdx: 'file-text',
+    txt: 'file-text',
+    csv: 'file-text',
+    rst: 'file-text',
     
     // Misc
-    md: 'file-text',
-    txt: 'file-text',
     gitignore: 'git-branch',
+    dockerfile: 'settings',
     lock: 'lock',
     log: 'scroll-text',
   };

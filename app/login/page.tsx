@@ -1,8 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { signIn, getSession } from "next-auth/react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,15 +10,38 @@ import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Icons } from "@/components/ui/icons"
-import { useToast } from "@/hooks/use-toast"
+import { toast } from "sonner"
 
 export default function LoginPage() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState("")
+  const [verifyNotice, setVerifyNotice] = useState("")
+  const [resending, setResending] = useState(false)
   const router = useRouter()
-  const { toast } = useToast()
+  const searchParams = useSearchParams()
+
+  useEffect(() => {
+    const urlError = searchParams.get("error")
+    if (urlError === "OAuthAccountNotLinked") {
+      setError(
+        "This email is already associated with a different sign-in method. " +
+        "Please sign in using the provider you originally registered with."
+      )
+    } else if (urlError === "invalid-verification-link") {
+      setError("Invalid verification link. Please request a new one.")
+    } else if (urlError === "verification-expired") {
+      setError("Verification link has expired. Please request a new one.")
+    }
+
+    if (searchParams.get("verified") === "true") {
+      setVerifyNotice("Email verified successfully! You can now sign in.")
+    }
+    if (searchParams.get("verify") === "true") {
+      setVerifyNotice("Please check your email and click the verification link before signing in.")
+    }
+  }, [searchParams])
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -33,12 +56,17 @@ export default function LoginPage() {
       })
 
       if (result?.error) {
-        setError("Invalid email or password")
+        if (
+          result.error === "EMAIL_NOT_VERIFIED" ||
+          result.error.includes("EMAIL_NOT_VERIFIED")
+        ) {
+          setError("")
+          setVerifyNotice("Please verify your email before signing in.")
+        } else {
+          setError("Invalid email or password")
+        }
       } else {
-        toast({
-          title: "Welcome back!",
-          description: "You have been successfully logged in.",
-        })
+        toast.success("Welcome back!", { description: "You have been successfully logged in." })
         router.push("/chat")
       }
     } catch (error) {
@@ -72,6 +100,39 @@ export default function LoginPage() {
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          {verifyNotice && (
+            <Alert>
+              <AlertDescription>
+                {verifyNotice}
+                {email && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="ml-1 h-auto p-0"
+                    disabled={resending}
+                    onClick={async () => {
+                      setResending(true)
+                      try {
+                        await fetch("/api/resend-verification", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ email }),
+                        })
+                        toast.success("Verification email sent")
+                      } catch {
+                        toast.error("Failed to resend email")
+                      } finally {
+                        setResending(false)
+                      }
+                    }}
+                  >
+                    {resending ? "Sending..." : "Resend verification email"}
+                  </Button>
+                )}
+              </AlertDescription>
             </Alert>
           )}
 

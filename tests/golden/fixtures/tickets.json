@@ -1,0 +1,416 @@
+[
+  {
+    "id": "TKT-001",
+    "title": "Implement user authentication with Google OAuth",
+    "description": "As a user, I want to sign in with my Google account so that I can securely access the platform without creating a new password. The sign-in button should appear on the login page and redirect to Google's OAuth consent screen.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Google sign-in button visible on /login page",
+      "Clicking button redirects to Google OAuth consent screen",
+      "Successful auth creates user record if first login",
+      "Session persists across page refreshes",
+      "Error state shown if Google auth fails"
+    ],
+    "story_points": 5,
+    "priority": "high",
+    "labels": ["auth", "oauth", "google"],
+    "reporter": "user-003",
+    "assignee": null,
+    "created_at": "2026-01-10T09:00:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "backlog"
+  },
+  {
+    "id": "TKT-002",
+    "title": "Create project sandbox provisioning workflow",
+    "description": "When a user creates a new project, the system should automatically provision a Daytona cloud sandbox. The sandbox must be configured with the ai-starter snapshot and placed in the US region by default.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Sandbox created within 90 seconds of project creation",
+      "Sandbox uses daytonaio/ai-starter:latest snapshot",
+      "Sandbox state transitions: creating → started",
+      "User can see sandbox status in project dashboard",
+      "Failed provisioning shows error message and retry button"
+    ],
+    "story_points": 8,
+    "priority": "high",
+    "labels": ["sandbox", "daytona", "infrastructure"],
+    "reporter": "user-003",
+    "assignee": "user-004",
+    "created_at": "2026-01-10T10:30:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "in_progress"
+  },
+  {
+    "id": "TKT-003",
+    "title": "Fix architecture board component drag regression",
+    "description": "After the latest merge, dragging components on the architecture board causes them to snap to incorrect positions. The offset calculation in the drag handler appears to be using stale bounding box values.",
+    "type": "bug",
+    "acceptance_criteria": [
+      "Components drag smoothly without position snapping",
+      "Drop position matches cursor position within 2px",
+      "Connections between components update in real-time during drag",
+      "Undo/redo still works after drag operations"
+    ],
+    "story_points": 3,
+    "priority": "critical",
+    "labels": ["bug", "arch-board", "regression"],
+    "reporter": "user-002",
+    "assignee": "user-004",
+    "created_at": "2026-01-11T14:22:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "in_progress"
+  },
+  {
+    "id": "TKT-004",
+    "title": "Add email verification flow for credential signups",
+    "description": "Users who sign up with email/password should receive a verification email. Unverified users should see a banner prompting them to verify. After 24 hours without verification, the account should be flagged.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Verification email sent within 30 seconds of signup",
+      "Email contains unique, time-limited verification link",
+      "Clicking link verifies the account and redirects to /chat",
+      "Unverified users see persistent banner on all pages",
+      "Resend verification button available on banner"
+    ],
+    "story_points": 5,
+    "priority": "high",
+    "labels": ["auth", "email", "verification"],
+    "reporter": "user-003",
+    "assignee": null,
+    "created_at": "2026-01-12T08:00:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "backlog"
+  },
+  {
+    "id": "TKT-005",
+    "title": "Implement scrum board kanban view",
+    "description": "Create an interactive kanban board with columns for Backlog, Todo, In Progress, Review, and Done. Users should be able to drag story cards between columns to update their status.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Five columns rendered: Backlog, Todo, In Progress, Review, Done",
+      "Story cards display title, points, priority badge, and assignee avatar",
+      "Drag-and-drop moves cards between columns",
+      "Column card counts update in real-time",
+      "Empty columns show placeholder text"
+    ],
+    "story_points": 8,
+    "priority": "medium",
+    "labels": ["scrum", "kanban", "ui"],
+    "reporter": "user-003",
+    "assignee": "user-004",
+    "created_at": "2026-01-12T11:00:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "todo"
+  },
+  {
+    "id": "TKT-006",
+    "title": "Set up CI/CD pipeline with GitHub Actions",
+    "description": "Configure GitHub Actions workflows for: lint + typecheck on every PR, unit tests on every push, E2E tests nightly, and auto-deploy to staging on merge to main.",
+    "type": "chore",
+    "acceptance_criteria": [
+      "PR checks run lint, typecheck, and unit tests",
+      "All checks must pass before merge is allowed",
+      "E2E tests run on schedule at 2am UTC daily",
+      "Staging deployment triggered on main branch push",
+      "Slack notification sent on pipeline failure"
+    ],
+    "story_points": 5,
+    "priority": "medium",
+    "labels": ["devops", "ci-cd", "github-actions"],
+    "reporter": "user-001",
+    "assignee": null,
+    "created_at": "2026-01-13T09:15:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "backlog"
+  },
+  {
+    "id": "TKT-007",
+    "title": "Agent supervisor approval checkpoint UI",
+    "description": "When an agent reaches a checkpoint requiring human approval (write_file, edit_file, execute), display an approval panel showing the proposed action, diff preview, and approve/reject buttons.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Approval panel appears when HITL interrupt is received",
+      "Panel shows agent name, action type, and full payload",
+      "Code diffs rendered with syntax highlighting",
+      "Approve button resumes workflow with approval",
+      "Reject button resumes workflow with rejection feedback",
+      "Panel auto-scrolls into view when it appears"
+    ],
+    "story_points": 8,
+    "priority": "high",
+    "labels": ["agent", "hitl", "approval", "ui"],
+    "reporter": "user-003",
+    "assignee": "user-004",
+    "created_at": "2026-01-13T13:45:00.000Z",
+    "sprint_id": "sprint-001",
+    "status": "review"
+  },
+  {
+    "id": "TKT-008",
+    "title": "Optimize sandbox file tree loading performance",
+    "description": "The file tree currently loads all files recursively on first open, causing a 3-5 second delay for large projects. Switch to lazy-loading: only fetch top-level on mount, then fetch children on folder expand.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Initial file tree loads in under 500ms",
+      "Folder expand fetches children lazily",
+      "Loading spinner shown during fetch",
+      "Previously expanded folders remain expanded after refresh",
+      "File tree state persists across chat tab switches"
+    ],
+    "story_points": 5,
+    "priority": "medium",
+    "labels": ["performance", "file-system", "ux"],
+    "reporter": "user-002",
+    "assignee": null,
+    "created_at": "2026-01-14T10:00:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "backlog"
+  },
+  {
+    "id": "TKT-009",
+    "title": "Fix thread creation race condition",
+    "description": "When the user sends a message on a new project, sometimes two threads are created simultaneously due to a race between the optimistic UI thread creation and the backend thread creation. The backend should serialize thread creation per project.",
+    "type": "bug",
+    "acceptance_criteria": [
+      "Only one thread created per project per message",
+      "Backend uses SELECT FOR UPDATE to serialize",
+      "UI does not flash duplicate thread entries",
+      "Thread count on project stays accurate"
+    ],
+    "story_points": 3,
+    "priority": "critical",
+    "labels": ["bug", "race-condition", "threads"],
+    "reporter": "user-004",
+    "assignee": "user-004",
+    "created_at": "2026-01-14T16:30:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "done"
+  },
+  {
+    "id": "TKT-010",
+    "title": "Investigate LLM token cost optimization",
+    "description": "Current agent workflows are consuming approximately 2x the expected token count per sprint cycle. Investigate the cause — likely excessive context in system prompts or redundant tool call descriptions.",
+    "type": "spike",
+    "acceptance_criteria": [
+      "Profile token usage per agent per workflow step",
+      "Identify top 3 areas of token waste",
+      "Propose concrete reduction strategies with estimated savings",
+      "Document findings in Architecture Decision Record"
+    ],
+    "story_points": 3,
+    "priority": "medium",
+    "labels": ["spike", "llm", "cost", "optimization"],
+    "reporter": "user-001",
+    "assignee": "user-002",
+    "created_at": "2026-01-15T08:00:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "in_progress"
+  },
+  {
+    "id": "TKT-011",
+    "title": "Deploy hotfix for sandbox auto-stop interval",
+    "description": "The Daytona sandbox auto-stop interval is hardcoded to 60 minutes instead of reading from configuration. This causes sandboxes to stop during active agent work sessions. Must be fixed immediately.",
+    "type": "hotfix",
+    "acceptance_criteria": [
+      "auto_stop_interval reads from settings.daytona_auto_stop_interval",
+      "Default value is 15 minutes",
+      "Value is configurable via DAYTONA_AUTO_STOP_INTERVAL env var",
+      "Existing sandboxes use new interval on next start"
+    ],
+    "story_points": 1,
+    "priority": "critical",
+    "labels": ["hotfix", "sandbox", "daytona", "config"],
+    "reporter": "user-001",
+    "assignee": "user-004",
+    "created_at": "2026-01-15T11:00:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "done"
+  },
+  {
+    "id": "TKT-012",
+    "title": "Add architecture canvas version conflict resolution",
+    "description": "When two users edit the arch canvas simultaneously, the second save should detect the version conflict and show a merge dialog instead of silently overwriting.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Backend returns 409 with current_version on stale update",
+      "UI shows conflict dialog with both versions",
+      "User can choose to overwrite or reload",
+      "ETag header used for caching optimization"
+    ],
+    "story_points": 5,
+    "priority": "high",
+    "labels": ["arch-board", "concurrency", "conflict-resolution"],
+    "reporter": "user-002",
+    "assignee": "user-004",
+    "created_at": "2026-01-16T09:00:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "review"
+  },
+  {
+    "id": "TKT-013",
+    "title": "Implement chat message virtual scrolling",
+    "description": "The chat panel renders all messages in the DOM, causing performance degradation with 100+ messages. Implement virtual scrolling using @tanstack/react-virtual to only render visible messages.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Only visible messages rendered in DOM (plus 5 overscan)",
+      "Scroll position preserved when new messages arrive",
+      "Auto-scroll to bottom on new message if already at bottom",
+      "Variable height messages supported via measureElement",
+      "No visual flickering during fast scroll"
+    ],
+    "story_points": 5,
+    "priority": "medium",
+    "labels": ["performance", "chat", "virtual-scroll"],
+    "reporter": "user-002",
+    "assignee": "user-004",
+    "created_at": "2026-01-16T14:00:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "done"
+  },
+  {
+    "id": "TKT-014",
+    "title": "Add background worker health monitoring",
+    "description": "Implement a health check endpoint that reports the status of all background workers (sandbox cleanup, project deletion, health monitor). Include run count, error count, and last run timestamp.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "GET /health/workers returns JSON with all worker statuses",
+      "Each worker reports: name, running, interval, last_run, errors",
+      "Unhealthy workers flagged when consecutive_failures > max_retries",
+      "Overall healthy flag is false if any worker is unhealthy"
+    ],
+    "story_points": 3,
+    "priority": "medium",
+    "labels": ["workers", "health", "monitoring"],
+    "reporter": "user-001",
+    "assignee": "user-004",
+    "created_at": "2026-01-17T10:00:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "done"
+  },
+  {
+    "id": "TKT-015",
+    "title": "Encrypt OAuth tokens at rest in database",
+    "description": "OAuth refresh_token, access_token, and id_token are stored in plaintext in the account table. Encrypt them using AES-256-GCM with a key derived from NEXTAUTH_SECRET via HKDF.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Tokens encrypted before write with AES-256-GCM",
+      "Encrypted format: enc: prefix + base64(iv || tag || ciphertext)",
+      "Key derived via HKDF-SHA256 from NEXTAUTH_SECRET",
+      "Key rotation supported via TOKEN_ENCRYPTION_KEY_OLD",
+      "Existing plaintext tokens handled gracefully"
+    ],
+    "story_points": 5,
+    "priority": "high",
+    "labels": ["security", "encryption", "oauth"],
+    "reporter": "user-001",
+    "assignee": "user-004",
+    "created_at": "2026-01-17T14:30:00.000Z",
+    "sprint_id": "sprint-002",
+    "status": "done"
+  },
+  {
+    "id": "TKT-016",
+    "title": "Add project search and filtering",
+    "description": "Users with many projects need the ability to search by name and filter by status (active, deleted, all). Add a search bar and status filter dropdown to the project list.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Search bar filters projects by name (case-insensitive)",
+      "Status filter dropdown with options: Active, All",
+      "Results update as user types (debounced 300ms)",
+      "Empty state message when no projects match",
+      "Clear button resets all filters"
+    ],
+    "story_points": 3,
+    "priority": "low",
+    "labels": ["ui", "projects", "search", "filter"],
+    "reporter": "user-003",
+    "assignee": null,
+    "created_at": "2026-01-18T09:00:00.000Z",
+    "sprint_id": null,
+    "status": "backlog"
+  },
+  {
+    "id": "TKT-017",
+    "title": "Implement agent message streaming indicators",
+    "description": "When an agent is actively generating a response, show a typing indicator with the agent name and a pulsing animation. The indicator should appear after 500ms of no new content to avoid flashing.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Typing indicator appears 500ms after stream starts",
+      "Shows agent name (Supervisor, PM, Architect, Engineer)",
+      "Pulsing dot animation while streaming",
+      "Indicator disappears when stream completes",
+      "Multiple simultaneous agents show multiple indicators"
+    ],
+    "story_points": 3,
+    "priority": "medium",
+    "labels": ["ui", "chat", "streaming", "ux"],
+    "reporter": "user-003",
+    "assignee": null,
+    "created_at": "2026-01-18T13:00:00.000Z",
+    "sprint_id": null,
+    "status": "backlog"
+  },
+  {
+    "id": "TKT-018",
+    "title": "Add rate limiting to authentication endpoints",
+    "description": "Credential login endpoints should be rate-limited to prevent brute force attacks. Implement per-IP rate limiting: max 5 attempts per minute, 20 per hour. Return 429 with retry-after header on limit.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Max 5 login attempts per IP per minute",
+      "Max 20 login attempts per IP per hour",
+      "429 response includes Retry-After header",
+      "Rate limit state persists across requests",
+      "OAuth logins (Google, GitHub) are not rate-limited"
+    ],
+    "story_points": 3,
+    "priority": "high",
+    "labels": ["security", "rate-limit", "auth"],
+    "reporter": "user-001",
+    "assignee": "user-004",
+    "created_at": "2026-01-19T09:00:00.000Z",
+    "sprint_id": null,
+    "status": "done"
+  },
+  {
+    "id": "TKT-019",
+    "title": "Add code preview with syntax highlighting",
+    "description": "When an agent generates or modifies a file, show the code in the file explorer with proper syntax highlighting based on file extension. Support at least: TypeScript, Python, JSON, YAML, Markdown.",
+    "type": "feature",
+    "acceptance_criteria": [
+      "Monaco editor renders code with syntax highlighting",
+      "Language auto-detected from file extension",
+      "Read-only mode by default",
+      "Line numbers displayed",
+      "Dark theme matching app theme"
+    ],
+    "story_points": 5,
+    "priority": "medium",
+    "labels": ["ui", "code-viewer", "monaco"],
+    "reporter": "user-003",
+    "assignee": "user-004",
+    "created_at": "2026-01-19T14:00:00.000Z",
+    "sprint_id": null,
+    "status": "done"
+  },
+  {
+    "id": "TKT-020",
+    "title": "Add middleware gating for /dev routes",
+    "description": "Development-only routes under /dev/* should return 404 in production. The Next.js middleware should check NODE_ENV and block these routes while still allowing them in development mode.",
+    "type": "chore",
+    "acceptance_criteria": [
+      "/dev/* routes return 404 when NODE_ENV !== 'development'",
+      "/dev/* routes accessible in development mode",
+      "Auth is bypassed for dev routes",
+      "No changes to other middleware behavior"
+    ],
+    "story_points": 1,
+    "priority": "medium",
+    "labels": ["middleware", "security", "dev-tools"],
+    "reporter": "user-001",
+    "assignee": "user-004",
+    "created_at": "2026-01-20T09:00:00.000Z",
+    "sprint_id": null,
+    "status": "done"
+  }
+]

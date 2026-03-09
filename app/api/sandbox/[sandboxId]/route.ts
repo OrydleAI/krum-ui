@@ -11,7 +11,7 @@ import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
  */
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { sandboxId: string } }
+  { params }: { params: Promise<{ sandboxId: string }> }
 ) {
   try {
     // Authenticate user
@@ -23,7 +23,7 @@ export async function DELETE(
       );
     }
 
-    const { sandboxId } = params;
+    const { sandboxId } = await params;
 
     // First lookup the sandbox to get project_id
     const sandbox = await sandboxApi.lookupBySandboxId(sandboxId);

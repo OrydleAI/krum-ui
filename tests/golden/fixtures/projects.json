@@ -1,0 +1,88 @@
+[
+  {
+    "id": 1,
+    "name": "Krum Platform MVP",
+    "description": "Core platform for AI-assisted software development with multi-agent orchestration, sandbox code execution, and real-time collaboration features.",
+    "status": "active",
+    "tech_stack": ["Next.js 15", "FastAPI", "LangGraph", "PostgreSQL", "Daytona", "TypeScript", "Python"],
+    "team_members": ["user-001", "user-002", "user-003", "user-004"],
+    "created_at": "2025-12-01T10:00:00.000Z",
+    "updated_at": "2026-01-20T18:30:00.000Z",
+    "sandbox_id": "sb-krum-mvp-a1b2c3",
+    "latest_thread_id": "lt-thread-mvp-001",
+    "langgraph_thread_count": 15,
+    "arch_canvas_version": 7,
+    "arch_canvas_data": {
+      "nodes": [
+        { "id": "node-fe", "type": "service", "label": "Next.js Frontend", "position": { "x": 100, "y": 200 }, "metadata": { "techStack": "Next.js 15, React 19", "port": 3000 } },
+        { "id": "node-be", "type": "service", "label": "FastAPI Backend", "position": { "x": 400, "y": 200 }, "metadata": { "techStack": "FastAPI, SQLAlchemy", "port": 8000 } },
+        { "id": "node-lg", "type": "service", "label": "LangGraph Agent", "position": { "x": 700, "y": 200 }, "metadata": { "techStack": "LangGraph, DeepAgents", "port": 8123 } },
+        { "id": "node-db", "type": "database", "label": "PostgreSQL", "position": { "x": 400, "y": 450 }, "metadata": { "engine": "PostgreSQL 16", "port": 5432 } },
+        { "id": "node-dt", "type": "external", "label": "Daytona Cloud", "position": { "x": 700, "y": 450 }, "metadata": { "provider": "Daytona", "region": "us" } }
+      ],
+      "connections": [
+        { "id": "conn-1", "source": "node-fe", "target": "node-be", "label": "REST API", "type": "http" },
+        { "id": "conn-2", "source": "node-fe", "target": "node-lg", "label": "SSE Stream", "type": "websocket" },
+        { "id": "conn-3", "source": "node-be", "target": "node-db", "label": "Async SQL", "type": "database" },
+        { "id": "conn-4", "source": "node-lg", "target": "node-be", "label": "Tool Calls", "type": "http" },
+        { "id": "conn-5", "source": "node-be", "target": "node-dt", "label": "Sandbox API", "type": "http" }
+      ],
+      "stickyNotes": [],
+      "meta": { "lastEditedBy": "user-002", "zoom": 1.0, "panX": 0, "panY": 0 }
+    }
+  },
+  {
+    "id": 2,
+    "name": "E-Commerce Storefront",
+    "description": "A modern e-commerce platform with product catalog, shopping cart, checkout flow, and order management. Built as a demonstration project for the Krum platform.",
+    "status": "active",
+    "tech_stack": ["React", "Node.js", "MongoDB", "Stripe", "TypeScript"],
+    "team_members": ["user-003", "user-004"],
+    "created_at": "2026-01-05T14:00:00.000Z",
+    "updated_at": "2026-01-18T10:15:00.000Z",
+    "sandbox_id": "sb-ecommerce-d4e5f6",
+    "latest_thread_id": "lt-thread-ecom-003",
+    "langgraph_thread_count": 8,
+    "arch_canvas_version": 3,
+    "arch_canvas_data": {
+      "nodes": [
+        { "id": "node-store", "type": "service", "label": "Storefront App", "position": { "x": 150, "y": 150 }, "metadata": { "techStack": "React, Next.js" } },
+        { "id": "node-api", "type": "service", "label": "API Gateway", "position": { "x": 450, "y": 150 }, "metadata": { "techStack": "Node.js, Express" } },
+        { "id": "node-mongo", "type": "database", "label": "MongoDB", "position": { "x": 450, "y": 400 }, "metadata": { "engine": "MongoDB 7" } }
+      ],
+      "connections": [
+        { "id": "conn-s1", "source": "node-store", "target": "node-api", "label": "GraphQL", "type": "http" },
+        { "id": "conn-s2", "source": "node-api", "target": "node-mongo", "label": "Mongoose", "type": "database" }
+      ],
+      "stickyNotes": [
+        { "id": "note-1", "content": "Need to add Stripe webhook handler", "position": { "x": 700, "y": 100 }, "color": "yellow" }
+      ],
+      "meta": { "lastEditedBy": "user-003", "zoom": 0.8, "panX": -50, "panY": 0 }
+    }
+  },
+  {
+    "id": 3,
+    "name": "Legacy CRM Migration",
+    "description": "Migration of a legacy CRM system from PHP/MySQL to modern TypeScript/PostgreSQL stack. Project completed and archived.",
+    "status": "completed",
+    "tech_stack": ["TypeScript", "PostgreSQL", "Prisma", "Fastify"],
+    "team_members": ["user-001", "user-004"],
+    "created_at": "2025-10-15T08:00:00.000Z",
+    "updated_at": "2025-12-20T17:00:00.000Z",
+    "sandbox_id": null,
+    "latest_thread_id": "lt-thread-crm-012",
+    "langgraph_thread_count": 42,
+    "arch_canvas_version": 12,
+    "arch_canvas_data": {
+      "nodes": [
+        { "id": "node-crm-api", "type": "service", "label": "CRM API", "position": { "x": 300, "y": 200 }, "metadata": { "techStack": "Fastify, TypeScript" } },
+        { "id": "node-crm-db", "type": "database", "label": "PostgreSQL", "position": { "x": 300, "y": 400 }, "metadata": { "engine": "PostgreSQL 16" } }
+      ],
+      "connections": [
+        { "id": "conn-c1", "source": "node-crm-api", "target": "node-crm-db", "label": "Prisma ORM", "type": "database" }
+      ],
+      "stickyNotes": [],
+      "meta": { "lastEditedBy": "user-001", "zoom": 1.0, "panX": 0, "panY": 0 }
+    }
+  }
+]

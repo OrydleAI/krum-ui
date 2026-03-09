@@ -17,6 +17,7 @@ import { useFileTree, useFileContent } from '@/hooks/use-file-tree';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
 import { useFileTreeSync } from '@/hooks/use-file-tree-sync';
 import { FileTreeNode, FileTreeSkeleton, EmptyFileTree, FileTreeError } from '@/components/file-system/file-tree-node';
+import { FileSearch } from '@/components/file-system/file-search';
 import { MarkdownContent } from '@/components/chat/markdown-content';
 import { CodeViewer } from '@/components/file-system/code-viewer';
 import { Button } from '@/components/ui/button';
@@ -27,7 +28,8 @@ import {
   Files, 
   FileText, 
   RefreshCw,
-  FolderTree 
+  FolderTree,
+  Search,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -42,6 +44,8 @@ export function SandboxFileExplorer({
   className = '',
 }: SandboxFileExplorerProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isSearchVisible, setIsSearchVisible] = useState(false);
+  const explorerRef = useRef<HTMLDivElement>(null);
   
   // Track if we've done the initial load (for skeleton display)
   const hasInitialLoadRef = useRef(false);
@@ -153,11 +157,20 @@ export function SandboxFileExplorer({
         e.preventDefault();
         setIsCollapsed(prev => !prev);
       }
+      // Ctrl+F / Cmd+F to toggle search when explorer is focused
+      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        if (explorerRef.current?.contains(document.activeElement) || explorerRef.current === document.activeElement) {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsSearchVisible(prev => !prev);
+          if (isCollapsed) setIsCollapsed(false);
+        }
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isCollapsed]);
 
   const selectedFileName = selectedFilePath?.split('/').pop() || '';
   const isMarkdown = fileType === 'markdown';
@@ -170,7 +183,7 @@ export function SandboxFileExplorer({
   const breadcrumbParts = hasMoreParts ? allParts.slice(-3) : allParts;
 
   return (
-    <div className={cn('relative h-full border rounded-lg bg-card', className)}>
+    <div ref={explorerRef} tabIndex={-1} className={cn('relative h-full border rounded-lg bg-card', className)}>
       <div className="absolute inset-0 flex overflow-hidden">
         {/* File Tree Sidebar */}
         <div
@@ -188,15 +201,26 @@ export function SandboxFileExplorer({
             )}
             <div className="flex items-center gap-1">
               {!isCollapsed && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleRefresh}
-                  className="h-6 w-6 p-0"
-                  title="Refresh file tree"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                </Button>
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setIsSearchVisible(prev => !prev)}
+                    className={cn('h-6 w-6 p-0', isSearchVisible && 'bg-secondary')}
+                    title="Search files (Ctrl+F)"
+                  >
+                    <Search className="w-3 h-3" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleRefresh}
+                    className="h-6 w-6 p-0"
+                    title="Refresh file tree"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                  </Button>
+                </>
               )}
               <Button
                 variant="ghost"
@@ -220,6 +244,16 @@ export function SandboxFileExplorer({
           {/* File Tree Content */}
           {!isCollapsed && (
             <>
+              {/* File Search */}
+              {isSearchVisible && (
+                <div className="px-2 py-1.5 border-b">
+                  <FileSearch
+                    tree={tree}
+                    onFileSelect={handleFileSelect}
+                  />
+                </div>
+              )}
+
               {/* Tree */}
               <div className="flex-1 overflow-hidden">
                 <div className="h-full max-h-full overflow-y-auto">

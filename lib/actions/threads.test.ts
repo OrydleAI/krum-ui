@@ -35,6 +35,7 @@ vi.mock("@/lib/api/fastapi-client", () => {
         threadsApi: {
             create: vi.fn(),
             list: vi.fn(),
+            touchActivity: vi.fn().mockResolvedValue(undefined),
         },
     };
 });

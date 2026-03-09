@@ -1,0 +1,362 @@
+{
+  "workflows": {
+    "T01_project_creation": {
+      "description": "End-to-end project creation workflow: user creates project, sandbox is provisioned, initial thread is started",
+      "messages": [
+        {
+          "id": "msg-t01-001",
+          "timestamp": "2026-01-20T10:00:00.000Z",
+          "from": "user",
+          "to": "system",
+          "type": "action",
+          "content": "Create a new project called 'Krum Platform MVP'",
+          "metadata": { "user_id": "user-001", "session_id": "sess-abc-001" }
+        },
+        {
+          "id": "msg-t01-002",
+          "timestamp": "2026-01-20T10:00:01.000Z",
+          "from": "system",
+          "to": "backend",
+          "type": "api_call",
+          "content": "POST /api/v1/projects { name: 'Krum Platform MVP', description: '...' }",
+          "metadata": { "method": "POST", "endpoint": "/api/v1/projects", "status": 201 }
+        },
+        {
+          "id": "msg-t01-003",
+          "timestamp": "2026-01-20T10:00:03.000Z",
+          "from": "backend",
+          "to": "daytona",
+          "type": "api_call",
+          "content": "POST /workspaces { name: 'krum-mvp-sb', target: 'us' }",
+          "metadata": { "method": "POST", "endpoint": "/workspaces", "status": 201, "sandbox_id": "sb-krum-mvp-a1b2c3" }
+        },
+        {
+          "id": "msg-t01-004",
+          "timestamp": "2026-01-20T10:00:05.000Z",
+          "from": "backend",
+          "to": "system",
+          "type": "response",
+          "content": "Project created successfully with sandbox sb-krum-mvp-a1b2c3",
+          "metadata": { "project_id": 1, "sandbox_id": "sb-krum-mvp-a1b2c3", "status": "active" }
+        },
+        {
+          "id": "msg-t01-005",
+          "timestamp": "2026-01-20T10:00:06.000Z",
+          "from": "system",
+          "to": "user",
+          "type": "notification",
+          "content": "Project 'Krum Platform MVP' created. Sandbox is ready.",
+          "metadata": { "project_id": 1 }
+        }
+      ]
+    },
+    "T02_supervisor_to_pm": {
+      "description": "Supervisor agent delegates PRD creation to PM agent after receiving user requirements",
+      "messages": [
+        {
+          "id": "msg-t02-001",
+          "timestamp": "2026-01-20T10:05:00.000Z",
+          "from": "user",
+          "to": "supervisor",
+          "type": "chat",
+          "content": "Build a REST API with user authentication, project CRUD, and file management",
+          "metadata": { "thread_id": "lt-thread-mvp-001", "project_id": 1 }
+        },
+        {
+          "id": "msg-t02-002",
+          "timestamp": "2026-01-20T10:05:02.000Z",
+          "from": "supervisor",
+          "to": "system",
+          "type": "tool_call",
+          "content": "think_tool: Analyzing user requirements. This requires a PRD document first. Delegating to PM agent for requirements gathering and PRD creation.",
+          "metadata": { "tool": "think_tool", "agent": "supervisor", "tokens_used": 350 }
+        },
+        {
+          "id": "msg-t02-003",
+          "timestamp": "2026-01-20T10:05:04.000Z",
+          "from": "supervisor",
+          "to": "pm",
+          "type": "delegation",
+          "content": "Create a PRD for: REST API with user authentication, project CRUD, and file management. Include user stories, acceptance criteria, and technical constraints.",
+          "metadata": { "from_agent": "supervisor", "to_agent": "pm", "delegation_type": "task" }
+        },
+        {
+          "id": "msg-t02-004",
+          "timestamp": "2026-01-20T10:05:06.000Z",
+          "from": "pm",
+          "to": "system",
+          "type": "tool_call",
+          "content": "think_tool: Breaking down the requirements into user stories. Need to cover: 1) Auth (signup, login, logout, session management), 2) Projects (CRUD, team assignment), 3) Files (upload, download, list, delete in sandbox)",
+          "metadata": { "tool": "think_tool", "agent": "pm", "tokens_used": 280 }
+        },
+        {
+          "id": "msg-t02-005",
+          "timestamp": "2026-01-20T10:05:10.000Z",
+          "from": "pm",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_write: /project/prd.json — Writing PRD with 12 user stories covering auth, projects, and file management",
+          "metadata": { "tool": "file_write", "agent": "pm", "file_path": "/project/prd.json", "tokens_used": 1200 }
+        },
+        {
+          "id": "msg-t02-006",
+          "timestamp": "2026-01-20T10:05:15.000Z",
+          "from": "pm",
+          "to": "supervisor",
+          "type": "completion",
+          "content": "PRD created with 12 user stories. File written to /project/prd.json. Ready for architecture review.",
+          "metadata": { "from_agent": "pm", "to_agent": "supervisor", "artifacts": ["/project/prd.json"], "story_count": 12 }
+        },
+        {
+          "id": "msg-t02-007",
+          "timestamp": "2026-01-20T10:05:16.000Z",
+          "from": "supervisor",
+          "to": "user",
+          "type": "chat",
+          "content": "I've created a Product Requirements Document with 12 user stories covering authentication, project management, and file operations. Would you like to review the PRD before I proceed with the architecture design?",
+          "metadata": { "agent": "supervisor", "waiting_for": "human_approval", "hitl_gate": "prd_review" }
+        }
+      ]
+    },
+    "T03_architect_design": {
+      "description": "Architect agent creates system design based on approved PRD",
+      "messages": [
+        {
+          "id": "msg-t03-001",
+          "timestamp": "2026-01-20T10:10:00.000Z",
+          "from": "user",
+          "to": "supervisor",
+          "type": "chat",
+          "content": "Looks good, proceed with the architecture",
+          "metadata": { "thread_id": "lt-thread-mvp-001", "hitl_approval": true }
+        },
+        {
+          "id": "msg-t03-002",
+          "timestamp": "2026-01-20T10:10:02.000Z",
+          "from": "supervisor",
+          "to": "architect",
+          "type": "delegation",
+          "content": "Design the system architecture for the approved PRD at /project/prd.json. Create Architecture.md with component diagrams, API contracts, and database schema.",
+          "metadata": { "from_agent": "supervisor", "to_agent": "architect", "delegation_type": "task", "input_artifacts": ["/project/prd.json"] }
+        },
+        {
+          "id": "msg-t03-003",
+          "timestamp": "2026-01-20T10:10:05.000Z",
+          "from": "architect",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_read: /project/prd.json — Reading PRD to understand requirements",
+          "metadata": { "tool": "file_read", "agent": "architect", "file_path": "/project/prd.json" }
+        },
+        {
+          "id": "msg-t03-004",
+          "timestamp": "2026-01-20T10:10:08.000Z",
+          "from": "architect",
+          "to": "system",
+          "type": "tool_call",
+          "content": "think_tool: Designing 3-tier architecture: API layer (FastAPI), Service layer, Data layer (PostgreSQL). Will use repository pattern for data access. Need to define REST endpoints for each user story.",
+          "metadata": { "tool": "think_tool", "agent": "architect", "tokens_used": 500 }
+        },
+        {
+          "id": "msg-t03-005",
+          "timestamp": "2026-01-20T10:10:20.000Z",
+          "from": "architect",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_write: /project/Architecture.md — Writing architecture document with system overview, component diagram, API contracts, database schema, and deployment notes",
+          "metadata": { "tool": "file_write", "agent": "architect", "file_path": "/project/Architecture.md", "tokens_used": 2500 }
+        },
+        {
+          "id": "msg-t03-006",
+          "timestamp": "2026-01-20T10:10:25.000Z",
+          "from": "architect",
+          "to": "supervisor",
+          "type": "completion",
+          "content": "Architecture document created at /project/Architecture.md. Includes: 3-tier design, 8 REST endpoints, PostgreSQL schema with 4 tables, and deployment configuration.",
+          "metadata": { "from_agent": "architect", "to_agent": "supervisor", "artifacts": ["/project/Architecture.md"] }
+        },
+        {
+          "id": "msg-t03-007",
+          "timestamp": "2026-01-20T10:10:26.000Z",
+          "from": "supervisor",
+          "to": "user",
+          "type": "chat",
+          "content": "Architecture design is complete. I've created a detailed Architecture.md with component diagrams, API contracts, and database schema. Would you like to review before implementation begins?",
+          "metadata": { "agent": "supervisor", "waiting_for": "human_approval", "hitl_gate": "arch_review" }
+        }
+      ]
+    },
+    "T04_engineer_implementation": {
+      "description": "Engineer agent implements code based on approved architecture",
+      "messages": [
+        {
+          "id": "msg-t04-001",
+          "timestamp": "2026-01-20T10:15:00.000Z",
+          "from": "user",
+          "to": "supervisor",
+          "type": "chat",
+          "content": "Architecture looks great, start implementing",
+          "metadata": { "thread_id": "lt-thread-mvp-001", "hitl_approval": true }
+        },
+        {
+          "id": "msg-t04-002",
+          "timestamp": "2026-01-20T10:15:02.000Z",
+          "from": "supervisor",
+          "to": "engineer",
+          "type": "delegation",
+          "content": "Implement the system according to Architecture.md. Start with database models, then API endpoints, then service layer. Use the sandbox for code execution.",
+          "metadata": { "from_agent": "supervisor", "to_agent": "engineer", "delegation_type": "task", "input_artifacts": ["/project/prd.json", "/project/Architecture.md"] }
+        },
+        {
+          "id": "msg-t04-003",
+          "timestamp": "2026-01-20T10:15:05.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_read: /project/Architecture.md — Reading architecture specification",
+          "metadata": { "tool": "file_read", "agent": "engineer", "file_path": "/project/Architecture.md" }
+        },
+        {
+          "id": "msg-t04-004",
+          "timestamp": "2026-01-20T10:15:10.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "execute_command: mkdir -p src/models src/routes src/services src/middleware",
+          "metadata": { "tool": "execute_command", "agent": "engineer", "command": "mkdir -p src/models src/routes src/services src/middleware" }
+        },
+        {
+          "id": "msg-t04-005",
+          "timestamp": "2026-01-20T10:15:20.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_write: /project/src/models/user.py — Creating User SQLAlchemy model with id, email, hashed_password, name, created_at fields",
+          "metadata": { "tool": "file_write", "agent": "engineer", "file_path": "/project/src/models/user.py", "tokens_used": 400 }
+        },
+        {
+          "id": "msg-t04-006",
+          "timestamp": "2026-01-20T10:15:30.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_write: /project/src/routes/auth.py — Creating auth endpoints: POST /signup, POST /login, POST /logout, GET /me",
+          "metadata": { "tool": "file_write", "agent": "engineer", "file_path": "/project/src/routes/auth.py", "tokens_used": 800 }
+        },
+        {
+          "id": "msg-t04-007",
+          "timestamp": "2026-01-20T10:15:40.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "execute_command: cd /project && python -m pytest tests/ -v",
+          "metadata": { "tool": "execute_command", "agent": "engineer", "command": "cd /project && python -m pytest tests/ -v", "exit_code": 0 }
+        },
+        {
+          "id": "msg-t04-008",
+          "timestamp": "2026-01-20T10:15:50.000Z",
+          "from": "engineer",
+          "to": "supervisor",
+          "type": "completion",
+          "content": "Implementation complete. Created 4 models, 8 API endpoints, 4 service modules. All 24 tests passing.",
+          "metadata": { "from_agent": "engineer", "to_agent": "supervisor", "files_created": 12, "tests_passing": 24 }
+        },
+        {
+          "id": "msg-t04-009",
+          "timestamp": "2026-01-20T10:15:51.000Z",
+          "from": "supervisor",
+          "to": "user",
+          "type": "chat",
+          "content": "Implementation is complete! I've created the full REST API with user authentication, project CRUD, and file management. All 24 tests are passing. Here's a summary of what was built:\n\n- 4 database models (User, Project, File, Session)\n- 8 API endpoints across auth, projects, and files\n- Full test coverage with 24 passing tests\n\nWould you like me to make any changes?",
+          "metadata": { "agent": "supervisor", "status": "complete" }
+        }
+      ]
+    },
+    "T05_error_recovery": {
+      "description": "Agent pipeline handles an error during implementation and recovers gracefully",
+      "messages": [
+        {
+          "id": "msg-t05-001",
+          "timestamp": "2026-01-21T09:00:00.000Z",
+          "from": "user",
+          "to": "supervisor",
+          "type": "chat",
+          "content": "Add real-time WebSocket notifications for project updates",
+          "metadata": { "thread_id": "lt-thread-mvp-001", "project_id": 1 }
+        },
+        {
+          "id": "msg-t05-002",
+          "timestamp": "2026-01-21T09:00:02.000Z",
+          "from": "supervisor",
+          "to": "engineer",
+          "type": "delegation",
+          "content": "Add WebSocket support for real-time notifications. Implement /ws/notifications endpoint and broadcast project update events.",
+          "metadata": { "from_agent": "supervisor", "to_agent": "engineer", "delegation_type": "task" }
+        },
+        {
+          "id": "msg-t05-003",
+          "timestamp": "2026-01-21T09:00:10.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_write: /project/src/routes/websocket.py — Creating WebSocket endpoint with connection manager",
+          "metadata": { "tool": "file_write", "agent": "engineer", "file_path": "/project/src/routes/websocket.py" }
+        },
+        {
+          "id": "msg-t05-004",
+          "timestamp": "2026-01-21T09:00:20.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "execute_command: cd /project && python -m pytest tests/test_websocket.py -v",
+          "metadata": { "tool": "execute_command", "agent": "engineer", "exit_code": 1, "error": "ImportError: cannot import 'WebSocketManager' from 'src.services'" }
+        },
+        {
+          "id": "msg-t05-005",
+          "timestamp": "2026-01-21T09:00:22.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "think_tool: Test failed due to missing WebSocketManager service. Need to create the service module first, then update the import in the route file.",
+          "metadata": { "tool": "think_tool", "agent": "engineer", "tokens_used": 150, "error_recovery": true }
+        },
+        {
+          "id": "msg-t05-006",
+          "timestamp": "2026-01-21T09:00:25.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "file_write: /project/src/services/websocket_manager.py — Creating WebSocketManager with connect, disconnect, broadcast methods",
+          "metadata": { "tool": "file_write", "agent": "engineer", "file_path": "/project/src/services/websocket_manager.py" }
+        },
+        {
+          "id": "msg-t05-007",
+          "timestamp": "2026-01-21T09:00:35.000Z",
+          "from": "engineer",
+          "to": "system",
+          "type": "tool_call",
+          "content": "execute_command: cd /project && python -m pytest tests/test_websocket.py -v",
+          "metadata": { "tool": "execute_command", "agent": "engineer", "exit_code": 0, "tests_passed": 6 }
+        },
+        {
+          "id": "msg-t05-008",
+          "timestamp": "2026-01-21T09:00:40.000Z",
+          "from": "engineer",
+          "to": "supervisor",
+          "type": "completion",
+          "content": "WebSocket notifications implemented. Had to create a missing service module (WebSocketManager) after initial test failure. All 6 WebSocket tests now passing.",
+          "metadata": { "from_agent": "engineer", "to_agent": "supervisor", "error_recovered": true, "retry_count": 1 }
+        },
+        {
+          "id": "msg-t05-009",
+          "timestamp": "2026-01-21T09:00:41.000Z",
+          "from": "supervisor",
+          "to": "user",
+          "type": "chat",
+          "content": "WebSocket notifications are now implemented. The /ws/notifications endpoint supports real-time project update broadcasts. All tests are passing.",
+          "metadata": { "agent": "supervisor", "status": "complete" }
+        }
+      ]
+    }
+  }
+}

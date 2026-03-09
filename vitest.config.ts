@@ -33,6 +33,16 @@ export default defineConfig({
           ],
         },
       },
+      {
+        // golden-state: deterministic baseline tests
+        resolve: { alias },
+        test: {
+          name: "golden",
+          globals: true,
+          environment: "node",
+          include: ["tests/golden/suites/**/*.test.ts"],
+        },
+      },
     ],
   },
 });

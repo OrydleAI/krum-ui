@@ -5,16 +5,14 @@ import { motion } from "framer-motion"
 import { Check, Loader2 } from "lucide-react"
 
 interface WorkflowProgressProps {
-  currentStep: "brief" | "prd" | "architecture" | "stories" | "implementation"
+  currentStep: "pm" | "architect" | "engineer"
   isProcessing?: boolean
 }
 
 const steps = [
-  { id: "brief", label: "Brief" },
-  { id: "prd", label: "PRD" },
-  { id: "architecture", label: "Architecture" },
-  { id: "stories", label: "Stories" },
-  { id: "implementation", label: "Implementation" },
+  { id: "pm", label: "PM" },
+  { id: "architect", label: "Architect" },
+  { id: "engineer", label: "Engineer" },
 ] as const
 
 export function WorkflowProgress({ currentStep, isProcessing = false }: WorkflowProgressProps) {

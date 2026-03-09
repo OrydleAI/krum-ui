@@ -3,7 +3,6 @@
 import type React from "react"
 import { Work_Sans, Open_Sans } from "next/font/google"
 import "./globals.css"
-import { ToastProvider } from "@/components/providers/toast-provider"
 import { useUIStore } from "@/lib/stores/app-store"
 import { useEffect } from "react"
 
@@ -37,7 +36,6 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
     <html lang="en" className={`${workSans.variable} ${openSans.variable} antialiased ${darkMode ? "dark" : ""}`}>
       <body className="min-h-screen bg-background font-sans antialiased">
         {children}
-        <ToastProvider />
       </body>
     </html>
   )

@@ -129,6 +129,7 @@ export interface FileInfo {
 export interface FileListResponse {
   path: string;
   files: FileInfo[];
+  work_dir: string | null;
 }
 
 export interface FileContentResponse {
@@ -149,6 +150,58 @@ export interface PreviewLinkResponse {
 
 export interface CreateSandboxRequest {
   resources?: SandboxResources;
+}
+
+// =============================================================================
+// Terminal Types
+// =============================================================================
+
+export interface TerminalSession {
+  session_id: string;
+  project_id: number;
+  title: string;
+  shell: string;
+  cwd: string;
+  status: 'active' | 'closed';
+  cols: number;
+  rows: number;
+  started_at: string;
+  last_activity_at: string;
+  ended_at: string | null;
+  exit_code: number | null;
+}
+
+export interface TerminalSessionListResponse {
+  sessions: TerminalSession[];
+  total: number;
+}
+
+export interface TerminalEvent {
+  seq: number;
+  event_type: 'input' | 'output' | 'system';
+  stream: 'stdout' | 'stderr' | 'stdin' | 'system';
+  data: string;
+  created_at: string;
+}
+
+export interface TerminalEventsResponse {
+  session_id: string;
+  events: TerminalEvent[];
+  has_more: boolean;
+}
+
+export interface CreateTerminalRequest {
+  title?: string;
+  shell?: string;
+  cols?: number;
+  rows?: number;
+}
+
+export interface TerminalCommandResult {
+  exit_code: number;
+  output: string;
+  seq_start: number;
+  seq_end: number;
 }
 
 // =============================================================================

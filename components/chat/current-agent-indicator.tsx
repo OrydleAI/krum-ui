@@ -2,7 +2,7 @@
 
 import React from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { Loader2, CheckCircle2, AlertCircle, Brain, ListChecks, Code2, Wrench } from "lucide-react"
+import { Loader2, CheckCircle2, AlertCircle, Brain, ListChecks, Code2, Wrench, PenTool } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { AgentType } from "@/lib/types/agent-state"
 
@@ -18,7 +18,7 @@ interface CurrentAgentIndicatorProps {
   className?: string
 }
 
-// Simplified agent config for krum-langgraph (4 agents)
+// Simplified agent config for krum-langgraph (5 agents)
 const agentConfig: Record<AgentName, {
   name: string
   icon: React.ElementType
@@ -53,6 +53,13 @@ const agentConfig: Record<AgentName, {
     color: "text-violet-600",
     bgColor: "bg-violet-100",
     description: "Planning implementation"
+  },
+  diagram: {
+    name: "Diagram Agent",
+    icon: PenTool,
+    color: "text-teal-600",
+    bgColor: "bg-teal-100",
+    description: "Generating architecture diagrams"
   }
 }
 

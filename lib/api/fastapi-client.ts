@@ -13,6 +13,25 @@ import type {
   ArchCanvasResponse,
   ArchVersionConflictResponse,
   UpdateArchCanvasRequest,
+  Project,
+  ProjectListResponse,
+  CreateProjectRequest,
+  Thread,
+  ThreadListResponse,
+  CreateThreadRequest,
+  SandboxStatus,
+  SandboxInfo,
+  FileInfo,
+  FileListResponse,
+  FileContentResponse,
+  CommandResponse,
+  PreviewLinkResponse,
+  CreateSandboxRequest,
+  TerminalSession,
+  TerminalSessionListResponse,
+  TerminalEventsResponse,
+  TerminalCommandResult,
+  CreateTerminalRequest,
 } from './types';
 
 // Environment configuration
@@ -232,6 +251,18 @@ export async function fastapiPut<T>(
 /**
  * Convenience method for DELETE requests
  */
+export async function fastapiPatch<T = void>(
+  endpoint: string,
+  body?: unknown,
+  config?: Omit<RequestConfig, 'method' | 'body'>
+): Promise<T> {
+  const response = await fastapi<T>(endpoint, { ...config, method: 'PATCH', body });
+  return response.data;
+}
+
+/**
+ * Convenience method for DELETE requests
+ */
 export async function fastapiDelete<T = void>(
   endpoint: string,
   config?: Omit<RequestConfig, 'method' | 'body'>
@@ -244,28 +275,7 @@ export async function fastapiDelete<T = void>(
 // Project API helpers
 // =============================================================================
 
-export interface Project {
-  id: number;
-  user_id: number;
-  name: string;
-  description: string | null;
-  status: string;
-  created_at: string;
-  updated_at: string;
-  latest_thread_id: string | null; // LangGraph thread UUID
-  langgraph_thread_count: number;
-  sandbox_id: string | null;
-}
-
-export interface ProjectListResponse {
-  projects: Project[];
-  total: number;
-}
-
-export interface CreateProjectRequest {
-  name: string;
-  description?: string;
-}
+export type { Project, ProjectListResponse, CreateProjectRequest };
 
 export const projectsApi = {
   list: () => fastapiGet<ProjectListResponse>('/projects'),
@@ -278,25 +288,7 @@ export const projectsApi = {
 // Thread API helpers
 // =============================================================================
 
-export interface Thread {
-  id: number;
-  project_id: number;
-  langgraph_thread_id: string;
-  title: string | null;
-  is_latest: boolean;
-  created_at: string;
-  last_message_at: string | null;
-}
-
-export interface ThreadListResponse {
-  threads: Thread[];
-  total: number;
-}
-
-export interface CreateThreadRequest {
-  langgraph_thread_id: string;
-  title?: string;
-}
+export type { Thread, ThreadListResponse, CreateThreadRequest };
 
 export const threadsApi = {
   list: (projectId: number) =>
@@ -305,6 +297,8 @@ export const threadsApi = {
     fastapiPost<Thread>(`/projects/${projectId}/threads`, data),
   updateLatest: (projectId: number, langgraphThreadId: string) =>
     fastapiPut(`/projects/${projectId}/threads/latest`, { langgraph_thread_id: langgraphThreadId }),
+  touchActivity: (projectId: number, langgraphThreadId: string) =>
+    fastapiPatch(`/projects/${projectId}/threads/${langgraphThreadId}/activity`),
 };
 
 // =============================================================================
@@ -341,69 +335,16 @@ export const archApi = {
 // Sandbox API helpers
 // =============================================================================
 
-export interface SandboxStatus {
-  project_id: number;
-  sandbox_id: string;
-  sandbox_state: string;
-  resources: Record<string, number> | null;
-  workspace_path: string | null;
-  last_accessed_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface SandboxInfo {
-  id: string;
-  name: string | null;
-  state: string;
-  cpu: number | null;
-  memory: number | null;
-  disk: number | null;
-  work_dir: string | null;
-  user_home_dir: string | null;
-  labels: Record<string, string> | null;
-  created_at: string | null;
-  updated_at: string | null;
-  auto_stop_interval: number | null;
-}
-
-export interface FileInfo {
-  name: string;
-  is_dir: boolean;
-  size: number | null;
-  mode: string | null;
-  mod_time: string | null;
-}
-
-export interface FileListResponse {
-  path: string;
-  files: FileInfo[];
-  work_dir: string | null;  // Absolute workspace directory path in sandbox
-}
-
-export interface FileContentResponse {
-  path: string;
-  content: string;
-}
-
-export interface CommandResponse {
-  exit_code: number;
-  result: string;
-  stdout: string | null;
-}
-
-export interface PreviewLinkResponse {
-  url: string;
-  token: string | null;
-}
-
-export interface CreateSandboxRequest {
-  resources?: {
-    cpu?: number;
-    memory?: number;
-    disk?: number;
-  };
-}
+export type {
+  SandboxStatus,
+  SandboxInfo,
+  FileInfo,
+  FileListResponse,
+  FileContentResponse,
+  CommandResponse,
+  PreviewLinkResponse,
+  CreateSandboxRequest,
+};
 
 export const sandboxApi = {
   // Lookup by Daytona sandbox ID (for backward compatibility with frontend routes)
@@ -445,4 +386,35 @@ export const sandboxApi = {
   // Preview
   getPreviewLink: (projectId: number, port: number) =>
     fastapiGet<PreviewLinkResponse>(`/sandboxes/${projectId}/preview/${port}`),
+};
+
+// =============================================================================
+// Terminal API helpers
+// =============================================================================
+
+export type {
+  TerminalSession,
+  TerminalSessionListResponse,
+  TerminalEventsResponse,
+  TerminalCommandResult,
+  CreateTerminalRequest,
+};
+
+export const terminalApi = {
+  create: (projectId: number, data?: CreateTerminalRequest) =>
+    fastapiPost<TerminalSession>(`/terminals/${projectId}`, data ?? {}),
+  list: (projectId: number, status?: string) => {
+    const params = status ? `?status=${encodeURIComponent(status)}` : '';
+    return fastapiGet<TerminalSessionListResponse>(`/terminals/${projectId}${params}`);
+  },
+  get: (projectId: number, sessionId: string) =>
+    fastapiGet<TerminalSession>(`/terminals/${projectId}/${sessionId}`),
+  close: (projectId: number, sessionId: string) =>
+    fastapiDelete<TerminalSession>(`/terminals/${projectId}/${sessionId}`),
+  sendInput: (projectId: number, sessionId: string, command: string) =>
+    fastapiPost<TerminalCommandResult>(`/terminals/${projectId}/${sessionId}/input`, { data: command }),
+  getEvents: (projectId: number, sessionId: string, afterSeq = 0, limit = 1000) =>
+    fastapiGet<TerminalEventsResponse>(
+      `/terminals/${projectId}/${sessionId}/events?after_seq=${afterSeq}&limit=${limit}`
+    ),
 };

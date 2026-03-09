@@ -1,8 +1,34 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { hashPassword, validatePassword } from "@/lib/auth/password"
+import { checkRateLimit, AUTH_RATE_LIMITS } from "@/lib/auth/rate-limit"
+import { generateVerificationToken, sendVerificationEmail } from "@/lib/auth/verification"
+
+function getClientIp(request: NextRequest): string {
+  return (
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    request.headers.get("x-real-ip") ||
+    "unknown"
+  )
+}
 
 export async function POST(request: NextRequest) {
+  const ip = getClientIp(request)
+  const result = checkRateLimit(`register:${ip}`, AUTH_RATE_LIMITS.register)
+
+  if (!result.allowed) {
+    return NextResponse.json(
+      { error: "Too many registration attempts. Please try again later." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(result.retryAfterSeconds),
+          "X-RateLimit-Remaining": "0",
+        },
+      }
+    )
+  }
+
   try {
     const { email, password, name } = await request.json()
 
@@ -47,9 +73,19 @@ export async function POST(request: NextRequest) {
       }
     })
 
+    // Send verification email
+    try {
+      const token = await generateVerificationToken(email)
+      await sendVerificationEmail(email, token)
+    } catch (emailError) {
+      console.error("Failed to send verification email:", emailError)
+      // Don't block registration if email fails — user can resend later
+    }
+
     // Return success (don't include password hash)
     return NextResponse.json({
       success: true,
+      needsVerification: true,
       user: {
         id: user.id,
         email: user.email,

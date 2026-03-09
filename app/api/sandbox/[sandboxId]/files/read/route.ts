@@ -13,7 +13,7 @@ import { sandboxApi, FastAPIError } from '@/lib/api/fastapi-client';
  */
 export async function GET(
   request: NextRequest,
-  { params }: { params: { sandboxId: string } }
+  { params }: { params: Promise<{ sandboxId: string }> }
 ) {
   try {
     // Authenticate user
@@ -25,7 +25,7 @@ export async function GET(
       );
     }
 
-    const { sandboxId } = params;
+    const { sandboxId } = await params;
     const { searchParams } = new URL(request.url);
     const filePath = searchParams.get('path');
 

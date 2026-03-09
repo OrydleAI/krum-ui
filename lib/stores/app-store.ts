@@ -232,7 +232,7 @@ export const useUIStore = create<UIState>()(
 
 // Agent store for workflow and tools
 interface AgentState {
-  workflowStep: WorkflowStatus | "brief" | "prd" | "architecture" | "stories" | "implementation"
+  workflowStep: WorkflowStatus
   availableTools: string[]
   isProcessing: boolean
   setWorkflowStep: (step: AgentState["workflowStep"]) => void
@@ -240,7 +240,7 @@ interface AgentState {
 }
 
 export const useAgentStore = create<AgentState>()((set) => ({
-  workflowStep: "initializing",
+  workflowStep: "idle",
   availableTools: ["brainstorm", "research", "analyze"],
   isProcessing: false,
   setWorkflowStep: (step) => set({ workflowStep: step }),
