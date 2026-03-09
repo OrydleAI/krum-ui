@@ -455,18 +455,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
           ))}
         </nav>
 
-        {/* Right — Terminal toggle + User menu */}
+        {/* Right — User menu */}
         <div className="flex items-center justify-end gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleToggleTerminal}
-            title={terminalIsOpen ? "Close terminal" : "Open terminal"}
-            className={cn("h-8 w-8", terminalIsOpen && "text-primary")}
-          >
-            <Terminal className="h-4 w-4" />
-          </Button>
-
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="h-8 w-8 p-0 rounded-sm">
@@ -494,8 +484,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
         </div>
       </div>
 
-      <ResizablePanelGroup direction="vertical" className="flex-1 min-h-0">
-        <ResizablePanel defaultSize={terminalIsOpen ? 65 : 100} minSize={30}>
+      <div className="flex-1 min-h-0 overflow-hidden">
 
           {/* Main content row */}
           <div ref={containerRef} className="h-full flex overflow-hidden relative">
@@ -527,10 +516,25 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                         </div>
                       </div>
                     ) : currentProject?.sandbox_id ? (
-                      <SandboxFileExplorer
-                        sandboxId={currentProject.sandbox_id}
-                        className="h-full"
-                      />
+                      <ResizablePanelGroup direction="vertical">
+                        <ResizablePanel defaultSize={terminalIsOpen ? 65 : 100} minSize={20}>
+                          <SandboxFileExplorer
+                            sandboxId={currentProject.sandbox_id}
+                            className="h-full"
+                          />
+                        </ResizablePanel>
+                        {terminalIsOpen && currentProject?.id && (
+                          <>
+                            <ResizableHandle withHandle />
+                            <ResizablePanel defaultSize={35} minSize={10} maxSize={70}>
+                              <TerminalPanel
+                                projectId={currentProject.id}
+                                onCreateTerminal={handleCreateTerminal}
+                              />
+                            </ResizablePanel>
+                          </>
+                        )}
+                      </ResizablePanelGroup>
                     ) : (
                       <div className="flex items-center justify-center h-full">
                         <div className="text-center space-y-2">
@@ -543,6 +547,25 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                       </div>
                     )}
                   </div>
+
+                  {/* Terminal trigger — bottom of files tab, styled like PROJECT FILES header */}
+                  {!isRuntimeDisabled && currentProject?.sandbox_id && (
+                    <div className="shrink-0 border-t border-border bg-panel flex items-center px-3 py-1.5">
+                      <button
+                        type="button"
+                        onClick={handleToggleTerminal}
+                        className={cn(
+                          "flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider transition-colors",
+                          terminalIsOpen
+                            ? "text-primary"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Terminal className="h-3.5 w-3.5 shrink-0" />
+                        Terminal
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Preview tab — always mounted, hidden when inactive */}
@@ -642,7 +665,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
             {/* RIGHT — Chat panel (collapsible, resizable) */}
             {!isChatPanelCollapsed && (
               <div
-                className="flex flex-col overflow-hidden shrink-0"
+                className="relative flex flex-col overflow-hidden shrink-0 bg-card"
                 style={{ width: chatPanelWidth }}
               >
                 {/* Thread heading bar */}
@@ -682,7 +705,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
 
                 {/* Thread history dropdown */}
                 {isThreadHistoryOpen && (
-                  <div className="absolute top-[88px] right-0 z-50 bg-card border border-border shadow-lg max-h-64 overflow-y-auto"
+                  <div className="absolute top-10 right-0 z-50 bg-card border border-border shadow-lg max-h-64 overflow-y-auto"
                     style={{ width: chatPanelWidth }}
                   >
                     {threads.length === 0 ? (
@@ -768,22 +791,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
               </div>
             )}
           </div>
-        </ResizablePanel>
-
-        {terminalIsOpen && (
-          <>
-            <ResizableHandle withHandle />
-            <ResizablePanel defaultSize={35} minSize={10} maxSize={70}>
-              {currentProject?.id && (
-                <TerminalPanel
-                  projectId={currentProject.id}
-                  onCreateTerminal={handleCreateTerminal}
-                />
-              )}
-            </ResizablePanel>
-          </>
-        )}
-      </ResizablePanelGroup>
-    </div>
+        </div>
+      </div>
   )
 })
