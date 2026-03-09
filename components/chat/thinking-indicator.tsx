@@ -13,25 +13,25 @@ export function ThinkingIndicator({ content }: ThinkingIndicatorProps) {
   const contentId = useId();
 
   return (
-    <div className="border rounded-lg bg-muted/50 my-2">
+    <div className="border border-border rounded-sm bg-muted/30 my-1.5">
       <button
         onClick={() => setIsExpanded(!isExpanded)}
         aria-expanded={isExpanded}
         aria-controls={contentId}
         className={cn(
-          "w-full px-3 py-2 flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+          "w-full px-2.5 py-1.5 flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground",
+          "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           "transition-colors"
         )}
       >
         <Brain 
-          className="h-4 w-4 animate-pulse motion-reduce:animate-none flex-shrink-0" 
+          className="h-3.5 w-3.5 animate-pulse motion-reduce:animate-none flex-shrink-0" 
           aria-hidden="true"
         />
         <span>Agent Thinking...</span>
         <ChevronDown
           className={cn(
-            "h-4 w-4 ml-auto transition-transform motion-reduce:transition-none",
+            "h-3.5 w-3.5 ml-auto transition-transform motion-reduce:transition-none",
             isExpanded && "rotate-180"
           )}
           aria-hidden="true"
@@ -40,7 +40,7 @@ export function ThinkingIndicator({ content }: ThinkingIndicatorProps) {
       {isExpanded && (
         <div 
           id={contentId}
-          className="px-3 pb-3 text-sm text-muted-foreground border-t pt-2 whitespace-pre-wrap"
+          className="px-2.5 pb-2.5 text-xs text-muted-foreground border-t border-border pt-2 whitespace-pre-wrap"
           role="region"
           aria-label="Agent thinking process"
         >

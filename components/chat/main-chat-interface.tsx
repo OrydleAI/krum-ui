@@ -34,6 +34,7 @@ interface ChatInterfaceProps {
   onFilesUpdate: (files: Record<string, string>) => void
   onNewThread: () => void
   isLoadingThreadState: boolean
+  isCreatingThread?: boolean
   todos: TodoItem[]
   files: Record<string, string>
   authError?: string | null
@@ -53,6 +54,7 @@ function buildInitialDispatchKey(payload: PendingInitialMessagePayload): string 
 export const ChatInterface = React.memo<ChatInterfaceProps>(({
   threadId, selectedSubAgent, setThreadId, setSelectedSubAgent,
   onTodosUpdate, onFilesUpdate, onNewThread, isLoadingThreadState,
+  isCreatingThread = false,
   todos, files, authError, currentProject, currentThread,
   pendingInitialPayload, checkInitialMessagePersisted,
   onInitialDispatchSuccess, onInitialDispatchFailure, agentRuntimeEnabled,
@@ -74,9 +76,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   const { threads, refetch: refetchThreads } = useProjectThreads(currentProject?.id || null)
 
   const [input, setInput] = useState("")
-  const [leftPanelWidth, setLeftPanelWidth] = useState(35)
-  const [isDragging, setIsDragging] = useState(false)
   const [initialDispatchError, setInitialDispatchError] = useState<string | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [leftPanelWidth, setLeftPanelWidth] = useState(50)
 
   const isRuntimeDisabled = !agentRuntimeEnabled
 

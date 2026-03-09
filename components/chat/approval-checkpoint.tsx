@@ -69,48 +69,48 @@ export function ApprovalCheckpointCard({
 
   return (
     <Card className={cn(
-      "border-2 overflow-hidden transition-all",
-      isPending && "border-yellow-500 bg-yellow-50/50 dark:bg-yellow-950/20",
-      isApproved && "border-green-500 bg-green-50/50 dark:bg-green-950/20",
-      isRejected && "border-red-500 bg-red-50/50 dark:bg-red-950/20",
+      "border overflow-hidden transition-all",
+      isPending && "border-yellow-600/40 bg-yellow-950/10",
+      isApproved && "border-green-700/40 bg-green-950/10",
+      isRejected && "border-red-700/40 bg-red-950/10",
       className
     )}>
       {/* Header */}
       <div 
-        className="flex items-center justify-between p-4 cursor-pointer hover:bg-accent/50"
+        className="flex items-center justify-between p-3 cursor-pointer hover:bg-muted/30"
         onClick={() => setIsExpanded(!isExpanded)}
       >
-        <div className="flex items-center gap-3 flex-1">
+        <div className="flex items-center gap-2.5 flex-1">
           {/* Status Icon */}
           <div className={cn(
-            "p-2 rounded-full",
-            isPending && "bg-yellow-100 dark:bg-yellow-900",
-            isApproved && "bg-green-100 dark:bg-green-900",
-            isRejected && "bg-red-100 dark:bg-red-900"
+            "p-1.5 rounded-sm",
+            isPending && "bg-yellow-950/40",
+            isApproved && "bg-green-950/40",
+            isRejected && "bg-red-950/40"
           )}>
-            {isApproved && <CheckCircle2 className="h-5 w-5 text-green-600" />}
-            {isRejected && <XCircle className="h-5 w-5 text-red-600" />}
-            {isPending && <MessageSquare className="h-5 w-5 text-yellow-600" />}
+            {isApproved && <CheckCircle2 className="h-4 w-4 text-green-500" />}
+            {isRejected && <XCircle className="h-4 w-4 text-red-500" />}
+            {isPending && <MessageSquare className="h-4 w-4 text-yellow-500" />}
           </div>
 
           {/* Title */}
           <div className="flex-1">
-            <h3 className="font-semibold text-sm">
-              {isPending && "⏸️ Approval Required: "}
-              {isApproved && "✅ Approved: "}
-              {isRejected && "❌ Rejected: "}
+            <h3 className="font-medium text-xs text-foreground">
+              {isPending && "Approval Required: "}
+              {isApproved && "Approved: "}
+              {isRejected && "Rejected: "}
               {agentDisplayNames[checkpoint.agentName as AgentType] || checkpoint.agentName}
             </h3>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[10px] text-muted-foreground">
               {new Date(checkpoint.timestamp).toLocaleString()}
             </p>
           </div>
 
           {/* Expand/Collapse */}
           {isExpanded ? (
-            <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
           )}
         </div>
       </div>
@@ -125,22 +125,22 @@ export function ApprovalCheckpointCard({
           className="border-t border-border"
         >
           {/* Agent Output */}
-          <div className="p-4 bg-muted/30">
-            <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase">
+          <div className="p-3 bg-muted/20">
+            <h4 className="text-[10px] font-medium text-muted-foreground mb-2 uppercase tracking-wide">
               Agent Output
             </h4>
-            <div className="prose prose-sm dark:prose-invert max-w-none bg-background p-3 rounded-md border">
+            <div className="bg-card border border-border p-2.5 rounded-sm text-xs">
               <MarkdownContent content={checkpoint.agentOutput} />
             </div>
           </div>
 
           {/* Existing Feedback (if any) */}
           {checkpoint.feedback && (
-            <div className="p-4 bg-muted/30 border-t border-border">
-              <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase">
+            <div className="p-3 bg-muted/20 border-t border-border">
+              <h4 className="text-[10px] font-medium text-muted-foreground mb-2 uppercase tracking-wide">
                 Feedback
               </h4>
-              <p className="text-sm text-foreground bg-background p-3 rounded-md border">
+              <p className="text-xs text-foreground bg-card p-2.5 rounded-sm border border-border">
                 {checkpoint.feedback}
               </p>
             </div>
@@ -148,16 +148,16 @@ export function ApprovalCheckpointCard({
 
           {/* Action Area (only for pending) */}
           {isPending && (
-            <div className="p-4 bg-background border-t border-border space-y-3">
+            <div className="p-3 bg-card border-t border-border space-y-3">
               <div>
-                <label className="text-xs font-semibold text-muted-foreground mb-2 block uppercase">
+                <label className="text-[10px] font-medium text-muted-foreground mb-2 block uppercase tracking-wide">
                   Feedback (Optional)
                 </label>
                 <Textarea
                   value={feedback}
                   onChange={(e) => setFeedback(e.target.value)}
                   placeholder="Add feedback or comments (required for rejection)"
-                  className="min-h-[80px] resize-none"
+                  className="min-h-[72px] resize-none text-xs"
                   disabled={isSubmitting}
                 />
               </div>
@@ -166,24 +166,24 @@ export function ApprovalCheckpointCard({
                 <Button
                   onClick={handleApprove}
                   disabled={isSubmitting}
-                  className="flex-1 bg-green-600 hover:bg-green-700 text-white"
+                  className="flex-1 h-8 text-xs bg-green-700 hover:bg-green-600 text-white"
                 >
-                  <CheckCircle2 className="h-4 w-4 mr-2" />
+                  <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
                   Approve & Continue
                 </Button>
                 <Button
                   onClick={handleReject}
                   disabled={isSubmitting || !feedback.trim()}
                   variant="destructive"
-                  className="flex-1"
+                  className="flex-1 h-8 text-xs"
                 >
-                  <XCircle className="h-4 w-4 mr-2" />
+                  <XCircle className="h-3.5 w-3.5 mr-1.5" />
                   Reject & Retry
                 </Button>
               </div>
 
-              <p className="text-xs text-muted-foreground text-center">
-                Approval continues to next agent • Rejection retries this agent
+              <p className="text-[10px] text-muted-foreground text-center">
+                Approval continues to next agent — Rejection retries this agent
               </p>
             </div>
           )}

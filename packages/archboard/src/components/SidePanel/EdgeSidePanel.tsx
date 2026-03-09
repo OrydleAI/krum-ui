@@ -6,7 +6,7 @@
  * No Connections tab for edges.
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { useModelStore } from '../../stores/modelStore';
 import { useWorkflowStore } from '../../stores/workflowStore';
@@ -15,10 +15,11 @@ import { renderHeaderIcon } from '../../utils/nodeIcons';
 import type { StatusType, ModelEdge } from '../../types/workflow';
 import {
   FieldRow,
-  FieldDivider,
+  FieldGrid,
   SectionBlock,
   StatusBadge,
   ChipInput,
+  TechChipInput,
   LinkInput,
 } from './shared';
 
@@ -33,9 +34,11 @@ const DIRECTION_LABELS: Record<Direction, string> = {
 
 export interface EdgeSidePanelProps {
   edgeId: string;
+  /** Called when the user clicks the Sender or Receiver to select that node on the canvas. */
+  onSelectNode?: (nodeId: string) => void;
 }
 
-export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
+export function EdgeSidePanel({ edgeId, onSelectNode }: EdgeSidePanelProps) {
   const nodes = useModelStore((s) => s.nodes);
   const edges = useModelStore((s) => s.edges);
   const views = useModelStore((s) => s.views);
@@ -51,7 +54,14 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
   const edge = edges[edgeId];
 
   if (!edge) {
-    return <div className="text-xs text-slate-500 pt-2">Edge not found.</div>;
+    return (
+      <div
+        className="text-xs pt-4 px-4"
+        style={{ color: '#888888', fontFamily: "'JetBrains Mono', monospace" }}
+      >
+        Edge not found.
+      </div>
+    );
   }
 
   const sourceNode = nodes[edge.source.nodeId];
@@ -78,6 +88,7 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
 
   function mutate(updates: Partial<ModelEdge>) {
     updateModelEdge(edgeId, updates);
+    rederiveFromModel();
     markDirty();
   }
 
@@ -132,75 +143,140 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
   }
 
   return (
-    <div className="text-slate-300">
-      {/* Sender */}
-      <FieldRow label="Sender">
-        <span className="inline-flex items-center gap-1.5 text-sm text-slate-300">
-          {sourceC4Type && (
-            <span className="text-slate-400 shrink-0">
-              {renderHeaderIcon(sourceC4Type)}
-            </span>
-          )}
-          {sourceLabel}
-        </span>
-      </FieldRow>
-
-      {/* Receiver */}
-      <FieldRow label="Receiver">
-        <span className="text-sm text-slate-300">{destLabel}</span>
-      </FieldRow>
-
-      {/* Via */}
-      <FieldRow label="Via">
-        <ViaInput initialValue={via} onCommit={handleViaBlur} />
-      </FieldRow>
-
-      {/* Status — cycling pill badge */}
-      <FieldRow label="Status">
-        <StatusBadge value={status} onChange={setStatus} />
-      </FieldRow>
-
-      {/* Direction */}
-      <FieldRow label="Direction">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-slate-300">{DIRECTION_LABELS[direction]}</span>
+    <div>
+      {/* Key-value details grid */}
+      <FieldGrid>
+        {/* Sender */}
+        <FieldRow label="Sender">
           <button
-            onClick={flipDirection}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border border-white/10 text-slate-500 hover:border-slate-600 hover:text-slate-400 transition-colors"
-            title="Cycle direction"
+            onClick={() => onSelectNode?.(edge.source.nodeId)}
+            className="inline-flex items-center gap-1.5 transition-colors"
+            style={{
+              fontFamily: "'JetBrains Mono', monospace",
+              fontSize: '12px',
+              color: onSelectNode ? '#137fec' : '#E5E5E5',
+              cursor: onSelectNode ? 'pointer' : 'default',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+            }}
+            onMouseEnter={(e) => { if (onSelectNode) (e.currentTarget as HTMLElement).style.textDecoration = 'underline'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.textDecoration = 'none'; }}
+            title={onSelectNode ? 'Select on canvas' : undefined}
           >
-            <RotateCcw className="h-2.5 w-2.5" />
-            Flip
+            {sourceC4Type && (
+              <span className="shrink-0" style={{ color: '#888888' }}>
+                {renderHeaderIcon(sourceC4Type)}
+              </span>
+            )}
+            {sourceLabel}
           </button>
-        </div>
-      </FieldRow>
+        </FieldRow>
 
-      {/* Diagrams — navigable list of views this edge appears in */}
-      <FieldRow label="Diagrams">
-        {edgeViews.length === 0 ? (
-          <span className="text-sm text-slate-500">Not in any diagram</span>
-        ) : (
-          <div className="flex flex-col gap-0.5">
-            {edgeViews.map((v) => (
-              <button
-                key={v.id}
-                onClick={() => { setActiveView(v.id); rederiveFromModel(); }}
-                className={`text-sm text-left transition-colors ${
-                  v.id === activeViewId
-                    ? 'text-slate-200 font-medium'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {v.name}
-              </button>
-            ))}
+        {/* Receiver */}
+        <FieldRow label="Receiver">
+          <button
+            onClick={() => onSelectNode?.(edge.dest.nodeId)}
+            className="transition-colors"
+            style={{
+              fontFamily: "'JetBrains Mono', monospace",
+              fontSize: '12px',
+              color: onSelectNode ? '#137fec' : '#E5E5E5',
+              cursor: onSelectNode ? 'pointer' : 'default',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+            }}
+            onMouseEnter={(e) => { if (onSelectNode) (e.currentTarget as HTMLElement).style.textDecoration = 'underline'; }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.textDecoration = 'none'; }}
+            title={onSelectNode ? 'Select on canvas' : undefined}
+          >
+            {destLabel}
+          </button>
+        </FieldRow>
+
+        {/* Via */}
+        <FieldRow label="Via">
+          <ViaInput initialValue={via} onCommit={handleViaBlur} />
+        </FieldRow>
+
+        {/* Status — cycling pill badge */}
+        <FieldRow label="Status">
+          <StatusBadge value={status} onChange={setStatus} />
+        </FieldRow>
+
+        {/* Direction */}
+        <FieldRow label="Direction">
+          <div className="flex items-center gap-2">
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '12px', color: '#E5E5E5' }}>
+              {DIRECTION_LABELS[direction]}
+            </span>
+            <button
+              onClick={flipDirection}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-xs transition-colors"
+              style={{
+                border: '1px solid #333333',
+                color: '#888888',
+                fontFamily: "'Inter', sans-serif",
+                backgroundColor: 'transparent',
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget as HTMLElement).style.borderColor = '#888888';
+                (e.currentTarget as HTMLElement).style.color = '#E5E5E5';
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget as HTMLElement).style.borderColor = '#333333';
+                (e.currentTarget as HTMLElement).style.color = '#888888';
+              }}
+              title="Cycle direction"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              Flip
+            </button>
           </div>
-        )}
-      </FieldRow>
+        </FieldRow>
 
-      <FieldDivider />
+        {/* Diagrams — navigable list of views this edge appears in */}
+        <FieldRow label="Diagrams">
+          {edgeViews.length === 0 ? (
+            <span style={{ color: '#888888', fontFamily: "'JetBrains Mono', monospace", fontSize: '12px' }}>
+              —
+            </span>
+          ) : (
+            <div className="flex flex-col gap-0.5 items-end">
+              {edgeViews.map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => { setActiveView(v.id); rederiveFromModel(); }}
+                  className="text-sm text-left transition-colors"
+                  style={{
+                    fontFamily: "'JetBrains Mono', monospace",
+                    fontSize: '12px',
+                    color: v.id === activeViewId ? '#E5E5E5' : '#137fec',
+                    fontWeight: v.id === activeViewId ? 600 : 400,
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (v.id !== activeViewId) {
+                      (e.currentTarget as HTMLElement).style.textDecoration = 'underline';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    (e.currentTarget as HTMLElement).style.textDecoration = 'none';
+                  }}
+                >
+                  {v.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </FieldRow>
+      </FieldGrid>
 
-      {/* Tags */}
+      {/* Sections */}
       <SectionBlock label="Tags">
         <ChipInput
           values={tags}
@@ -210,9 +286,8 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
         />
       </SectionBlock>
 
-      {/* Technology */}
       <SectionBlock label="Technology">
-        <ChipInput
+        <TechChipInput
           values={technologies}
           placeholder="Add technology"
           onAdd={addTech}
@@ -220,7 +295,6 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
         />
       </SectionBlock>
 
-      {/* Links */}
       <SectionBlock label="Links">
         <LinkInput links={links} onAdd={addLink} onRemove={removeLink} />
       </SectionBlock>
@@ -231,13 +305,30 @@ export function EdgeSidePanel({ edgeId }: EdgeSidePanelProps) {
 /** Controlled input for the Via field — commits on blur or Enter */
 function ViaInput({ initialValue, onCommit }: { initialValue: string; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(initialValue);
+  
+  useEffect(() => {
+    setDraft(initialValue);
+  }, [initialValue]);
 
   return (
     <input
-      className="w-full bg-transparent text-sm text-slate-300 placeholder:text-slate-600 outline-none border-b border-transparent focus:border-slate-700 transition-colors pb-0.5"
+      className="w-full outline-none transition-colors"
+      style={{
+        backgroundColor: 'transparent',
+        border: 'none',
+        borderBottom: '1px solid transparent',
+        color: '#E5E5E5',
+        fontFamily: "'JetBrains Mono', monospace",
+        fontSize: '12px',
+        paddingBottom: '2px',
+      }}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onCommit(draft)}
+      onFocus={(e) => { (e.currentTarget as HTMLInputElement).style.borderBottomColor = '#333333'; }}
+      onBlur={(e) => {
+        (e.currentTarget as HTMLInputElement).style.borderBottomColor = 'transparent';
+        onCommit(draft);
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') { e.preventDefault(); onCommit(draft); }
         if (e.key === 'Escape') { e.preventDefault(); setDraft(initialValue); }

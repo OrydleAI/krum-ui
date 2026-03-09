@@ -156,19 +156,11 @@ export const CodeViewer = React.memo<CodeViewerProps>(({
     setIsEditorReady(false);
   }, [content, fileName]);
   
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      // Dispose editor instance on unmount to prevent memory leaks
-      if (editorRef.current) {
-        try {
-          editorRef.current.dispose();
-        } catch (error) {
-          // Ignore disposal errors
-        }
-      }
-    };
-  }, []);
+  // @monaco-editor/react disposes the editor instance automatically when the
+  // component unmounts (the wrapper handles it). Calling dispose() manually
+  // causes Monaco to cancel in-flight async operations (language services,
+  // tokenisers) which surface as unhandled "Canceled" promise rejections that
+  // React's error overlay treats as crashes. Don't do it.
   
   // Handle editor mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {

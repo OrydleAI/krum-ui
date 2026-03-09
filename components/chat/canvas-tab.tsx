@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback } from "react"
-import { Save, Download, FileText, Users, Layers, Loader2, Circle } from "lucide-react"
+import { Save, Download, FileText, Users, Layers, Loader2, Circle, Terminal, FolderOpen } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
@@ -103,14 +103,18 @@ export function CanvasTab({ sandboxId }: CanvasTabProps) {
   const hasUnsaved = unsavedDocs.has(activeDoc)
 
   return (
-    <div className="h-full flex flex-col bg-card rounded-lg border border-border">
+    <div className="h-full flex flex-col bg-panel rounded-sm border border-border overflow-hidden">
       {/* Header */}
-      <div className="flex items-center bg-popover justify-between p-4 border-b border-border">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-panel shrink-0">
         <Tabs value={activeDoc} onValueChange={setActiveDoc}>
-          <TabsList>
+          <TabsList className="h-7 p-0.5">
             {documents.map((doc) => (
-              <TabsTrigger key={doc.id} value={doc.id} className="flex items-center gap-2">
-                <doc.icon className="h-4 w-4" />
+              <TabsTrigger
+                key={doc.id}
+                value={doc.id}
+                className="h-6 px-2 text-xs flex items-center gap-1"
+              >
+                <doc.icon className="h-3 w-3" />
                 {doc.label}
                 {unsavedDocs.has(doc.id) && (
                   <Circle className="h-2 w-2 fill-current text-orange-400" />
@@ -120,37 +124,62 @@ export function CanvasTab({ sandboxId }: CanvasTabProps) {
           </TabsList>
         </Tabs>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {/* Placeholder pane buttons — Terminal and File panes not yet implemented */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            disabled
+            title="Terminal pane — coming soon"
+          >
+            <Terminal className="h-3.5 w-3.5 mr-1" />
+            Terminal
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            disabled
+            title="File pane — coming soon"
+          >
+            <FolderOpen className="h-3.5 w-3.5 mr-1" />
+            Files
+          </Button>
+
+          <div className="w-px h-4 bg-border mx-0.5" />
+
           {hasUnsaved && (
             <span className="text-xs text-muted-foreground">Unsaved</span>
           )}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className="h-7 px-2 text-xs"
             onClick={handleSave}
             disabled={isSaving || !resolvedSandboxId}
           >
             {isSaving ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
             ) : (
-              <Save className="h-4 w-4 mr-2" />
+              <Save className="h-3.5 w-3.5 mr-1" />
             )}
             Save
           </Button>
-          <Button variant="outline" size="sm" onClick={handleExport}>
-            <Download className="h-4 w-4 mr-2" />
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={handleExport}>
+            <Download className="h-3.5 w-3.5 mr-1" />
             Export
           </Button>
         </div>
       </div>
 
       {/* Content */}
-      <div className="flex-1">
+      <div className="flex-1 overflow-hidden">
         <Textarea
           value={fileContents[activeDoc] || ""}
           onChange={(e) => handleContentChange(e.target.value)}
           placeholder={`Start writing your ${documents.find((d) => d.id === activeDoc)?.label.toLowerCase()}...`}
-          className="h-full resize-none border-0 rounded-none focus-visible:ring-0"
+          className="h-full w-full resize-none border-0 rounded-none focus-visible:ring-0 bg-transparent text-xs font-mono"
         />
       </div>
     </div>

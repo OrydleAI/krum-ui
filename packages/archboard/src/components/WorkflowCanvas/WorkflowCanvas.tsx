@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { 
   useCallback, 
@@ -77,6 +77,10 @@ export interface WorkflowCanvasProps {
   onSave?: (workflow: WorkflowJSON) => Promise<void>;
   enableAutoSave?: boolean;
   className?: string;
+  /** Called when a node/group/edge side panel is opened */
+  onPanelOpen?: () => void;
+  /** Called when the side panel is closed */
+  onPanelClose?: () => void;
 }
 
 // nodeTypes is imported from ./nodeTypes.ts
@@ -93,6 +97,7 @@ const PALETTE_BUTTON_STYLES = {
   borderColor: 'var(--dashboard-border-subtle)',
   color: 'var(--dashboard-text)',
   boxShadow: 'var(--dashboard-shadow-soft)',
+  borderRadius: 0,
 } as const;
 
 const PALETTE_BUTTON_HOVER_STYLES = {
@@ -100,6 +105,7 @@ const PALETTE_BUTTON_HOVER_STYLES = {
   borderColor: 'var(--dashboard-border-strong)',
   transform: 'translateY(-1px)',
   boxShadow: 'var(--dashboard-shadow-strong)',
+  borderRadius: 0,
 } as const;
 
 function inferEdgeTypeFromHandles(sourceHandle?: string | null, targetHandle?: string | null): 'LR' | 'TB' {
@@ -112,6 +118,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     onSave, 
     enableAutoSave = true, 
     className,
+    onPanelOpen,
+    onPanelClose,
   }, ref) => {
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const reactFlowInstance = useRef<ReactFlowInstance<AppNode, AppEdge> | null>(null);
@@ -125,11 +133,26 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     const onNodesChange = useWorkflowStore((s) => s.onNodesChange);
     const onEdgesChange = useWorkflowStore((s) => s.onEdgesChange);
     const onConnect = useWorkflowStore((s) => s.onConnect);
+    const activeViewId = useModelStore((s) => s.activeViewId);
 
     const renderNodes = useMemo(() => {
       return nodes.map((node): AppNode => {
-        if (node.type === 'sticky-note' || node.type === 'group') {
+        if (node.type === 'sticky-note') {
           return node;
+        }
+
+        // Group nodes are containers — keep their z-index pinned at 100 so they
+        // always sit below edges (150) and regular nodes (2000), even when selected.
+        // React Flow's elevateNodesOnSelect adds 1000, so selected groups reach
+        // z-index 1100 — still safely below regular nodes.
+        if (node.type === 'group') {
+          return { ...node, zIndex: 100 } as AppNode;
+        }
+
+        // Collapsed group cards must render with their own component — pass through
+        // without overwriting type, and keep them above group containers.
+        if (node.type === 'collapsed-group') {
+          return { ...node, zIndex: 200 } as AppNode;
         }
 
         const data = node.data as Record<string, unknown>;
@@ -143,6 +166,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
 
         return {
           ...node,
+          zIndex: 1200,
           type: 'workflow' as WorkflowNodeType,
           data: {
             ...node.data,
@@ -211,6 +235,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     const [isPaletteOpen, setIsPaletteOpen] = useState(false);
     const [mounted, setMounted] = useState(false);
     const [isMounted, setIsMounted] = useState(false);
+    // True once ReactFlow fires onInit — used to guard the palette Plus button
+    const [isCanvasReady, setIsCanvasReady] = useState(false);
+    // Interactivity toggle — mirrors the ReactFlow built-in lock button state
+    const [isInteractive, setIsInteractive] = useState(true);
 
     // Error message state
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -218,20 +246,55 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     // Side panel state
     const [panelItemId, setPanelItemId] = useState<string | null>(null);
     const [panelItemType, setPanelItemType] = useState<'node' | 'group' | 'edge' | null>(null);
+    // When true the SidePanel skips its CSS slide transition (used for context-switch closes)
+    const [panelInstantClose, setPanelInstantClose] = useState(false);
     // Keeps the last non-null item so slide-out animation still shows content while closing
     const panelContentRef = useRef<{ id: string; type: 'node' | 'group' | 'edge' } | null>(null);
+    // True while the connections tab has active edge highlights via selected:true.
+    // Used in handleSelectionChange to avoid closing a node panel when highlighted edges deselect.
+    const edgesHighlightedByConnectionsTabRef = useRef(false);
 
     const openPanel = useCallback((id: string, type: 'node' | 'group' | 'edge') => {
       panelContentRef.current = { id, type };
+      setPanelInstantClose(false); // always animate open
       setPanelItemId(id);
       setPanelItemType(type);
-    }, []);
+      onPanelOpen?.();
+    }, [onPanelOpen]);
 
-    const closePanel = useCallback(() => {
+    const closePanel = useCallback((opts?: { skipRFDeselect?: boolean }) => {
       // Keep panelContentRef intact so the slide-out animation renders the last content
       setPanelItemId(null);
       setPanelItemType(null);
-    }, []);
+      // Clear any edge highlights/selections that were set by the connections tab
+      edgesHighlightedByConnectionsTabRef.current = false;
+      // Deselect everything on the canvas so the visual selection ring is removed
+      // when switching contexts (e.g. chat panel opens, palette opens, manual close).
+      // skipRFDeselect=true is used when called from handleSelectionChange to prevent
+      // a feedback loop where closing the panel immediately deselects the newly-selected node.
+      if (!opts?.skipRFDeselect) {
+        reactFlowInstance.current?.setNodes((nds) => nds.map((n) => ({ ...n, selected: false })));
+        reactFlowInstance.current?.setEdges((eds) =>
+          eds.map((e) => ({ ...e, selected: false, data: { ...e.data, highlighted: false } }))
+        );
+      }
+      onPanelClose?.();
+    }, [onPanelClose]);
+
+    /** Closes the panel immediately with no slide animation. Use when a context-switch
+     *  (e.g. chat panel opening) happens simultaneously with a canvas resize, so the two
+     *  competing movements don't create a broken animation. */
+    const closePanelInstant = useCallback(() => {
+      setPanelInstantClose(true);
+      setPanelItemId(null);
+      setPanelItemType(null);
+      edgesHighlightedByConnectionsTabRef.current = false;
+      reactFlowInstance.current?.setNodes((nds) => nds.map((n) => ({ ...n, selected: false })));
+      reactFlowInstance.current?.setEdges((eds) =>
+        eds.map((e) => ({ ...e, selected: false, data: { ...e.data, highlighted: false } }))
+      );
+      onPanelClose?.();
+    }, [onPanelClose]);
 
     // Dialog state (rename, group delete, node delete, color picker)
     const {
@@ -260,10 +323,16 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     // Node attachment state
     const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
     const [potentialAttachGroup, setPotentialAttachGroup] = useState<string | null>(null);
+    // Stores the final drag-stop position keyed by node ID.
+    // Read by the Attach button to sync the node's current position to the store
+    // before calling attachNodeToGroup (which reads from the Zustand snapshot).
+    const lastDragStopPositionRef = useRef<Record<string, { x: number; y: number }>>({});
 
     // Context menu node addition state
     const [contextMenuAddPosition, setContextMenuAddPosition] = useState<{ x: number; y: number } | null>(null);
     const [autoConnectSourceNodeId, setAutoConnectSourceNodeId] = useState<string | null>(null);
+    // When set, a newly created node from the palette will be auto-attached to this group
+    const [contextMenuTargetGroupId, setContextMenuTargetGroupId] = useState<string | null>(null);
 
     // Layout mode constant - using C4 hierarchical layout
     const LAYOUT_MODE = 'c4' as const;
@@ -324,6 +393,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       }
 
       if (matchedGroupId) {
+        lastDragStopPositionRef.current[node.id] = { x: node.position.x, y: node.position.y };
         setDraggedNodeId(node.id);
         setPotentialAttachGroup(matchedGroupId);
       } else {
@@ -351,6 +421,16 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         setMounted(true);
       }
     }, [isPaletteOpen]);
+
+    // Close palette when canvas is locked
+    useEffect(() => {
+      if (!isInteractive && isPaletteOpen) {
+        setIsPaletteOpen(false);
+        setContextMenuAddPosition(null);
+        setAutoConnectSourceNodeId(null);
+        setContextMenuTargetGroupId(null);
+      }
+    }, [isInteractive, isPaletteOpen]);
 
     // Side panel is always available once the component mounts
     useEffect(() => {
@@ -510,6 +590,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
             icon: nodeType.icon,
             c4Type: canonicalType as 'system' | 'person' | 'container' | 'component' | 'store',
+            scope: 'internal' as const,
             // In scoped views (app/component), record the C4 semantic parent so the
             // ancestry resolver (hasAncestor) can find this node. This is separate
             // from `parentId` which is reserved for visual ReactFlow group nesting.
@@ -560,11 +641,17 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         // Open side panel for the newly created node
         openPanel(newNodeId, 'node');
         
+        // If this was triggered from a group context menu, attach the new node inside the group
+        if (contextMenuTargetGroupId) {
+          attachNodeToGroup(newNodeId, contextMenuTargetGroupId);
+          setContextMenuTargetGroupId(null);
+        }
+
         // Close the palette and clear auto-connect state after successfully adding a node
         setIsPaletteOpen(false);
         setAutoConnectSourceNodeId(null);
       },
-      [addNode, activeScopeNodeId, activeViewKind, autoConnectSourceNodeId, addStoreEdge, saveToHistory, openPanel, setIsPaletteOpen, nodes]
+      [addNode, activeScopeNodeId, activeViewKind, autoConnectSourceNodeId, addStoreEdge, saveToHistory, openPanel, setIsPaletteOpen, nodes, contextMenuTargetGroupId, attachNodeToGroup, setContextMenuTargetGroupId]
     );
 
     // Handle node palette drag start
@@ -588,14 +675,21 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       saveToHistory();
     }, [edges, forceRemoveEdge, saveToHistory]);
 
-    const handleEdgeLabelUpdate = useCallback((edgeId: string, nextLabel: string) => {
+    const handleEdgeLabelUpdate = useCallback((edgeIdOrModelId: string, nextLabel: string) => {
+      let modelEdgeId = edgeIdOrModelId;
+      const targetEdge = edges.find(e => e.id === edgeIdOrModelId);
+      if (targetEdge?.data?.isProxy) {
+        modelEdgeId = targetEdge.data.originalEdgeId as string;
+      }
       const trimmed = nextLabel.trim();
       const normalized = trimmed ? trimmed.slice(0, 60) : undefined;
       let didUpdate = false;
 
       setStoreEdges(
         edges.map((edge) => {
-          if (edge.id !== edgeId) return edge;
+          if (edge.id !== edgeIdOrModelId && edge.id !== modelEdgeId && !(edge.data?.isProxy && edge.data?.originalEdgeId === modelEdgeId)) {
+            return edge;
+          }
           const nextData = { ...(edge.data || {}) } as Record<string, unknown>;
           const prevLabel = typeof nextData.label === 'string' ? nextData.label : undefined;
           if (prevLabel === normalized) return edge;
@@ -611,7 +705,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       );
 
       if (didUpdate) {
-        useModelStore.getState().updateModelEdge(edgeId, { name: normalized });
+        useModelStore.getState().updateModelEdge(modelEdgeId, { name: normalized });
+        useWorkflowStore.getState().markDirty();
         saveToHistory();
       }
     }, [edges, saveToHistory, setStoreEdges]);
@@ -669,6 +764,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           label: `${nodeType.label} ${nodeCounter}`,  // Unique: "Container 1", "Container 2", etc
           icon: nodeType.icon,
           c4Type: canonicalType as "system" | "person" | "container" | "component" | "store",
+          scope: 'internal' as const,
           // In scoped views (app/component), record the C4 semantic parent so the
           // ancestry resolver (hasAncestor) can find this node. This is separate
           // from `parentId` which is reserved for visual ReactFlow group nesting.
@@ -713,21 +809,41 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       // Open side panel for the newly created node
       openPanel(newNodeId, 'node');
 
+      // If this was triggered from a group context menu, attach the new node inside the group
+      if (contextMenuTargetGroupId) {
+        attachNodeToGroup(newNodeId, contextMenuTargetGroupId);
+        setContextMenuTargetGroupId(null);
+      }
+
       // Clear context menu position, auto-connect state, and close palette
       setContextMenuAddPosition(null);
       setAutoConnectSourceNodeId(null);
       setIsPaletteOpen(false);
-    }, [contextMenuAddPosition, activeScopeNodeId, activeViewKind, autoConnectSourceNodeId, addNode, addStoreEdge, saveToHistory, openPanel, setContextMenuAddPosition, setAutoConnectSourceNodeId, setIsPaletteOpen, nodes]);
+    }, [contextMenuAddPosition, activeScopeNodeId, activeViewKind, autoConnectSourceNodeId, addNode, addStoreEdge, saveToHistory, openPanel, setContextMenuAddPosition, setAutoConnectSourceNodeId, setIsPaletteOpen, nodes, contextMenuTargetGroupId, attachNodeToGroup, setContextMenuTargetGroupId]);
 
     // Existing-node add: show a model node that's currently hidden in this view
     const handleExistingNodeAdd = useCallback((nodeId: string) => {
       const ms = useModelStore.getState();
-      ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [
-        ...(ms.views[ms.activeViewId]?.membership?.mode === 'derived'
-          ? ((ms.views[ms.activeViewId].membership as { mode: 'derived'; overrides?: { addNodeIds?: string[] } }).overrides?.addNodeIds ?? [])
-          : []),
-        nodeId,
-      ]});
+      const view = ms.views[ms.activeViewId];
+      const mode = view?.membership?.mode;
+
+      if (mode === 'derived' || mode === 'mixed') {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const overrides = (view.membership as any).overrides ?? {};
+
+        // Merge new nodeId into addNodeIds
+        const nextAddNodeIds = Array.from(new Set([...(overrides.addNodeIds ?? []), nodeId]));
+
+        // CRITICAL: also strip nodeId from removeNodeIds — it has "final authority"
+        // in resolveVisibleSets, so leaving it there would keep the node hidden
+        // even after the user explicitly adds it back to the view.
+        const nextRemoveNodeIds = (overrides.removeNodeIds ?? []).filter((id: string) => id !== nodeId);
+
+        ms.setDerivedOverrides(ms.activeViewId, {
+          addNodeIds: nextAddNodeIds,
+          removeNodeIds: nextRemoveNodeIds,
+        });
+      }
       rederiveFromModel();
     }, [rederiveFromModel]);
 
@@ -736,6 +852,48 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       reactFlowInstance.current?.setNodes((nds) =>
         nds.map((n) => ({ ...n, selected: n.id === nodeId }))
       );
+    }, []);
+
+    // Connection item click: select the edge on the canvas and open its side panel
+    const handleSelectEdgeFromConnections = useCallback((edgeId: string) => {
+      reactFlowInstance.current?.setNodes((nds) => nds.map((n) => ({ ...n, selected: false })));
+      reactFlowInstance.current?.setEdges((eds) => eds.map((e) => ({ ...e, selected: e.id === edgeId, data: { ...e.data, highlighted: false } })));
+      openPanel(edgeId, 'edge');
+    }, [openPanel]);
+
+    // Highlight (glow) a set of edges when the connections tab is open for a node/group
+    const handleHighlightEdgesForNode = useCallback((edgeIds: string[]) => {
+      const idSet = new Set(edgeIds);
+      // Keep the panel's own node/group selected so it stays visually highlighted;
+      // deselect all others so only the relevant edges stand out.
+      const panelId = panelContentRef.current?.id ?? null;
+      edgesHighlightedByConnectionsTabRef.current = true;
+      reactFlowInstance.current?.setNodes((nds) =>
+        nds.map((n) => ({ ...n, selected: n.id === panelId }))
+      );
+      reactFlowInstance.current?.setEdges((eds) =>
+        eds.map((e) => ({ ...e, selected: idSet.has(e.id) }))
+      );
+    }, []);
+
+    // Clear all edge highlights (called when connections tab unmounts or panel closes)
+    const handleClearEdgeHighlights = useCallback(() => {
+      // Clear edges immediately, but delay clearing the flag so that the onSelectionChange
+      // fired by setEdges(selected:false) still sees the flag as true and doesn't close the panel.
+      reactFlowInstance.current?.setEdges((eds) =>
+        eds.map((e) => ({ ...e, selected: false, data: { ...e.data, highlighted: false } }))
+      );
+      // Clear the flag after the selection-change event has been processed.
+      setTimeout(() => {
+        edgesHighlightedByConnectionsTabRef.current = false;
+      }, 0);
+    }, []);
+
+    // Sender/Receiver click in EdgeSidePanel: select the node and open its side panel
+    const handleSelectNodeFromEdgePanel = useCallback((nodeId: string) => {
+      reactFlowInstance.current?.setEdges((eds) => eds.map((e) => ({ ...e, selected: false, data: { ...e.data, highlighted: false } })));
+      reactFlowInstance.current?.setNodes((nds) => nds.map((n) => ({ ...n, selected: n.id === nodeId })));
+      // handleSelectionChange will fire and call openPanel automatically
     }, []);
 
     // Auto-layout functionality
@@ -872,10 +1030,30 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         return exportToJSON();
       },
       forceSaveNow: autosave?.forceSaveNow,
-    }), [importFromJSON, exportToJSON, autosave]);
+      closePanel,
+      closePanelInstant,
+    }), [importFromJSON, exportToJSON, autosave, closePanel, closePanelInstant]);
+
+    // Auto fit-view on view load / change
+    useEffect(() => {
+      // Small timeout ensures nodes have been computed and rendered in React Flow's DOM
+      const timerId = setTimeout(() => {
+        if (isCanvasReady && reactFlowInstance.current) {
+          reactFlowInstance.current.fitView({
+            padding: IMPERATIVE_FIT_VIEW_PADDING,
+            minZoom: FIT_VIEW_MIN_ZOOM,
+            maxZoom: FIT_VIEW_MAX_ZOOM,
+            duration: 400, // Smooth transition
+          });
+        }
+      }, 50);
+      
+      return () => clearTimeout(timerId);
+    }, [activeViewId, isCanvasReady]);
 
     const onInit = useCallback((instance: ReactFlowInstance<AppNode, AppEdge>) => {
       reactFlowInstance.current = instance;
+      setIsCanvasReady(true);
       // Viewport is applied in importWorkflow after data loads
       // Don't apply here as store may not have correct data yet
     }, []);
@@ -937,9 +1115,10 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         setIsPaletteOpen(false);
         setContextMenuAddPosition(null); // Clear context menu position when closing palette
         setAutoConnectSourceNodeId(null); // Clear auto-connect state when closing palette
+        setContextMenuTargetGroupId(null); // Clear group attach target when closing palette
       }
       closeMenu(); // Close context menu on any canvas click
-    }, [isPaletteOpen, closeMenu]);
+    }, [isPaletteOpen, closeMenu, setContextMenuTargetGroupId]);
 
     // Handle palette toggle
     const togglePalette = useCallback(() => {
@@ -948,10 +1127,11 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         if (prev) {
           setContextMenuAddPosition(null);
           setAutoConnectSourceNodeId(null);
+          setContextMenuTargetGroupId(null); // Clear group attach target when closing palette
         }
         return !prev;
       });
-    }, []);
+    }, [setContextMenuTargetGroupId]);
 
     // edgeTypes is now imported from ./edgeTypes.ts
     // Handlers are passed via EdgeContextProvider for stable references
@@ -971,6 +1151,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         setIsPaletteOpen,
         setContextMenuAddPosition,
         setAutoConnectSourceNodeId,
+        setContextMenuTargetGroupId,
+        handleEdgeDelete,
       },
       actions: {
         addNode,
@@ -982,7 +1164,6 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       dialogs: {
         openGroupDeleteDialog,
         openNodeDeleteDialog,
-        openRenameDialog,
         openColorPicker,
       },
       state: {
@@ -1199,8 +1380,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         (node.data as { originalType?: string })?.originalType === 'group';
 
       // Only apply border-zone logic to expanded groups.
-      // Collapsed groups use the regular node component, allow full-area selection.
-      const isCollapsed = (node.data as { isCollapsed?: boolean })?.isCollapsed === true;
+      // Collapsed groups are now type 'collapsed-group' — they are not 'group', so !isGroup catches them.
+      const isCollapsed = node.type === 'collapsed-group';
       if (!isGroup || isCollapsed) return;
 
       // Find the node's DOM wrapper and compute click offset within it.
@@ -1231,46 +1412,62 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     }, [onNodesChange]);
 
     // Handle selection changes to manage interaction between nodes and sticky notes
-    const handleSelectionChange = useCallback(() => {
+    const handleSelectionChange = useCallback(({ nodes: rfSelectedNodes, edges: rfSelectedEdges }: { nodes: Node[]; edges: Edge[] }) => {
       // Don't process selection changes during deletion
       if (isDeletingRef.current) {
         return;
       }
-      
-      // Read current state directly to avoid infinite loops from dependency changes
-      const currentNodes = useWorkflowStore.getState().nodes;
-      const currentEdges = useWorkflowStore.getState().edges;
-      const selectedNodeIds = currentNodes.filter(node => node.selected).map(node => node.id);
-      const selectedEdgeIds = currentEdges.filter(edge => edge.selected).map(edge => edge.id);
+
+      // Use the params passed by React Flow directly — they are authoritative and up-to-date.
+      // Reading from useWorkflowStore.getState() here can be stale when setNodes/setEdges
+      // are called directly on the RF instance (e.g. handleHighlightEdgesForNode), because
+      // those bypasses onNodesChange and the store may not have flushed yet.
+      const selectedNodes = rfSelectedNodes;
+      const selectedEdges = rfSelectedEdges;
+
+      const selectedNodeIds = selectedNodes.map(node => node.id);
+      const selectedEdgeIds = selectedEdges.map(edge => edge.id);
       
       // Update the store with selected nodes
       setSelectedNodes(selectedNodeIds);
       setSelectedEdges(selectedEdgeIds);
-      
-      // Check if a single node without a parent is selected and is inside a group
-      const selectedNodes = currentNodes.filter(node => node.selected);
-      const selectedEdges = currentEdges.filter(edge => edge.selected);
+
+      // Full node list still needed for group-membership checks below.
+      // The store read here is only used for spatial calculations, not for selection state.
+      const currentNodes = useWorkflowStore.getState().nodes;
 
       // --- Side panel open/close logic ---
-      if (selectedNodes.length === 1 && selectedEdges.length === 0) {
-        const selectedNode = selectedNodes[0];
-        // Sticky notes have their own inline editing — no side panel.
-        if (selectedNode.type === 'sticky-note') {
-          // do nothing — leave panel in its current state
+      // When the connections tab is actively highlighting edges (ref=true), the entire
+      // panel open/close logic must be skipped. The connections tab sets selected:true on
+      // edges AND keeps the panel node selected, which produces a "mixed" selection
+      // (1 node + N edges). Without this early-out that would fall through to the
+      // mixed-selection closePanel() branch and close the node panel — breaking the tab.
+      if (!edgesHighlightedByConnectionsTabRef.current) {
+        if (selectedNodes.length === 1 && selectedEdges.length === 0) {
+          const selectedNode = selectedNodes[0];
+          // Sticky notes have their own inline editing — no side panel.
+          if (selectedNode.type === 'sticky-note') {
+            // do nothing — leave panel in its current state
+          } else {
+            const itemType = selectedNode.type === 'group' ? 'group' : 'node';
+            openPanel(selectedNode.id, itemType);
+          }
+        } else if (selectedEdges.length >= 1 && selectedNodes.length === 0) {
+          if (selectedEdges.length === 1) {
+            openPanel(selectedEdges[0].id, 'edge');
+          } else {
+            // Multiple edges selected by user — close panel
+            closePanel({ skipRFDeselect: true });
+          }
+        } else if (selectedNodes.length === 0 && selectedEdges.length === 0) {
+          // Nothing selected — close the panel
+          closePanel({ skipRFDeselect: true });
         } else {
-          const itemType = selectedNode.type === 'group' ? 'group' : 'node';
-          openPanel(selectedNode.id, itemType);
+          // Mixed selection (nodes + edges, or multiple nodes) — close panel
+          closePanel({ skipRFDeselect: true });
         }
-      } else if (selectedEdges.length === 1 && selectedNodes.length === 0) {
-        openPanel(selectedEdges[0].id, 'edge');
-      } else if (selectedNodes.length === 0 && selectedEdges.length === 0) {
-        // Nothing selected — close panel only if it was opened via selection
-        // (don't close if it was opened via creation — those set panel state directly)
-        closePanel();
-      } else {
-        // Multiple items selected — close panel
-        closePanel();
       }
+      // else: connections tab is managing edge selection — leave panel state untouched
       
       if (selectedNodes.length === 1) {
         const selectedNode = selectedNodes[0];
@@ -1342,30 +1539,20 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       <div 
         ref={archboardScopeRef}
         className={`archboard-scope flex w-full h-full min-h-0 font-sans relative ${className || ''}`}
+        data-interactive={isInteractive ? 'true' : 'false'}
       >
         <div 
           className="flex-1 relative overflow-hidden" 
           ref={reactFlowWrapper} 
           onClick={handleCanvasClick}
-          onDoubleClick={(e) => {
-            // Only handle double-click if it's on the pane (not on a node/edge)
-            const target = e.target as HTMLElement;
-            if (!target.closest('.react-flow__node') && !target.closest('.react-flow__edge')) {
-              handlePaneDoubleClick(e);
-            }
-          }}
         >
-          {/* Plus button for opening palette - hidden when palette is open */}
-          {!isPaletteOpen && (
+          {/* Plus button for opening palette - hidden when palette is open, canvas not ready, or canvas is locked */}
+          {isInteractive && !isPaletteOpen && isCanvasReady && (
             <button
-              className="absolute left-4 top-1/2 -translate-y-1/2 z-[1000] w-8 h-8 border rounded-full flex items-center justify-center cursor-pointer transition-all duration-200 shadow-md focus:outline-none focus:shadow-[0_0_0_2px_rgba(59,130,246,0.5)]"
-              style={PALETTE_BUTTON_STYLES}
-              onMouseEnter={(e) => {
-                Object.assign(e.currentTarget.style, PALETTE_BUTTON_HOVER_STYLES);
-              }}
-              onMouseLeave={(e) => {
-                Object.assign(e.currentTarget.style, PALETTE_BUTTON_STYLES);
-              }}
+              className="absolute left-4 top-1/2 -translate-y-1/2 z-[1000] w-8 h-8 border rounded-none flex items-center justify-center transition-all duration-200 shadow-md focus:outline-none focus:shadow-[0_0_0_2px_rgba(59,130,246,0.5)]"
+              style={{ ...PALETTE_BUTTON_STYLES, cursor: 'pointer' }}
+              onMouseEnter={(e) => { Object.assign(e.currentTarget.style, PALETTE_BUTTON_HOVER_STYLES); }}
+              onMouseLeave={(e) => { Object.assign(e.currentTarget.style, { ...PALETTE_BUTTON_STYLES, cursor: 'pointer' }); }}
               onClick={(e) => {
                 e.stopPropagation();
                 togglePalette();
@@ -1413,10 +1600,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             onMoveStart={() => closeMenu()} // Close context menu when viewport starts moving
             onMoveEnd={() => closeMenu()} // Close context menu when viewport move ends
             onPaneClick={handlePaneClick} // Clear selections when clicking empty canvas
-            onPaneContextMenu={handlePaneContextMenu}
-            onNodeContextMenu={handleNodeContextMenu}
-            onNodeDoubleClick={handleNodeDoubleClick}
-            onEdgeContextMenu={handleEdgeContextMenu}
+            onPaneContextMenu={isInteractive ? handlePaneContextMenu : undefined}
+            onNodeContextMenu={isInteractive ? handleNodeContextMenu : undefined}
+            onEdgeContextMenu={isInteractive ? handleEdgeContextMenu : undefined}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             defaultEdgeOptions={defaultEdgeOptions}
@@ -1432,13 +1618,13 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             selectNodesOnDrag={true}
             selectionKeyCode={null} // Allow box selection without holding a key
             selectionMode={SelectionMode.Partial}
-            nodesConnectable={true}
-            nodesDraggable={true}
+            nodesConnectable={isInteractive}
+            nodesDraggable={isInteractive}
             elementsSelectable={true}
             autoPanOnNodeDrag={false} // Prevent auto-pan which might interfere with selection
             className="w-full h-full bg-gray-900"
           >
-            <Controls>
+            <Controls onInteractiveChange={setIsInteractive}>
               <button
                 onClick={autoLayout}
                 className="react-flow__controls-button"
@@ -1446,28 +1632,6 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 aria-label="Auto-layout selected nodes"
               >
                 <Workflow className="h-3.5 w-3.5" />
-              </button>
-              <button
-                onClick={() => {
-                  expandAll();
-                  saveToHistory();
-                }}
-                className="react-flow__controls-button"
-                title="Expand all (Shift+E)"
-                aria-label="Expand all"
-              >
-                <Expand className="h-3.5 w-3.5" />
-              </button>
-              <button
-                onClick={() => {
-                  reduceAll();
-                  saveToHistory();
-                }}
-                className="react-flow__controls-button"
-                title="Reduce all (Shift+R)"
-                aria-label="Reduce all"
-              >
-                <Minimize2 className="h-3.5 w-3.5" />
               </button>
             </Controls>
             {/* Back / Forward navigation buttons — always visible */}
@@ -1536,6 +1700,13 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                 <button
                   onClick={() => {
                     debugLog('ATTACH', 'Attaching node to group', { nodeId: draggedNodeId, groupId: potentialAttachGroup });
+                    // Sync the final drag position to the store before attaching,
+                    // because attachNodeToGroup reads from the Zustand snapshot which
+                    // may still hold the pre-drag position.
+                    const finalPos = lastDragStopPositionRef.current[draggedNodeId];
+                    if (finalPos) {
+                      updateNode(draggedNodeId, { position: finalPos });
+                    }
                     attachNodeToGroup(draggedNodeId, potentialAttachGroup);
                     saveToHistory();
                     setDraggedNodeId(null);
@@ -1551,25 +1722,40 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           </ReactFlow>
         </div>
         
-        {/* Left-side collapsible palette */}
-        {mounted && (
-          <div 
-            className={`fixed top-[43%] left-0 ml-4 -translate-y-1/2 h-auto w-72 p-4 border-r rounded-2xl z-[999] backdrop-blur-md transition-all duration-300 ease-in-out ${isPaletteOpen ? 'translate-x-0 opacity-100 pointer-events-auto' : '-translate-x-full opacity-0 pointer-events-none'}`}
+        {/* Left-side collapsible palette — absolute inside archboard-scope so it respects canvas bounds */}
+        {/* Outer div: transparent positioning column — establishes vertical bounds only */}
+        {isInteractive && mounted && isCanvasReady && (
+          <div
+            className={`absolute left-4 w-72 z-[40] transition-all duration-300 ease-in-out ${isPaletteOpen ? 'translate-x-0 opacity-100 pointer-events-auto' : '-translate-x-full opacity-0 pointer-events-none'}`}
             style={{
-              backgroundColor: 'rgba(16, 16, 16, 0.5)',
-              borderRightColor: 'rgba(38, 38, 38, 0.4)',
-              boxShadow: 'none',
+              top: '20px',
+              bottom: '60px',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              background: 'transparent',
             }}
             onTransitionEnd={handlePaletteTransitionEnd}
           >
-            <NodePalette 
-              onNodeDragStart={onNodeDragStart}
-              onNodeSelect={handleNodeAdditionFromContextMenu}
-              isOpen={isPaletteOpen}
-              activeViewKind={activeViewKind}
-              onExistingNodeAdd={handleExistingNodeAdd}
-              onExistingNodeSelect={handleExistingNodeSelect}
-            />
+            {/* Inner div: visual card — auto margins center it; clips from bottom as canvas shrinks */}
+            <div
+              style={{
+                marginTop: 'auto',
+                marginBottom: 'auto',
+                flexShrink: 0,
+                backgroundColor: '#161616',
+                border: '1px solid #333333',
+              }}
+            >
+              <NodePalette 
+                onNodeDragStart={onNodeDragStart}
+                onNodeSelect={handleNodeAdditionFromContextMenu}
+                isOpen={isPaletteOpen}
+                activeViewKind={activeViewKind}
+                onExistingNodeAdd={handleExistingNodeAdd}
+                onExistingNodeSelect={handleExistingNodeSelect}
+              />
+            </div>
           </div>
         )}
         
@@ -1631,6 +1817,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             return (
               <SidePanel
                 isOpen={false}
+                instant={panelInstantClose}
                 onClose={closePanel}
                 headerIcon={null}
                 title=""
@@ -1650,6 +1837,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             return (
               <SidePanel
                 isOpen={isOpen}
+                instant={panelInstantClose}
                 onClose={closePanel}
                 headerIcon={renderHeaderIcon(nodeIcon, nodeC4Type)}
                 title={nodeLabel}
@@ -1677,26 +1865,29 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                     ? <GroupSidePanel nodeId={displayId} />
                     : <NodeSidePanel nodeId={displayId} />
                 }
-                connectionsContent={<ConnectionsTab nodeId={displayId} isGroup={displayType === 'group'} />}
+                connectionsContent={<ConnectionsTab nodeId={displayId} isGroup={displayType === 'group'} onSelectEdge={handleSelectEdgeFromConnections} onHighlightEdges={handleHighlightEdgesForNode} onClearHighlights={handleClearEdgeHighlights} />}
               />
             );
           }
           if (displayType === 'edge') {
             const panelEdge = edges.find(e => e.id === displayId);
+            const isProxy = panelEdge?.data?.isProxy === true;
+            const modelEdgeId = isProxy ? (panelEdge?.data?.originalEdgeId as string) : displayId;
             const edgeLabel = (panelEdge?.data?.label as string) ?? 'Connection';
             return (
               <SidePanel
                 isOpen={isOpen}
+                instant={panelInstantClose}
                 onClose={closePanel}
                 headerIcon={<span className="text-slate-400 text-xs font-mono">→</span>}
                 title={edgeLabel}
-                onTitleChange={(value) => handleEdgeLabelUpdate(displayId, value)}
+                onTitleChange={(value) => handleEdgeLabelUpdate(modelEdgeId, value)}
                 showConnectionsTab={false}
                 onDelete={() => {
                   closePanel();
-                  handleEdgeDelete(displayId);
+                  handleEdgeDelete(modelEdgeId);
                 }}
-                detailsContent={<EdgeSidePanel edgeId={displayId} />}
+                detailsContent={<EdgeSidePanel edgeId={modelEdgeId} onSelectNode={handleSelectNodeFromEdgePanel} />}
               />
             );
           }

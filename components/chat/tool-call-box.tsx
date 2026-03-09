@@ -74,49 +74,49 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
   };
 
   return (
-    <div className="border border-zinc-800 bg-black text-white rounded-md">
+    <div className="border border-border bg-panel text-foreground rounded-sm">
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
         <CollapsibleTrigger asChild>
           <Button
             variant="ghost"
-            className="w-full justify-between px-2 py-1.5 h-auto text-left hover:bg-zinc-900 text-white rounded-md"
+            className="w-full justify-between px-2 py-1.5 h-auto text-left hover:bg-muted/30 text-foreground rounded-sm"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <Wrench size={14} className="text-zinc-400 shrink-0" />
-              <span className="text-[11px] font-medium truncate">{name}</span>
+              <Wrench size={13} className="text-muted-foreground shrink-0" />
+              <span className="text-[11px] font-mono truncate">{name}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {statusIcon}
-              {isExpanded ? <ChevronDown size={14} className="text-zinc-400" /> : <ChevronRight size={14} className="text-zinc-400" />}
+              {isExpanded ? <ChevronDown size={13} className="text-muted-foreground" /> : <ChevronRight size={13} className="text-muted-foreground" />}
             </div>
           </Button>
         </CollapsibleTrigger>
 
         <CollapsibleContent>
-          <div className="px-2 pb-2 space-y-2">
+          <div className="px-2 pb-2 space-y-1.5">
             {/* Arguments Section */}
-            <div className="rounded border border-zinc-700 bg-zinc-900 p-2">
+            <div className="rounded-sm border border-border bg-muted/30 p-2">
               <div className="flex items-center justify-between mb-1">
-                <h4 className="text-[10px] font-medium text-zinc-400 uppercase tracking-wide">Arguments</h4>
-                <Button variant="ghost" size="sm" onClick={handleCopyArgs} className="h-5 px-1 text-zinc-300 hover:text-white hover:bg-zinc-800">
-                  <Copy size={12} />
+                <h4 className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Arguments</h4>
+                <Button variant="ghost" size="sm" onClick={handleCopyArgs} className="h-5 px-1 text-muted-foreground hover:text-foreground hover:bg-muted/40">
+                  <Copy size={11} />
                 </Button>
               </div>
-              <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap text-zinc-100">
+              <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap text-foreground/80">
                 {JSON.stringify(args, null, 2)}
               </pre>
             </div>
 
             {/* Result Section */}
             {result && (
-              <div className="rounded border border-zinc-700 bg-zinc-900 p-2">
+              <div className="rounded-sm border border-border bg-muted/30 p-2">
                 <div className="flex items-center justify-between mb-1">
-                  <h4 className="text-[10px] font-medium text-zinc-400 uppercase tracking-wide">Result</h4>
-                  <Button variant="ghost" size="sm" onClick={handleCopyResult} className="h-5 px-1 text-zinc-300 hover:text-white hover:bg-zinc-800">
-                    <Copy size={12} />
+                  <h4 className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Result</h4>
+                  <Button variant="ghost" size="sm" onClick={handleCopyResult} className="h-5 px-1 text-muted-foreground hover:text-foreground hover:bg-muted/40">
+                    <Copy size={11} />
                   </Button>
                 </div>
-                <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap text-zinc-100">
+                <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap text-foreground/80">
                   {result}
                 </pre>
               </div>

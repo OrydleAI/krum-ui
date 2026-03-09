@@ -35,29 +35,36 @@ export function RenameDialog({
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[9999]">
-      <div className="bg-gray-800 border border-gray-600 rounded-lg p-6 min-w-[300px] shadow-xl">
-        <h3 className="text-lg font-semibold text-white mb-4">Rename Node</h3>
+    <div
+      className="fixed inset-0 flex items-center justify-center z-[9999]"
+      style={{ background: 'rgba(0,0,0,0.25)', backdropFilter: 'blur(10px)' }}
+    >
+      <div
+        className="bg-[#171717] border border-[#333333] rounded-none p-8 min-w-[320px] max-w-[420px] w-full"
+        style={{ boxShadow: '0 8px 48px rgba(0,0,0,0.5)' }}
+      >
+        <h3 className="text-base font-semibold text-[#E5E5E5] mb-4">Rename node</h3>
         <input
           type="text"
           value={value}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           autoFocus
-          placeholder="Enter new name..."
-          className="w-full px-3 py-2 bg-gray-600 border border-gray-500 rounded text-white placeholder-gray-400 focus:outline-none focus:border-blue-500"
+          placeholder="Enter new name…"
+          className="w-full px-3 py-2 bg-[#1F1F1F] border border-[#333333] rounded-none text-sm text-[#E5E5E5] placeholder-[#888888] focus:outline-none focus:border-[#3B82F6] transition-colors"
+          style={{ boxShadow: 'none' }}
         />
-        <div className="flex justify-end gap-2 mt-4">
+        <div className="flex justify-end gap-2 mt-5">
           <button
             onClick={onCancel}
-            className="px-4 py-2 text-gray-400 hover:text-white transition-colors"
+            className="px-4 py-2 text-sm text-[#888888] hover:text-[#E5E5E5] border border-[#333333] rounded-none transition-colors hover:border-[#404040]"
           >
             Cancel
           </button>
           <button
             onClick={onSubmit}
-            className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             disabled={!value.trim()}
+            className="px-4 py-2 text-sm font-medium text-white bg-[#3B82F6] rounded-none transition-colors hover:bg-[#137fec] disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Rename
           </button>

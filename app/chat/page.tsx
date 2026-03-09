@@ -47,6 +47,7 @@ function ChatPageContent() {
   const [isLoadingProject, setIsLoadingProject] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [noProjectsFound, setNoProjectsFound] = useState(false);
+  const [isCreatingThread, setIsCreatingThread] = useState(false);
   
   const initialThreadResolutionRef = useRef<number | null>(null);
   const threadIdRef = useRef<string | null>(threadId);
@@ -397,20 +398,22 @@ function ChatPageContent() {
   }, [clearPendingPayload]);
 
   const handleNewThread = useCallback(async () => {
-    if (!agentRuntimeEnabled) {
-      return;
-    }
+    if (!agentRuntimeEnabled || !projectId || !nextAuthSession?.user?.id) return;
 
-    if (!projectId || !nextAuthSession?.user?.id) {
-      return;
-    }
+    // Navigate immediately — don't wait for thread creation
+    setIsCreatingThread(true);
+    setSelectedSubAgent(null);
+    setTodos([]);
+    setFiles({});
+    setAuthError(null);
+    setCurrentThread(null);
+    setThreadId(null);
+    router.replace(`/chat?projectId=${projectId}`, { scroll: false });
 
     try {
-      // Create a new thread in LangGraph
       const langGraphClient = createClient(authSession?.accessToken || '');
       const newThread = await langGraphClient.threads.create();
-      
-      // Store the thread metadata in our database
+
       const result = await createThreadInProject(
         projectId,
         newThread.thread_id,
@@ -419,19 +422,15 @@ function ChatPageContent() {
       );
 
       if (result.success) {
-        // Navigate to the new thread
-        router.push(`/chat?projectId=${projectId}&threadId=${newThread.thread_id}`);
-        
-        // Reset state
-        setSelectedSubAgent(null);
-        setTodos([]);
-        setFiles({});
-        setAuthError(null);
+        setThreadId(newThread.thread_id);
+        router.replace(`/chat?projectId=${projectId}&threadId=${newThread.thread_id}`, { scroll: false });
       } else {
         console.error("Failed to create thread:", result.error);
       }
     } catch (error) {
       console.error("Error creating new thread:", error);
+    } finally {
+      setIsCreatingThread(false);
     }
   }, [
     projectId,
@@ -533,6 +532,7 @@ function ChatPageContent() {
         onFilesUpdate={handleFilesUpdate}
         onNewThread={handleNewThread}
         isLoadingThreadState={isLoadingThreadState}
+        isCreatingThread={isCreatingThread}
         todos={todos}
         files={files}
         authError={authError}

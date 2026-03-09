@@ -9,6 +9,7 @@
  * - Optimistic updates when AI tools modify files
  * - Silent background refresh (no loading spinners on refresh)
  * - Skeleton only on initial load
+ * - Multi-tab file viewing with closeable tabs
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
@@ -24,19 +25,38 @@ import { Button } from '@/components/ui/button';
 import { 
   ChevronLeft, 
   ChevronRight, 
-  Copy, 
-  Files, 
   FileText, 
   RefreshCw,
   FolderTree,
   Search,
+  AlertTriangle,
+  Package,
+  X,
+  FileCode,
+  File,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 373;
+const SIDEBAR_DEFAULT = 260;
 
 interface SandboxFileExplorerProps {
   sandboxId: string;
   className?: string;
+}
+
+/** Get a small icon component for a file tab based on extension */
+function TabFileIcon({ fileName }: { fileName: string }) {
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  if (!ext) return <File className="w-3 h-3 shrink-0 text-muted-foreground" />;
+  if (['ts', 'tsx', 'js', 'jsx'].includes(ext))
+    return <FileCode className="w-3 h-3 shrink-0 text-yellow-500" />;
+  if (['json', 'yaml', 'yml', 'toml'].includes(ext))
+    return <FileCode className="w-3 h-3 shrink-0 text-blue-400" />;
+  if (['md', 'txt'].includes(ext))
+    return <FileText className="w-3 h-3 shrink-0 text-gray-400" />;
+  return <File className="w-3 h-3 shrink-0 text-muted-foreground" />;
 }
 
 export function SandboxFileExplorer({
@@ -46,6 +66,17 @@ export function SandboxFileExplorer({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isSearchVisible, setIsSearchVisible] = useState(false);
   const explorerRef = useRef<HTMLDivElement>(null);
+  // Sidebar resize state
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+  const isResizingRef = useRef(false);
+  const resizeStartXRef = useRef(0);
+  const resizeStartWidthRef = useRef(0);
+  // Multi-tab state
+  const [openTabs, setOpenTabs] = useState<string[]>([]);
+  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  // Drag-to-reorder state
+  const dragIndexRef = useRef<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   
   // Track if we've done the initial load (for skeleton display)
   const hasInitialLoadRef = useRef(false);
@@ -77,6 +108,32 @@ export function SandboxFileExplorer({
     }
   }, [tree]);
 
+  // Sidebar resize handlers
+  const handleResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    isResizingRef.current = true;
+    resizeStartXRef.current = e.clientX;
+    resizeStartWidthRef.current = sidebarWidth;
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingRef.current) return;
+      const delta = e.clientX - resizeStartXRef.current;
+      const next = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, resizeStartWidthRef.current + delta));
+      setSidebarWidth(next);
+    };
+    const handleMouseUp = () => {
+      isResizingRef.current = false;
+    };
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
+
   // Track which operations we've processed to avoid duplicates
   const processedOpTimestampsRef = useRef<Set<number>>(new Set());
 
@@ -100,13 +157,9 @@ export function SandboxFileExplorer({
 
   // Show skeleton only on initial load, not on refresh
   const showSkeleton = isLoadingTree && !hasInitialLoadRef.current;
-  
-  // Get work directory from localStorage (set by useFileTree)
-  const workDir = typeof window !== 'undefined' 
-    ? localStorage.getItem(`sandbox_workdir_${sandboxId}`) 
-    : null;
 
-  // Fetch selected file content
+  // Fetch selected file content (uses activeTabPath for the tab strip)
+  const displayPath = activeTabPath ?? selectedFilePath;
   const { 
     content, 
     fileType, 
@@ -115,39 +168,85 @@ export function SandboxFileExplorer({
     error: fileError 
   } = useFileContent({
     sandboxId,
-    filePath: selectedFilePath,
+    filePath: displayPath,
     autoLoad: true,
   });
 
+  // When a file is selected from the tree, add it to the tab strip
   const handleFileSelect = useCallback((node: FileNode) => {
     if (node.type === 'file') {
       selectFile(node.path);
+      setActiveTabPath(node.path);
+      setOpenTabs(prev => {
+        if (prev.includes(node.path)) return prev;
+        return [...prev, node.path];
+      });
     }
   }, [selectFile]);
 
-  const handleCopyContent = useCallback(async () => {
-    if (content) {
-      try {
-        await navigator.clipboard.writeText(content);
-        toast.success('Copied to clipboard!', { duration: 2000 });
-      } catch (error) {
-        toast.error('Failed to copy content');
+  // Close a tab — do NOT call closeFile inside the setOpenTabs updater (setState-in-render)
+  const handleCloseTab = useCallback((path: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const idx = openTabs.indexOf(path);
+    const next = openTabs.filter(p => p !== path);
+    setOpenTabs(next);
+    if (activeTabPath === path) {
+      const newActive = next[idx] ?? next[idx - 1] ?? null;
+      setActiveTabPath(newActive);
+      if (newActive) {
+        selectFile(newActive);
+      } else {
+        closeFile(path);
       }
     }
-  }, [content]);
+  }, [openTabs, activeTabPath, selectFile, closeFile]);
+
+  // Switch to a tab
+  const handleTabClick = useCallback((path: string) => {
+    setActiveTabPath(path);
+    selectFile(path);
+  }, [selectFile]);
+
+  // Drag handlers for tab reordering
+  const handleDragStart = useCallback((index: number) => {
+    dragIndexRef.current = index;
+  }, []);
+
+  const handleDragOver = useCallback((e: React.DragEvent, index: number) => {
+    e.preventDefault();
+    setDragOverIndex(index);
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent, dropIndex: number) => {
+    e.preventDefault();
+    const fromIndex = dragIndexRef.current;
+    if (fromIndex === null || fromIndex === dropIndex) {
+      dragIndexRef.current = null;
+      setDragOverIndex(null);
+      return;
+    }
+    setOpenTabs(prev => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(dropIndex, 0, moved);
+      return next;
+    });
+    dragIndexRef.current = null;
+    setDragOverIndex(null);
+  }, []);
+
+  const handleDragEnd = useCallback(() => {
+    dragIndexRef.current = null;
+    setDragOverIndex(null);
+  }, []);
 
   const handleRefresh = useCallback(() => {
-    // Use silent refetch if we already have a tree (no loading spinner)
     if (tree) {
       silentRefetch();
     } else {
       refetchTree();
     }
-    if (selectedFilePath) {
-      closeFile(selectedFilePath);
-      selectFile(selectedFilePath);
-    }
-  }, [refetchTree, selectedFilePath, closeFile, selectFile]);
+  }, [refetchTree, tree, silentRefetch]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -172,31 +271,28 @@ export function SandboxFileExplorer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isCollapsed]);
 
-  const selectedFileName = selectedFilePath?.split('/').pop() || '';
   const isMarkdown = fileType === 'markdown';
-  
-  // Generate breadcrumb from file path (show last 3 parts max, skip root 'home')
-  const allParts = selectedFilePath 
-    ? selectedFilePath.split('/').filter(part => part !== '' && part !== 'home')
-    : [];
-  const hasMoreParts = allParts.length > 3;
-  const breadcrumbParts = hasMoreParts ? allParts.slice(-3) : allParts;
+
+  /** Strip /home/krum/ prefix from a sandbox path for display */
+  const stripKrumPrefix = (p: string) =>
+    p.replace(/^\/?home\/krum\//, '').replace(/^krum\//, '');
 
   return (
-    <div ref={explorerRef} tabIndex={-1} className={cn('relative h-full border rounded-lg bg-card', className)}>
+    <div ref={explorerRef} tabIndex={-1} className={cn('relative h-full bg-background', className)}>
       <div className="absolute inset-0 flex overflow-hidden">
         {/* File Tree Sidebar */}
         <div
           className={cn(
-            'flex flex-col border-r bg-muted/20 transition-all duration-300',
-            isCollapsed ? 'w-10' : 'w-1/5 min-w-[250px]'
+            'flex flex-col border-r border-border shrink-0',
+            isCollapsed ? 'w-10' : ''
           )}
+          style={isCollapsed ? undefined : { width: sidebarWidth }}
         >
           {/* Sidebar Header */}
-          <div className="flex items-center justify-between px-3 py-1 border-b bg-background">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-panel shrink-0">
             {!isCollapsed && (
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Files</span>
+                <span className="text-xs font-bold font-mono text-muted-foreground uppercase tracking-wider">PROJECT FILES</span>
               </div>
             )}
             <div className="flex items-center gap-1">
@@ -218,7 +314,7 @@ export function SandboxFileExplorer({
                     className="h-6 w-6 p-0"
                     title="Refresh file tree"
                   >
-                    <RefreshCw className="w-3 h-3" />
+                    <RefreshCw className={cn("w-3 h-3", isLoadingTree && hasInitialLoadRef.current && "animate-spin")} />
                   </Button>
                 </>
               )}
@@ -234,13 +330,6 @@ export function SandboxFileExplorer({
             </div>
           </div>
           
-          {/* Work Directory Indicator */}
-          {!isCollapsed && workDir && (
-            <div className="px-3 py-1 text-xs text-muted-foreground/70 bg-muted/10 border-b truncate" title={workDir}>
-              📂 {workDir}
-            </div>
-          )}
-
           {/* File Tree Content */}
           {!isCollapsed && (
             <>
@@ -290,47 +379,63 @@ export function SandboxFileExplorer({
           )}
         </div>
 
-        {/* Content Viewer */}
-        <div className="flex flex-col flex-1">
-          {selectedFilePath ? (
-            <>
-              {/* Content Header */}
-              <div className="flex items-center justify-between px-3 py-1 border-b bg-background">
-                <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto">
-                  {hasMoreParts && (
-                    <>
-                      <span className="text-xs text-muted-foreground">...</span>
-                      <ChevronRight className="w-3 h-3 text-muted-foreground shrink-0" />
-                    </>
-                  )}
-                  {breadcrumbParts.map((part, index) => (
-                    <div key={index} className="flex items-center gap-1 shrink-0">
-                      {index > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground" />}
-                      <span 
-                        className={cn(
-                          "text-xs whitespace-nowrap",
-                          index === breadcrumbParts.length - 1 
-                            ? "font-medium" 
-                            : "text-muted-foreground"
-                        )}
-                      >
-                        {part}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleCopyContent}
-                  disabled={!content || isLoadingFile}
-                  className="h-6 w-6 p-0 shrink-0"
-                  title="Copy content"
-                >
-                  <Copy className="w-3 h-3" />
-                </Button>
-              </div>
+        {/* Resize Handle */}
+        {!isCollapsed && (
+          <div
+            onMouseDown={handleResizeStart}
+            className="w-1 shrink-0 cursor-col-resize hover:bg-primary/40 active:bg-primary/60 transition-colors z-10"
+            title="Drag to resize"
+          />
+        )}
 
+        {/* Content Viewer */}
+        <div className="flex flex-col flex-1 min-w-0">
+          {/* File Tab Strip — shown only when tabs are open */}
+          {openTabs.length > 0 && (
+            <div className="flex items-center border-b border-border bg-panel overflow-x-auto shrink-0" style={{ scrollbarWidth: 'none' }}>
+              {openTabs.map((tabPath, index) => {
+                const tabName = tabPath.split('/').pop() || tabPath;
+                const isActive = activeTabPath === tabPath;
+                const isDragOver = dragOverIndex === index;
+                return (
+                  <div
+                    key={tabPath}
+                    draggable
+                    title={stripKrumPrefix(tabPath)}
+                    onDragStart={() => handleDragStart(index)}
+                    onDragOver={(e) => handleDragOver(e, index)}
+                    onDrop={(e) => handleDrop(e, index)}
+                    onDragEnd={handleDragEnd}
+                    onClick={() => handleTabClick(tabPath)}
+                    className={cn(
+                      'group flex items-center gap-2 px-3 py-2 border-r border-t-2 min-w-[120px] max-w-[200px] cursor-pointer transition-colors shrink-0 select-none',
+                      isActive
+                        ? 'border-t-primary border-r-border bg-card text-foreground'
+                        : 'border-t-transparent border-r-border hover:bg-panel text-muted-foreground hover:text-foreground',
+                      isDragOver && 'border-l-2 border-l-primary'
+                    )}
+                  >
+                    <TabFileIcon fileName={tabName} />
+                    <span className="text-xs font-mono truncate flex-1">{tabName}</span>
+                    {/* X close button on all tabs — always visible on active, hover-visible on inactive */}
+                    <button
+                      onClick={(e) => handleCloseTab(tabPath, e)}
+                      className={cn(
+                        'shrink-0 ml-auto w-4 h-4 flex items-center justify-center rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-opacity',
+                        isActive ? 'opacity-60 hover:opacity-100' : 'opacity-0 group-hover:opacity-60 hover:opacity-100'
+                      )}
+                      aria-label={`Close ${tabName}`}
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {displayPath ? (
+            <>
               {/* Content Area */}
               <div className="flex-1 overflow-hidden">
                 <div className="h-full max-h-full overflow-y-auto">
@@ -344,7 +449,7 @@ export function SandboxFileExplorer({
                   ) : fileError ? (
                     <div className="flex items-center justify-center h-full">
                       <div className="text-center max-w-md px-4">
-                        <div className="text-4xl mb-3">⚠️</div>
+                        <AlertTriangle className="w-8 h-8 mx-auto mb-3 text-muted-foreground opacity-60" />
                         <p className="text-sm font-medium mb-2">Failed to load file</p>
                         <p className="text-xs text-muted-foreground">{fileError}</p>
                       </div>
@@ -352,7 +457,7 @@ export function SandboxFileExplorer({
                   ) : fileType === 'binary' ? (
                     <div className="flex items-center justify-center h-full">
                       <div className="text-center">
-                        <div className="text-4xl mb-3">📦</div>
+                        <Package className="w-8 h-8 mx-auto mb-3 text-muted-foreground opacity-60" />
                         <p className="text-sm font-medium">Binary file</p>
                         <p className="text-xs text-muted-foreground mt-1">
                           This file cannot be displayed
@@ -367,10 +472,10 @@ export function SandboxFileExplorer({
                         </div>
                       ) : (
                         <CodeViewer
-                          key={selectedFilePath} // Force remount on file change
+                          key={displayPath} // Force remount on file change
                           content={content || ''}
                           language="typescript"
-                          fileName={selectedFilePath || 'untitled'}
+                          fileName={displayPath || 'untitled'}
                           className="h-full"
                           showLineNumbers={true}
                           wordWrap="on"
@@ -385,9 +490,9 @@ export function SandboxFileExplorer({
 
               {/* Content Footer */}
               {content && !isLoadingFile && (
-                <div className="flex items-center justify-between text-xs text-muted-foreground p-2 border-t bg-muted/20">
+                <div className="flex items-center justify-between text-xs text-muted-foreground p-2 border-t border-border bg-panel font-mono shrink-0">
                   <span>{content.split('\n').length} lines</span>
-                  <span>{content.length} characters</span>
+                  <span>{content.length} chars</span>
                 </div>
               )}
             </>
@@ -396,7 +501,7 @@ export function SandboxFileExplorer({
               <div className="text-center">
                 <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
                 <p className="text-sm font-medium">Select a file to view</p>
-                <p className="text-xs mt-1 opacity-70">
+                <p className="text-xs mt-1 opacity-70 font-mono">
                   Choose a file from the sidebar
                 </p>
               </div>

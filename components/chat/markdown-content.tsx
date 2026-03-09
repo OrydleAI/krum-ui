@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { isValidElement } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -14,7 +14,7 @@ interface MarkdownContentProps {
 export const MarkdownContent = React.memo<MarkdownContentProps>(
   ({ content, className = "" }) => {
     return (
-      <div className={`prose prose-sm max-w-full min-w-0 dark:prose-invert ${className}`}>
+      <div className={`max-w-full min-w-0 text-xs leading-relaxed ${className}`}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
@@ -25,7 +25,7 @@ export const MarkdownContent = React.memo<MarkdownContentProps>(
                   style={oneDark as any}
                   language={match[1]}
                   PreTag="div"
-                  className="rounded-lg text-sm max-w-full overflow-x-auto"
+                  className="rounded-sm text-xs max-w-full overflow-x-auto"
                   customStyle={{
                     margin: 0,
                     maxWidth: "100%",
@@ -34,13 +34,13 @@ export const MarkdownContent = React.memo<MarkdownContentProps>(
                   {String(children).replace(/\n$/, "")}
                 </SyntaxHighlighter>
               ) : (
-                <code className="bg-muted px-1.5 py-1 rounded text-sm font-mono border break-words" {...props}>
+                <code className="bg-muted px-1 py-0.5 rounded-sm text-xs font-mono border break-words" {...props}>
                   {children}
                 </code>
               );
             },
             pre({ children }: any) {
-              return <div className="my-4 max-w-full overflow-x-auto">{children}</div>;
+              return <div className="my-1.5 max-w-full overflow-x-auto">{children}</div>;
             },
             a({ href, children }: any) {
               return (
@@ -56,58 +56,67 @@ export const MarkdownContent = React.memo<MarkdownContentProps>(
             },
             blockquote({ children }: any) {
               return (
-                <blockquote className="border-l-4 border-primary pl-4 py-2 bg-muted/50 rounded-r-md italic my-4">
+                <blockquote className="border-l-2 border-primary pl-3 py-0.5 bg-muted/50 italic my-1">
                   {children}
                 </blockquote>
               );
             },
             ul({ children }: any) {
-              return <ul className="list-disc pl-6 my-4 space-y-2">{children}</ul>;
+              return <ul className="list-disc pl-4 my-1">{children}</ul>;
             },
             ol({ children }: any) {
-              return <ol className="list-decimal pl-6 my-4 space-y-2">{children}</ol>;
+              return <ol className="list-decimal pl-4 my-1">{children}</ol>;
+            },
+            li({ children }: any) {
+              return <li style={{ margin: "0 0 3px 0", lineHeight: "1.5" }}>{children}</li>;
             },
             table({ children }: any) {
               return (
-                <div className="overflow-x-auto my-6 border border-border rounded-md">
-                  <table className="w-full border-collapse text-sm">{children}</table>
+                <div className="overflow-x-auto my-1.5 border border-border">
+                  <table className="w-full border-collapse text-xs">{children}</table>
                 </div>
               );
             },
             th({ children }: any) {
               return (
-                <th className="bg-muted font-semibold text-left px-4 py-3 border-b border-r border-border last:border-r-0">
+                <th className="bg-muted font-semibold text-left px-2.5 py-1 border-b border-r border-border last:border-r-0">
                   {children}
                 </th>
               );
             },
             td({ children }: any) {
               return (
-                <td className="px-4 py-3 border-b border-r border-border last:border-r-0">
+                <td className="px-2.5 py-1 border-b border-r border-border last:border-r-0">
                   {children}
                 </td>
               );
             },
             h1({ children }: any) {
-              return <h1 className="text-3xl font-bold mt-8 mb-4 first:mt-0">{children}</h1>;
+              return <h1 className="text-sm font-bold mt-2.5 mb-0.5 first:mt-0">{children}</h1>;
             },
             h2({ children }: any) {
-              return <h2 className="text-2xl font-semibold mt-6 mb-3 first:mt-0">{children}</h2>;
+              return <h2 className="text-sm font-semibold mt-2 mb-0.5 first:mt-0">{children}</h2>;
             },
             h3({ children }: any) {
-              return <h3 className="text-xl font-semibold mt-5 mb-3 first:mt-0">{children}</h3>;
+              return <h3 className="text-xs font-semibold mt-1.5 mb-0.5 first:mt-0">{children}</h3>;
             },
             h4({ children }: any) {
-              return <h4 className="text-lg font-semibold mt-4 mb-2 first:mt-0">{children}</h4>;
+              return <h4 className="text-xs font-semibold mt-1 mb-0 first:mt-0">{children}</h4>;
             },
             h5({ children }: any) {
-              return <h5 className="text-base font-semibold mt-4 mb-2 first:mt-0">{children}</h5>;
+              return <h5 className="text-xs font-semibold mt-1 mb-0 first:mt-0">{children}</h5>;
             },
             h6({ children }: any) {
-              return <h6 className="text-sm font-semibold mt-3 mb-2 first:mt-0">{children}</h6>;
+              return <h6 className="text-xs font-semibold mt-1 mb-0 first:mt-0">{children}</h6>;
             },
             p({ children }: any) {
-              return <p className="mb-4 leading-relaxed last:mb-0">{children}</p>;
+              // Suppress empty paragraphs — blank lines in LLM output become
+              // empty <p> tags that have height due to line-height alone.
+              const hasContent = React.Children.toArray(children).some(
+                (child) => (typeof child === "string" ? child.trim().length > 0 : isValidElement(child)),
+              );
+              if (!hasContent) return null;
+              return <p className="mt-0 mb-1.5 leading-relaxed last:mb-0">{children}</p>;
             },
           }}
         >

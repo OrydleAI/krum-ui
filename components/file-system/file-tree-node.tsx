@@ -6,7 +6,7 @@
  * Uses hybrid on-demand loading: fetches children when folder is expanded
  */
 
-import { useState, useEffect } from 'react';
+import { useState, memo } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
 import { isHeavyDirectory } from '@/lib/constants/file-tree';
@@ -32,17 +32,15 @@ interface FileTreeNodeProps {
   onFileSelect?: (node: FileNode) => void;
   isSelected?: boolean;
   isLast?: boolean;
-  parentPath?: boolean[];
 }
 
-export function FileTreeNode({
+export const FileTreeNode = memo(function FileTreeNode({
   node,
   sandboxId,
   depth,
   onFileSelect,
   isSelected = false,
   isLast = false,
-  parentPath = [],
 }: FileTreeNodeProps) {
   const [isLoading, setIsLoading] = useState(false);
   
@@ -158,81 +156,73 @@ export function FileTreeNode({
   const iconName = isFolder ? getFolderIcon(isExpanded) : getFileIcon(node.name);
   const IconComponent = iconComponents[iconName] || File;
 
+  // Get icon color based on file type
+  const getIconColor = () => {
+    if (isFolder) return isCurrentlySelected ? "text-primary" : "text-muted-foreground";
+    const ext = node.name.split('.').pop()?.toLowerCase();
+    if (!ext) return "text-muted-foreground";
+    if (['ts', 'tsx', 'js', 'jsx'].includes(ext)) return "text-yellow-500";
+    if (['json', 'yaml', 'yml', 'toml'].includes(ext)) return "text-blue-400";
+    if (['md', 'txt'].includes(ext)) return "text-gray-400";
+    return "text-muted-foreground";
+  };
+
   return (
     <div className="select-none">
-      {/* Node row */}
+      {/* Node row — no depth-based paddingLeft; position comes from nested container structure */}
       <div
         className={cn(
-          'flex items-center gap-1 px-0 py-0.5 cursor-pointer hover:bg-accent/50 transition-colors relative',
-          isCurrentlySelected && 'bg-accent',
-          'group'
+          'flex items-center gap-1 py-0.5 cursor-pointer transition-colors font-mono text-xs group',
+          // File selected: blue left accent (pl-[6px] compensates for the 2px border-l)
+          isCurrentlySelected && !isFolder && 'bg-primary/5 border-l-2 border-primary text-primary pl-[6px] pr-2',
+          // Folder selected: subtle bg
+          isCurrentlySelected && isFolder && 'bg-primary/10 border border-primary/20 text-white rounded-sm px-2',
+          // Default
+          !isCurrentlySelected && 'hover:bg-panel text-muted-foreground hover:text-white rounded-sm px-2',
         )}
         onClick={handleClick}
         role="treeitem"
         aria-expanded={isFolder ? isExpanded : undefined}
         aria-selected={isCurrentlySelected}
       >
-        {/* Hierarchy lines */}
-        <div className="flex items-center h-full absolute left-0" style={{ width: `${depth * 16}px` }}>
-          {parentPath.map((shouldDraw, index) => (
-            <div
-              key={index}
-              className="h-full"
-              style={{ 
-                width: '16px',
-                borderLeft: shouldDraw ? '1px solid var(--border)' : 'none',
-                marginLeft: index === 0 ? '8px' : '0'
-              }}
-            />
-          ))}
-        </div>
-
-        <div className="flex items-center gap-1 relative" style={{ marginLeft: `${depth * 16}px` }}>
-          {/* Expand/collapse chevron for folders */}
-          {isFolder && (
-            <button
-              onClick={handleToggle}
-              className={cn(
-                'flex items-center justify-center w-4 h-4 hover:bg-accent rounded transition-transform shrink-0',
-                !hasChildren && 'invisible'
-              )}
-              aria-label={isExpanded ? 'Collapse folder' : 'Expand folder'}
-            >
-              {isLoading ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : isExpanded ? (
-                <ChevronDown className="w-3 h-3" />
-              ) : (
-                <ChevronRight className="w-3 h-3" />
-              )}
-            </button>
-          )}
-
-          {/* Spacer for files (no chevron) */}
-          {!isFolder && <div className="w-4 shrink-0" />}
-
-          {/* Icon */}
-          <IconComponent className={cn(
-            "w-4 h-4 shrink-0",
-            isFolder ? "text-blue-400" : "text-muted-foreground"
-          )} />
-
-          {/* Name */}
-          <span
+        {/* Expand/collapse chevron for folders */}
+        {isFolder && (
+          <button
+            onClick={handleToggle}
             className={cn(
-              'text-sm truncate',
-              isCurrentlySelected && 'font-medium'
+              'flex items-center justify-center w-3.5 h-3.5 shrink-0',
+              !hasChildren && 'invisible'
             )}
-            title={node.name}
+            aria-label={isExpanded ? 'Collapse folder' : 'Expand folder'}
           >
-            {node.name}
-          </span>
-        </div>
+            {isLoading ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : isExpanded ? (
+              <ChevronDown className="w-3 h-3" />
+            ) : (
+              <ChevronRight className="w-3 h-3" />
+            )}
+          </button>
+        )}
+
+        {/* Spacer for files (no chevron) */}
+        {!isFolder && <div className="w-3.5 shrink-0" />}
+
+        {/* Icon */}
+        <IconComponent className={cn("w-3.5 h-3.5 shrink-0", getIconColor())} />
+
+        {/* Name */}
+        <span className="truncate flex-1" title={node.name}>
+          {node.name}
+        </span>
       </div>
 
-      {/* Render children recursively */}
+      {/* Children — always show border-l (including topmost folder); fixed ml, not depth-based */}
       {isFolder && isExpanded && hasChildren && (
-        <div role="group">
+        <div
+          role="group"
+          className="border-l border-border ml-4"
+        >
           {node.children?.map((child, index) => (
             <FileTreeNode
               key={child.path}
@@ -242,14 +232,13 @@ export function FileTreeNode({
               onFileSelect={onFileSelect}
               isSelected={selectedFilePath === child.path}
               isLast={index === node.children!.length - 1}
-              parentPath={[...parentPath, !isLast]}
             />
           ))}
         </div>
       )}
     </div>
   );
-}
+});
 
 /**
  * FileTreeSkeleton

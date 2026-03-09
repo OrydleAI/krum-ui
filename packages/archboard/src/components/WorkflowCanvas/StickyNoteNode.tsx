@@ -139,7 +139,7 @@ const StickyNoteNode = memo(function StickyNoteNode({
   return (
     <div
       ref={nodeRef}
-      className={`relative rounded-lg shadow-md cursor-pointer transition-all duration-200 z-10 ${selected ? 'ring-2 ring-workflow-accent ring-opacity-50' : ''}`}
+      className={`relative shadow-md cursor-pointer transition-all duration-200 z-10 ${selected ? 'ring-2 ring-workflow-accent ring-opacity-50' : ''}`}
       style={{
         width: `${width}px`,
         height: `${height}px`,

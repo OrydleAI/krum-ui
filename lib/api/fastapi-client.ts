@@ -346,6 +346,25 @@ export type {
   CreateSandboxRequest,
 };
 
+// =============================================================================
+// Full File Tree types (single-shot find)
+// =============================================================================
+
+export interface FileTreeEntry {
+  name: string;
+  path: string;           // absolute path in sandbox
+  type: 'file' | 'folder';
+  size?: number | null;
+  modified?: number | null; // Unix epoch float
+}
+
+export interface FullFileTreeResponse {
+  work_dir: string;
+  entries: FileTreeEntry[];
+  file_count: number;
+  folder_count: number;
+}
+
 export const sandboxApi = {
   // Lookup by Daytona sandbox ID (for backward compatibility with frontend routes)
   lookupBySandboxId: (sandboxId: string) =>
@@ -386,6 +405,11 @@ export const sandboxApi = {
   // Preview
   getPreviewLink: (projectId: number, port: number) =>
     fastapiGet<PreviewLinkResponse>(`/sandboxes/${projectId}/preview/${port}`),
+
+  // Full file tree (single-shot find via tools endpoint)
+  fullFileTree: (projectId: number) =>
+    fastapi<FullFileTreeResponse>(`/tools/${projectId}/files/tree/full`, { skipAuth: true })
+      .then((r) => r.data),
 };
 
 // =============================================================================

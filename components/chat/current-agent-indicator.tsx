@@ -29,29 +29,29 @@ const agentConfig: Record<AgentName, {
   supervisor: {
     name: "Supervisor",
     icon: Brain,
-    color: "text-purple-600",
-    bgColor: "bg-purple-100",
+    color: "text-purple-400",
+    bgColor: "bg-purple-950/30",
     description: "Coordinating workflow"
   },
   pm: {
     name: "Product Manager",
     icon: ListChecks,
-    color: "text-green-600",
-    bgColor: "bg-green-100",
+    color: "text-green-400",
+    bgColor: "bg-green-950/30",
     description: "Gathering requirements"
   },
   architect: {
     name: "Architect",
     icon: Code2,
-    color: "text-indigo-600",
-    bgColor: "bg-indigo-100",
+    color: "text-indigo-400",
+    bgColor: "bg-indigo-950/30",
     description: "Designing system architecture"
   },
   engineer: {
     name: "Engineer",
     icon: Wrench,
-    color: "text-violet-600",
-    bgColor: "bg-violet-100",
+    color: "text-violet-400",
+    bgColor: "bg-violet-950/30",
     description: "Planning implementation"
   },
   diagram: {
@@ -128,13 +128,13 @@ export function CurrentAgentIndicator({
         exit={{ opacity: 0, y: 10 }}
         transition={{ duration: 0.2 }}
         className={cn(
-          "flex items-center gap-3 p-3 rounded-lg border border-border bg-card/50",
+          "flex items-center gap-2.5 p-2.5 rounded-sm border border-border bg-card/50",
           className
         )}
       >
         {/* Agent Icon */}
-        <div className={cn("p-2 rounded-full", agent?.bgColor)}>
-          <Icon className={cn("h-4 w-4", agent?.color)} />
+        <div className={cn("p-1.5 rounded-sm", agent?.bgColor)}>
+          <Icon className={cn("h-3.5 w-3.5", agent?.color)} />
         </div>
 
         {/* Agent Info */}
