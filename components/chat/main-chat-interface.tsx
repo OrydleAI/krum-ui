@@ -1,12 +1,33 @@
 "use client"
 
 import React, { useState, useRef, useEffect, useCallback, useMemo, FormEvent } from "react"
-import { PanelLeftClose, PanelLeftOpen, History, Plus } from "lucide-react"
-import { ChatHeader } from "./ChatHeader"
+import {
+  Plus,
+  ChevronDown,
+  User,
+  Settings,
+  LogOut,
+  FolderOpen,
+  AlertTriangle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  History,
+  Terminal,
+} from "lucide-react"
+import dynamic from "next/dynamic"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ChatMessageArea } from "./ChatMessageArea"
 import { ChatInputBar } from "./ChatInputBar"
-import { ChatRightPanel } from "./ChatRightPanel"
 import { ChatConnectionError, ChatOfflineBanner } from "./ChatErrorBanner"
+import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
+import { PreviewTab } from "./preview-tab"
 import { useProjectStore, useUIStore } from "@/lib/stores/app-store"
 import { useFileSystemStore } from "@/lib/stores/file-system-store"
 import { useTerminalStore } from "@/lib/stores/terminal-store"
@@ -18,12 +39,26 @@ import { useAgentState } from "@/hooks/use-agent-state"
 import { useProjects } from "@/hooks/use-projects"
 import { useProjectThreads } from "@/hooks/use-project-threads"
 import { useSession, signOut } from "next-auth/react"
+import { formatDistanceToNow } from "date-fns"
 import type { Project, ProjectThread } from "@/lib/types/database"
 import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync"
 import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message"
+import { cn } from "@/lib/utils"
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable"
 import { TerminalPanel } from "@/components/terminal/terminal-panel"
 import { createTerminalSession } from "@/lib/actions/terminals"
+
+const LazyArchTab = dynamic(
+  () => import("./arch-tab").then((mod) => mod.ArchTab),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+        Loading Arch tab...
+      </div>
+    ),
+  }
+)
 
 interface ChatInterfaceProps {
   threadId: string | null
@@ -204,7 +239,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
 
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInput(e.target.value)
-    // Auto-grow
     e.target.style.height = "auto"
     e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`
   }, [])
@@ -215,7 +249,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     if (!text || isLoading) return
     sendMessage(text)
     setInput("")
-    // Reset textarea heights
     if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = "auto"
     if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = "auto"
   }, [input, isLoading, sendMessage, isRuntimeDisabled, threadId])
@@ -240,6 +273,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   const toggleChatPanel = useCallback(() => setIsChatPanelCollapsed(!isChatPanelCollapsed), [isChatPanelCollapsed, setIsChatPanelCollapsed])
   const toggleThreadHistory = useCallback(() => setIsThreadHistoryOpen((prev) => !prev), [])
   const handleSelectSubAgent = useCallback((s: SubAgent) => setSelectedSubAgent(s), [setSelectedSubAgent])
+  const handleProjectSelect = useCallback((projectId: number) => router.push(`/chat?projectId=${projectId}`), [router])
+  const handleNewProject = useCallback(() => router.push("/"), [router])
 
   /* ── File operation sync ─────────────────────────────────────── */
 
@@ -288,7 +323,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizingChatRef.current) return
-      // Dragging LEFT edge: moving left = wider panel
       const delta = resizeChatStartX.current - e.clientX
       const newWidth = Math.min(450, Math.max(240, resizeChatStartWidth.current + delta))
       setChatPanelWidth(newWidth)
@@ -325,20 +359,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   }, [currentProject?.id, addTerminalTab])
 
   const handleToggleTerminal = useCallback(async () => {
-    if (terminalIsOpen) {
-      setTerminalOpen(false)
-      return
-    }
-    // Open the panel
+    if (terminalIsOpen) { setTerminalOpen(false); return }
     setTerminalOpen(true)
-    // Auto-create the first terminal if none exist
     if (Object.keys(terminalTabs).length === 0 && currentProject?.id) {
       const result = await createTerminalSession(currentProject.id)
-      if (result.success) {
-        addTerminalTab(result.session)
-      } else {
-        toast.error("Failed to create terminal", { description: result.error })
-      }
+      if (result.success) { addTerminalTab(result.session) }
+      else { toast.error("Failed to create terminal", { description: result.error }) }
     }
   }, [terminalIsOpen, terminalTabs, currentProject?.id, addTerminalTab, setTerminalOpen])
 
@@ -357,38 +383,208 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
 
   return (
     <div className="h-full flex flex-col">
-      <ChatHeader
-        currentProject={currentProject} currentThread={currentThread}
-        projects={projects} threads={threads} session={session}
-        isChatPanelCollapsed={isChatPanelCollapsed} isRuntimeDisabled={isRuntimeDisabled}
-        terminalIsOpen={terminalIsOpen}
-        onToggleChatPanel={toggleChatPanel}
-        onToggleTerminal={handleToggleTerminal}
-        onProjectSelect={(pid) => router.push(`/chat?projectId=${pid}`)}
-        onThreadSelect={handleThreadSelect} onNewThread={handleNewThread}
-        onNewProject={() => router.push("/")} onSignOut={() => signOut()}
-        onLogoClick={() => router.push("/")}
-      />
+
+      {/* ── Navbar: Logo | Files/Arch/Preview tabs | User menu ─────── */}
+      <div className="border-b border-border bg-card h-12 px-3 grid grid-cols-[1fr_auto_1fr] items-center shrink-0">
+
+        {/* Left — Logo + project selector */}
+        <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+          <Button
+            variant="ghost"
+            onClick={() => router.push("/")}
+            className="flex items-center gap-2 h-8 px-2 text-sm font-semibold hover:bg-muted/40 shrink-0"
+          >
+            <div className="w-7 h-7 bg-primary rounded-sm flex items-center justify-center text-primary-foreground font-bold text-sm">
+              K
+            </div>
+            Krum
+          </Button>
+
+          {/* Project Selector */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="h-8 px-2 text-sm gap-1 font-medium max-w-52 min-w-0 overflow-hidden">
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{currentProject?.name || "Select Project"}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" sideOffset={0} className="w-60 rounded-none">
+              {projects.map((project) => (
+                <DropdownMenuItem
+                  key={project.id}
+                  onClick={() => handleProjectSelect(project.id)}
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium truncate">{project.name}</div>
+                    {project.project_threads?.[0]?.last_message_at && (
+                      <div className="text-xs text-muted-foreground">
+                        {formatDistanceToNow(new Date(project.project_threads[0].last_message_at), { addSuffix: true })}
+                      </div>
+                    )}
+                  </div>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleNewProject} className="text-sm">
+                <Plus className="mr-2 h-3.5 w-3.5" />
+                New Project
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        {/* Center — Tab strip: Files / Arch / Preview (always centered) */}
+        <nav className="flex h-full items-center gap-6">
+          {(["files", "arch", "preview"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={cn(
+                "relative h-12 flex items-center font-medium text-xs uppercase tracking-wide border-b-2 px-1 transition-colors whitespace-nowrap",
+                activeTab === tab
+                  ? "text-foreground border-primary"
+                  : "text-muted-foreground hover:text-foreground border-transparent hover:border-border"
+              )}
+            >
+              {tab === "files" ? "Files" : tab === "arch" ? "Architecture" : "Preview"}
+            </button>
+          ))}
+        </nav>
+
+        {/* Right — Terminal toggle + User menu */}
+        <div className="flex items-center justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleToggleTerminal}
+            title={terminalIsOpen ? "Close terminal" : "Open terminal"}
+            className={cn("h-8 w-8", terminalIsOpen && "text-primary")}
+          >
+            <Terminal className="h-4 w-4" />
+          </Button>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="h-8 w-8 p-0 rounded-sm">
+                <div className="h-7 w-7 rounded-sm bg-muted flex items-center justify-center">
+                  <User className="h-4 w-4 text-muted-foreground" />
+                </div>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem className="flex-col items-start text-sm">
+                <div className="font-medium">{session?.user?.name}</div>
+                <div className="text-xs text-muted-foreground">{session?.user?.email}</div>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-sm">
+                <Settings className="mr-2 h-4 w-4" />
+                Settings
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => signOut()} className="text-sm">
+                <LogOut className="mr-2 h-4 w-4" />
+                Sign Out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
 
       <ResizablePanelGroup direction="vertical" className="flex-1 min-h-0">
         <ResizablePanel defaultSize={terminalIsOpen ? 65 : 100} minSize={30}>
+
+          {/* Main content row */}
           <div ref={containerRef} className="h-full flex overflow-hidden relative">
 
-            {/* LEFT — Files / Tabs panel (ChatRightPanel takes flex-1) */}
-            <ChatRightPanel
-              activeTab={activeTab} setActiveTab={setActiveTab}
-              isRuntimeDisabled={isRuntimeDisabled}
-              sandboxId={currentProject?.sandbox_id} projectId={currentProject?.id}
-            />
+            {/* CENTER — Tab content (flex-1) */}
+            <div className="flex-1 flex overflow-hidden min-w-0">
+
+              {/* Tab panels */}
+              <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+
+                {/* Files tab — always mounted, hidden when inactive (preserves state) */}
+                <div className={cn("flex h-full min-h-0 flex-col", activeTab !== "files" && "hidden")}>
+                  {isRuntimeDisabled && (
+                    <div className="m-2 rounded-sm border border-amber-600/30 bg-amber-950/10 px-3 py-2 text-xs text-amber-400">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Sandbox-dependent features are disabled in this environment.</span>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex-1 overflow-hidden min-h-0">
+                    {isRuntimeDisabled ? (
+                      <div className="flex items-center justify-center h-full">
+                        <div className="text-center space-y-2 max-w-sm">
+                          <FolderOpen className="h-12 w-12 mx-auto text-muted-foreground/50" />
+                          <p className="text-sm text-muted-foreground">
+                            Files view is disabled because sandbox runtime is turned off.
+                          </p>
+                        </div>
+                      </div>
+                    ) : currentProject?.sandbox_id ? (
+                      <SandboxFileExplorer
+                        sandboxId={currentProject.sandbox_id}
+                        className="h-full"
+                      />
+                    ) : (
+                      <div className="flex items-center justify-center h-full">
+                        <div className="text-center space-y-2">
+                          <FolderOpen className="h-12 w-12 mx-auto text-muted-foreground/50" />
+                          <p className="text-sm text-muted-foreground">No sandbox connected to this project</p>
+                          <p className="text-xs text-muted-foreground/70">
+                            Create a Daytona sandbox for this project to view files
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Preview tab — always mounted, hidden when inactive */}
+                <div className={cn("flex h-full min-h-0 flex-col", activeTab !== "preview" && "hidden")}>
+                  {isRuntimeDisabled && (
+                    <div className="m-2 rounded-sm border border-amber-600/30 bg-amber-950/10 px-3 py-2 text-xs text-amber-400">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Sandbox-dependent features are disabled in this environment.</span>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex-1 overflow-hidden min-h-0">
+                    {isRuntimeDisabled ? (
+                      <div className="flex items-center justify-center h-full">
+                        <div className="text-center space-y-2 max-w-sm">
+                          <p className="text-sm text-muted-foreground">
+                            Preview is unavailable while sandbox runtime is disabled.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <PreviewTab sandboxId={currentProject?.sandbox_id} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Arch tab — conditionally mounted (heavy) */}
+                {activeTab === "arch" && (
+                  <div className="flex-1 overflow-hidden min-h-0 h-full">
+                    <LazyArchTab projectId={currentProject?.id ?? null} />
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Floating input bar — shown at bottom-center when chat panel is collapsed */}
             {isChatPanelCollapsed && !isLoadingThreadState && (
               <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1300] flex items-end gap-2 bg-card border border-border rounded-2xl shadow-[0_0_15px_rgba(255,255,255,0.05)] px-3 py-2 min-w-[480px] max-w-[640px] focus-within:border-primary transition-colors">
-                {/* Krum mark */}
                 <div className="flex items-center justify-center w-5 h-5 rounded-sm bg-primary shrink-0 mb-0.5">
                   <span className="text-[10px] font-bold text-white font-mono leading-none">K</span>
                 </div>
-
                 <textarea
                   ref={floatingTextareaRef}
                   rows={1}
@@ -402,17 +598,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                     }
                   }}
                   placeholder={
-                    !threadId
-                      ? "Select a thread first..."
-                      : isLoading
-                        ? "Agent is responding..."
-                        : "Ask Krum..."
+                    !threadId ? "Select a thread first..." : isLoading ? "Agent is responding..." : "Ask Krum..."
                   }
                   disabled={isLoading || isRuntimeDisabled || !threadId}
                   className="flex-1 bg-transparent font-mono text-[13px] text-foreground caret-primary placeholder:text-muted-foreground outline-none border-none resize-none overflow-hidden leading-5 py-0.5"
                   style={{ maxHeight: "200px", overflowY: "auto" }}
                 />
-
                 {input.trim() ? (
                   <button
                     type="button"
@@ -437,18 +628,23 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
               </div>
             )}
 
-            {/* RIGHT — Chat panel (collapsible, resizable from left edge) */}
+            {/* Drag handle — between center panel and right chat panel */}
             {!isChatPanelCollapsed && (
               <div
-                className="flex flex-col border-l border-border overflow-hidden shrink-0 relative"
+                onMouseDown={handleResizeChatStart}
+                className="w-1 shrink-0 cursor-col-resize bg-border hover:bg-primary/40 active:bg-primary/60 transition-colors"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize chat panel"
+              />
+            )}
+
+            {/* RIGHT — Chat panel (collapsible, resizable) */}
+            {!isChatPanelCollapsed && (
+              <div
+                className="flex flex-col overflow-hidden shrink-0"
                 style={{ width: chatPanelWidth }}
               >
-                {/* Drag handle on left edge */}
-                <div
-                  className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-primary/30 z-10 transition-colors"
-                  onMouseDown={handleResizeChatStart}
-                />
-
                 {/* Thread heading bar */}
                 <div className="flex items-center gap-1 px-2 h-10 border-b border-border shrink-0">
                   <button
@@ -474,7 +670,10 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   <button
                     type="button"
                     onClick={toggleThreadHistory}
-                    className="flex items-center justify-center h-7 w-7 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                    className={cn(
+                      "flex items-center justify-center h-7 w-7 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors shrink-0",
+                      isThreadHistoryOpen && "bg-muted text-foreground"
+                    )}
                     title="Thread history"
                   >
                     <History className="h-4 w-4" />
@@ -483,18 +682,37 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
 
                 {/* Thread history dropdown */}
                 {isThreadHistoryOpen && (
-                  <div className="absolute top-10 left-0 right-0 z-50 bg-card border border-border shadow-lg max-h-64 overflow-y-auto">
+                  <div className="absolute top-[88px] right-0 z-50 bg-card border border-border shadow-lg max-h-64 overflow-y-auto"
+                    style={{ width: chatPanelWidth }}
+                  >
                     {threads.length === 0 ? (
-                      <div className="px-3 py-4 text-sm text-muted-foreground text-center">No threads yet</div>
+                      <div className="px-3 py-4 text-xs text-muted-foreground text-center">No threads yet</div>
                     ) : (
                       threads.map((t) => (
                         <button
                           key={t.langgraph_thread_id}
                           type="button"
                           onClick={() => handleThreadSelect(t.langgraph_thread_id)}
-                          className={`w-full text-left px-3 py-2 text-sm hover:bg-muted/60 transition-colors ${t.langgraph_thread_id === threadId ? "bg-muted/40 text-foreground font-medium" : "text-muted-foreground"}`}
+                          className={cn(
+                            "w-full text-left px-3 py-2 text-sm flex items-center justify-between gap-2 hover:bg-muted/60 transition-colors",
+                            t.langgraph_thread_id === threadId && "bg-primary/10 text-primary"
+                          )}
                         >
-                          <div className="truncate">{t.title || t.langgraph_thread_id}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="font-medium truncate text-xs">
+                              {t.title || `Thread ${t.langgraph_thread_id.slice(0, 8)}`}
+                            </div>
+                            {t.last_message_at && (
+                              <div className="text-[10px] text-muted-foreground">
+                                {formatDistanceToNow(new Date(t.last_message_at), { addSuffix: true })}
+                              </div>
+                            )}
+                          </div>
+                          {t.is_latest && (
+                            <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 shrink-0">
+                              Latest
+                            </span>
+                          )}
                         </button>
                       ))
                     )}
@@ -507,18 +725,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   onRetry={handleRetry}
                   isRetrying={isRetrying}
                 />
-
-                {/* Runtime disabled banner */}
-                {isRuntimeDisabled && (
-                  <div className="mx-2 mt-2 rounded-sm border border-amber-600/30 bg-amber-950/10 px-3 py-2 text-xs text-amber-400">
-                    <div className="flex items-center gap-2">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
-                      </svg>
-                      <span>LangGraph runtime disabled. Chat is read-only.</span>
-                    </div>
-                  </div>
-                )}
 
                 <ChatMessageArea
                   processedMessages={processedMessages} messages={messages}
