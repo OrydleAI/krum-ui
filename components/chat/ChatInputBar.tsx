@@ -34,7 +34,7 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
     ref
   ) {
     return (
-      <div className="border-t border-border bg-card">
+      <div className="border-t border-border bg-panel">
         {isStopped && !isLoading && (
           <div className="px-4 py-3 border-b border-border bg-muted/40">
             <div className="flex items-center justify-between gap-3">
@@ -53,7 +53,7 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="flex gap-2 p-4 items-end">
+        <form onSubmit={onSubmit} className="flex gap-2 p-3 items-end">
           {/* Input Field */}
           <div className="flex-1 relative">
             <textarea

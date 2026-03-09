@@ -665,11 +665,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
             {/* RIGHT — Chat panel (collapsible, resizable) */}
             {!isChatPanelCollapsed && (
               <div
-                className="relative flex flex-col overflow-hidden shrink-0 bg-card"
+                className="relative flex flex-col overflow-hidden shrink-0 bg-muted"
                 style={{ width: chatPanelWidth }}
               >
                 {/* Thread heading bar */}
-                <div className="flex items-center gap-1 px-2 h-10 border-b border-border shrink-0">
+                <div className="flex items-center gap-1 px-3 py-2 border-b border-border bg-card/60 shrink-0">
                   <button
                     type="button"
                     onClick={toggleChatPanel}
