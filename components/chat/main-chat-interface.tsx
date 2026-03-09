@@ -1,13 +1,13 @@
 "use client"
 
 import React, { useState, useRef, useEffect, useCallback, useMemo, FormEvent } from "react"
-import { GripVertical } from "lucide-react"
+import { PanelLeftClose, PanelLeftOpen, History, Plus } from "lucide-react"
 import { ChatHeader } from "./ChatHeader"
 import { ChatMessageArea } from "./ChatMessageArea"
 import { ChatInputBar } from "./ChatInputBar"
 import { ChatRightPanel } from "./ChatRightPanel"
 import { ChatConnectionError, ChatOfflineBanner } from "./ChatErrorBanner"
-import { useProjectStore, useUIStore, useAgentStore } from "@/lib/stores/app-store"
+import { useProjectStore, useUIStore } from "@/lib/stores/app-store"
 import { useFileSystemStore } from "@/lib/stores/file-system-store"
 import { useTerminalStore } from "@/lib/stores/terminal-store"
 import type { TodoItem, SubAgent } from "@/lib/types/agent-state"
@@ -23,7 +23,7 @@ import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-s
 import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message"
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable"
 import { TerminalPanel } from "@/components/terminal/terminal-panel"
-import { createTerminalSession, closeTerminalSession } from "@/lib/actions/terminals"
+import { createTerminalSession } from "@/lib/actions/terminals"
 
 interface ChatInterfaceProps {
   threadId: string | null
@@ -77,8 +77,17 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
 
   const [input, setInput] = useState("")
   const [initialDispatchError, setInitialDispatchError] = useState<string | null>(null)
-  const [isDragging, setIsDragging] = useState(false)
-  const [leftPanelWidth, setLeftPanelWidth] = useState(50)
+  const [isThreadHistoryOpen, setIsThreadHistoryOpen] = useState(false)
+
+  // Chat panel resize state (RIGHT panel, min 240 max 450, default 360)
+  const [chatPanelWidth, setChatPanelWidth] = useState(360)
+  const isResizingChatRef = useRef(false)
+  const resizeChatStartX = useRef(0)
+  const resizeChatStartWidth = useRef(0)
+
+  // Textarea refs
+  const floatingTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const sidebarTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   const isRuntimeDisabled = !agentRuntimeEnabled
 
@@ -193,19 +202,43 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     setInitialDispatchError(null)
   }, [checkInitialMessagePersisted, clearInitialDispatchState, markInitialDispatchSent, pendingInitialPayload])
 
-  const handleSubmit = useCallback((e: FormEvent) => {
-    e.preventDefault()
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value)
+    // Auto-grow
+    e.target.style.height = "auto"
+    e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`
+  }, [])
+
+  const handleSend = useCallback(() => {
     if (isRuntimeDisabled || !threadId) return
     const text = input.trim()
     if (!text || isLoading) return
-    sendMessage(text); setInput("")
+    sendMessage(text)
+    setInput("")
+    // Reset textarea heights
+    if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = "auto"
+    if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = "auto"
   }, [input, isLoading, sendMessage, isRuntimeDisabled, threadId])
+
+  const handleSubmit = useCallback((e: FormEvent) => {
+    e.preventDefault()
+    handleSend()
+  }, [handleSend])
 
   const handleStopStream = useCallback(() => { stopStream(); toast.success("Agent Stopped", { description: "Workflow has been paused. Click Resume to continue." }) }, [stopStream])
   const handleResumeWorkflow = useCallback(() => { resumeWorkflow(); toast.success("Resuming Workflow", { description: "Continuing from where we left off..." }) }, [resumeWorkflow])
-  const handleNewThread = useCallback(() => { if (isRuntimeDisabled) return; if (isLoading) stopStream(); onNewThread() }, [isLoading, stopStream, onNewThread, isRuntimeDisabled])
-  const handleThreadSelect = useCallback((id: string) => setThreadId(id), [setThreadId])
+  const handleNewThread = useCallback(() => {
+    if (isRuntimeDisabled) return
+    if (isLoading) stopStream()
+    setIsThreadHistoryOpen(false)
+    onNewThread()
+  }, [isLoading, stopStream, onNewThread, isRuntimeDisabled])
+  const handleThreadSelect = useCallback((id: string) => {
+    setThreadId(id)
+    setIsThreadHistoryOpen(false)
+  }, [setThreadId])
   const toggleChatPanel = useCallback(() => setIsChatPanelCollapsed(!isChatPanelCollapsed), [isChatPanelCollapsed, setIsChatPanelCollapsed])
+  const toggleThreadHistory = useCallback(() => setIsThreadHistoryOpen((prev) => !prev), [])
   const handleSelectSubAgent = useCallback((s: SubAgent) => setSelectedSubAgent(s), [setSelectedSubAgent])
 
   /* ── File operation sync ─────────────────────────────────────── */
@@ -241,20 +274,38 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     previousFilePathsRef.current = curr; previousFileContentsRef.current = new Map(Object.entries(files))
   }, [files, currentProject?.sandbox_id, queueFileOperation, isRuntimeDisabled])
 
-  /* ── Drag divider ────────────────────────────────────────────── */
+  /* ── Chat panel drag-to-resize ───────────────────────────────── */
 
-  const handleMouseDown = (e: React.MouseEvent) => { setIsDragging(true); e.preventDefault() }
+  const handleResizeChatStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    isResizingChatRef.current = true
+    resizeChatStartX.current = e.clientX
+    resizeChatStartWidth.current = chatPanelWidth
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }, [chatPanelWidth])
+
   useEffect(() => {
-    if (!isDragging) return
-    const onMove = (e: MouseEvent) => {
-      if (!containerRef.current) return
-      const rect = containerRef.current.getBoundingClientRect()
-      setLeftPanelWidth(Math.min(Math.max(((e.clientX - rect.left) / rect.width) * 100, 30), 70))
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingChatRef.current) return
+      // Dragging LEFT edge: moving left = wider panel
+      const delta = resizeChatStartX.current - e.clientX
+      const newWidth = Math.min(450, Math.max(240, resizeChatStartWidth.current + delta))
+      setChatPanelWidth(newWidth)
     }
-    const onUp = () => setIsDragging(false)
-    document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp)
-    return () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp) }
-  }, [isDragging])
+    const handleMouseUp = () => {
+      if (!isResizingChatRef.current) return
+      isResizingChatRef.current = false
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+    document.addEventListener("mousemove", handleMouseMove)
+    document.addEventListener("mouseup", handleMouseUp)
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove)
+      document.removeEventListener("mouseup", handleMouseUp)
+    }
+  }, [])
 
   /* ── Terminal ────────────────────────────────────────────────── */
 
@@ -322,57 +373,194 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
       <ResizablePanelGroup direction="vertical" className="flex-1 min-h-0">
         <ResizablePanel defaultSize={terminalIsOpen ? 65 : 100} minSize={30}>
           <div ref={containerRef} className="h-full flex overflow-hidden relative">
-            {!isChatPanelCollapsed && (
-              <>
-                <div className="flex flex-col border-r border-border overflow-hidden" style={{ width: `${leftPanelWidth}%` }}>
-                  <ChatOfflineBanner
-                    isOffline={isOffline}
-                    staleTimeRemaining={staleTimeRemaining}
-                    onRetry={handleRetry}
-                    isRetrying={isRetrying}
-                  />
-                  <ChatMessageArea
-                    processedMessages={processedMessages} messages={messages}
-                    messageExecutionContexts={messageExecutionContexts}
-                    getMessagesMetadata={getMessagesMetadata} todos={todos}
-                    threadId={threadId} isLoadingThreadState={isLoadingThreadState}
-                    chatCurrentAgent={chatCurrentAgent} agentCurrentAgent={agentState.currentAgent}
-                    agentStatus={agentState.agentStatus} statusMessage={agentState.statusMessage}
-                    pendingToolCall={pendingToolCall} agentRuntimeEnabled={agentRuntimeEnabled}
-                    isRuntimeDisabled={isRuntimeDisabled} isLoading={isLoading}
-                    isRetrying={isRetrying} isStopped={isStopped} isWaitingApproval={isWaitingApproval}
-                    chatError={chatError} authError={authError}
-                    pendingCheckpoint={pendingCheckpoint}
-                    onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
-                    selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
-                    onNewThread={handleNewThread} onRetry={handleRetry}
-                    hasPendingInitialForThread={hasPendingInitialForThread}
-                    initialDispatchStatus={initialDispatchStatus}
-                    initialDispatchError={initialDispatchError}
-                    showInitialDispatchLoader={showInitialDispatchLoader}
-                    onRetryInitialDispatch={handleRetryInitialDispatch}
-                    currentProjectName={currentProject?.name}
-                  />
 
-                  <ChatInputBar
-                    input={input} isLoading={isLoading} isRuntimeDisabled={isRuntimeDisabled}
-                    threadId={threadId} isStopped={isStopped}
-                    onInputChange={(e) => setInput(e.target.value)} onSubmit={handleSubmit}
-                    onStopStream={handleStopStream} onResumeWorkflow={handleResumeWorkflow}
-                  />
-                </div>
-
-                <div className="w-1 bg-border hover:bg-primary/20 cursor-col-resize flex items-center justify-center group shrink-0" onMouseDown={handleMouseDown}>
-                  <GripVertical className="h-4 w-4 text-muted-foreground group-hover:text-primary" />
-                </div>
-              </>
-            )}
-
+            {/* LEFT — Files / Tabs panel (ChatRightPanel takes flex-1) */}
             <ChatRightPanel
               activeTab={activeTab} setActiveTab={setActiveTab}
               isRuntimeDisabled={isRuntimeDisabled}
               sandboxId={currentProject?.sandbox_id} projectId={currentProject?.id}
             />
+
+            {/* Floating input bar — shown at bottom-center when chat panel is collapsed */}
+            {isChatPanelCollapsed && !isLoadingThreadState && (
+              <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1300] flex items-end gap-2 bg-card border border-border rounded-2xl shadow-[0_0_15px_rgba(255,255,255,0.05)] px-3 py-2 min-w-[480px] max-w-[640px] focus-within:border-primary transition-colors">
+                {/* Krum mark */}
+                <div className="flex items-center justify-center w-5 h-5 rounded-sm bg-primary shrink-0 mb-0.5">
+                  <span className="text-[10px] font-bold text-white font-mono leading-none">K</span>
+                </div>
+
+                <textarea
+                  ref={floatingTextareaRef}
+                  rows={1}
+                  value={input}
+                  onChange={handleInputChange}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault()
+                      handleSend()
+                      setIsChatPanelCollapsed(false)
+                    }
+                  }}
+                  placeholder={
+                    !threadId
+                      ? "Select a thread first..."
+                      : isLoading
+                        ? "Agent is responding..."
+                        : "Ask Krum..."
+                  }
+                  disabled={isLoading || isRuntimeDisabled || !threadId}
+                  className="flex-1 bg-transparent font-mono text-[13px] text-foreground caret-primary placeholder:text-muted-foreground outline-none border-none resize-none overflow-hidden leading-5 py-0.5"
+                  style={{ maxHeight: "200px", overflowY: "auto" }}
+                />
+
+                {input.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => { handleSend(); setIsChatPanelCollapsed(false) }}
+                    className="flex items-center justify-center w-6 h-6 rounded-sm bg-primary text-primary-foreground hover:bg-primary/90 shrink-0 mb-0.5 transition-colors"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                    </svg>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsChatPanelCollapsed(false)}
+                    className="flex items-center justify-center w-6 h-6 rounded-sm hover:bg-muted/60 text-muted-foreground hover:text-foreground shrink-0 mb-0.5 transition-colors"
+                    title="Open chat panel"
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* RIGHT — Chat panel (collapsible, resizable from left edge) */}
+            {!isChatPanelCollapsed && (
+              <div
+                className="flex flex-col border-l border-border overflow-hidden shrink-0 relative"
+                style={{ width: chatPanelWidth }}
+              >
+                {/* Drag handle on left edge */}
+                <div
+                  className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-primary/30 z-10 transition-colors"
+                  onMouseDown={handleResizeChatStart}
+                />
+
+                {/* Thread heading bar */}
+                <div className="flex items-center gap-1 px-2 h-10 border-b border-border shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleChatPanel}
+                    className="flex items-center justify-center h-7 w-7 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                    title="Collapse chat"
+                  >
+                    <PanelLeftClose className="h-4 w-4" />
+                  </button>
+                  <span className="flex-1 text-sm font-medium truncate text-foreground min-w-0 px-1">
+                    {currentThread?.title || (threadId ? "Thread" : "No thread")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleNewThread}
+                    disabled={isRuntimeDisabled}
+                    className="flex items-center justify-center h-7 w-7 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                    title="New thread"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleThreadHistory}
+                    className="flex items-center justify-center h-7 w-7 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                    title="Thread history"
+                  >
+                    <History className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Thread history dropdown */}
+                {isThreadHistoryOpen && (
+                  <div className="absolute top-10 left-0 right-0 z-50 bg-card border border-border shadow-lg max-h-64 overflow-y-auto">
+                    {threads.length === 0 ? (
+                      <div className="px-3 py-4 text-sm text-muted-foreground text-center">No threads yet</div>
+                    ) : (
+                      threads.map((t) => (
+                        <button
+                          key={t.langgraph_thread_id}
+                          type="button"
+                          onClick={() => handleThreadSelect(t.langgraph_thread_id)}
+                          className={`w-full text-left px-3 py-2 text-sm hover:bg-muted/60 transition-colors ${t.langgraph_thread_id === threadId ? "bg-muted/40 text-foreground font-medium" : "text-muted-foreground"}`}
+                        >
+                          <div className="truncate">{t.title || t.langgraph_thread_id}</div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                <ChatOfflineBanner
+                  isOffline={isOffline}
+                  staleTimeRemaining={staleTimeRemaining}
+                  onRetry={handleRetry}
+                  isRetrying={isRetrying}
+                />
+
+                {/* Runtime disabled banner */}
+                {isRuntimeDisabled && (
+                  <div className="mx-2 mt-2 rounded-sm border border-amber-600/30 bg-amber-950/10 px-3 py-2 text-xs text-amber-400">
+                    <div className="flex items-center gap-2">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+                      </svg>
+                      <span>LangGraph runtime disabled. Chat is read-only.</span>
+                    </div>
+                  </div>
+                )}
+
+                <ChatMessageArea
+                  processedMessages={processedMessages} messages={messages}
+                  messageExecutionContexts={messageExecutionContexts}
+                  getMessagesMetadata={getMessagesMetadata} todos={todos}
+                  threadId={threadId} isLoadingThreadState={isLoadingThreadState}
+                  isCreatingThread={isCreatingThread}
+                  chatCurrentAgent={chatCurrentAgent} agentCurrentAgent={agentState.currentAgent}
+                  agentStatus={agentState.agentStatus} statusMessage={agentState.statusMessage}
+                  pendingToolCall={pendingToolCall} agentRuntimeEnabled={agentRuntimeEnabled}
+                  isRuntimeDisabled={isRuntimeDisabled} isLoading={isLoading}
+                  isRetrying={isRetrying} isStopped={isStopped} isWaitingApproval={isWaitingApproval}
+                  chatError={chatError} authError={authError}
+                  pendingCheckpoint={pendingCheckpoint}
+                  onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
+                  selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
+                  onNewThread={handleNewThread} onRetry={handleRetry}
+                  hasPendingInitialForThread={hasPendingInitialForThread}
+                  initialDispatchStatus={initialDispatchStatus}
+                  initialDispatchError={initialDispatchError}
+                  showInitialDispatchLoader={showInitialDispatchLoader}
+                  onRetryInitialDispatch={handleRetryInitialDispatch}
+                  currentProjectName={currentProject?.name}
+                />
+
+                <ChatInputBar
+                  ref={sidebarTextareaRef}
+                  input={input} isLoading={isLoading} isRuntimeDisabled={isRuntimeDisabled}
+                  threadId={threadId} isStopped={isStopped}
+                  onInputChange={handleInputChange}
+                  onSubmit={handleSubmit}
+                  onStopStream={handleStopStream}
+                  onResumeWorkflow={handleResumeWorkflow}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault()
+                      handleSend()
+                    }
+                  }}
+                />
+              </div>
+            )}
           </div>
         </ResizablePanel>
 

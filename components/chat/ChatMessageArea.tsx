@@ -89,6 +89,9 @@ interface ChatMessageAreaProps {
   showInitialDispatchLoader: boolean
   onRetryInitialDispatch: () => void
 
+  // Thread creation
+  isCreatingThread?: boolean
+
   // Project
   currentProjectName?: string
 }
@@ -216,6 +219,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   initialDispatchError,
   showInitialDispatchLoader,
   onRetryInitialDispatch,
+  isCreatingThread,
   currentProjectName,
 }) {
   /* ── Refs for auto-scroll ─────────────────────────────────────── */
@@ -610,25 +614,35 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
           ) : processedMessages.length === 0 && !isLoading && !isLoadingThreadState ? (
             <div className="text-center text-muted-foreground py-12">
               {!threadId ? (
-                <div>
-                  <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <Plus className="h-6 w-6 text-primary" />
+                isCreatingThread ? (
+                  <div>
+                    <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <div className="animate-spin h-5 w-5 border-2 border-primary border-t-transparent rounded-full" />
+                    </div>
+                    <div className="text-lg font-medium mb-2">Hey, how may I help you?</div>
+                    <div className="text-sm">Setting up your thread...</div>
                   </div>
-                  <div className="text-lg font-medium mb-2">Start Your First Conversation</div>
-                  <div className="text-sm mb-4">
-                    {isRuntimeDisabled
-                      ? "Agent runtime is disabled, so new threads cannot be created in this environment."
-                      : "This project doesn't have any threads yet. Click \"New Thread\" to start your first conversation with Krum AI."}
+                ) : (
+                  <div>
+                    <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Plus className="h-6 w-6 text-primary" />
+                    </div>
+                    <div className="text-lg font-medium mb-2">Start Your First Conversation</div>
+                    <div className="text-sm mb-4">
+                      {isRuntimeDisabled
+                        ? "Agent runtime is disabled, so new threads cannot be created in this environment."
+                        : "This project doesn't have any threads yet. Click \"New Thread\" to start your first conversation with Krum AI."}
+                    </div>
+                    <Button
+                      onClick={onNewThread}
+                      className="mx-auto"
+                      disabled={!currentProjectName || isRuntimeDisabled}
+                    >
+                      <Plus className="h-4 w-4 mr-2" />
+                      {isRuntimeDisabled ? "Thread Creation Disabled" : "Start New Thread"}
+                    </Button>
                   </div>
-                  <Button
-                    onClick={onNewThread}
-                    className="mx-auto"
-                    disabled={!currentProjectName || isRuntimeDisabled}
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    {isRuntimeDisabled ? "Thread Creation Disabled" : "Start New Thread"}
-                  </Button>
-                </div>
+                )
               ) : (
                 <div>
                   <div className="text-lg font-medium mb-2">Welcome to Krum AI</div>
