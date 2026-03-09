@@ -18,7 +18,8 @@ const agentDisplayNames: Record<AgentType, string> = {
   supervisor: "Supervisor",
   pm: "Product Manager",
   architect: "Technical Architect",
-  engineer: "Engineer"
+  engineer: "Engineer",
+  diagram: "Diagram",
 }
 
 interface ApprovalCheckpointCardProps {

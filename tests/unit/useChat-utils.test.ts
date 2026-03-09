@@ -207,7 +207,7 @@ describe("isActiveTaskStatus", () => {
         [null, false],
         [undefined, false],
         [42, false],
-    ])("non-active status '%s' → false", (status) => {
+    ] as Array<[unknown, boolean]>)("non-active status '%s' → false", (status) => {
         expect(isActiveTaskStatus(status)).toBe(false);
     });
 });

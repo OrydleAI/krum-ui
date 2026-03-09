@@ -36,6 +36,8 @@ export function AddStoryModal({ open, onOpenChange }: AddStoryModalProps) {
         .map((tag) => tag.trim())
         .filter(Boolean),
       status: "backlog",
+      points: 0,
+      priority: "medium",
     })
 
     // Reset form

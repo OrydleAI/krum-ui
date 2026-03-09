@@ -16,16 +16,14 @@ export default function ArchboardSmokePage() {
   const [lastSavedAt, setLastSavedAt] = useState<string>("never");
 
   const handleSave = useCallback(async (workflow: ArchWorkflowJSON) => {
-    const connectionCount = Object.values(workflow.connections).reduce(
-      (total, bucket) => total + (bucket.LR?.length ?? 0) + (bucket.TB?.length ?? 0),
-      0
-    );
+    const edgeCount = Object.keys(workflow.edges).length;
+    const nodeCount = Object.keys(workflow.nodes).length;
 
     setSaveCount((current) => current + 1);
     setLastSavedAt(new Date().toISOString());
     console.info("[archboard-smoke] save", {
-      nodes: workflow.nodes.length,
-      connections: connectionCount,
+      nodes: nodeCount,
+      edges: edgeCount,
     });
   }, []);
 

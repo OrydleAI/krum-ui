@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { getProjectThreads } from "@/lib/actions/threads";
+import { threadsApi } from "@/lib/api/fastapi-client";
 import type { ProjectThread } from "@/lib/types/database";
 
 const THREADS_CACHE_TTL_MS = 10_000;
@@ -47,12 +47,17 @@ export function useProjectThreads(projectId: number | null) {
       const existingInFlight = threadsInFlightByProject.get(requestKey);
       const request =
         existingInFlight ??
-        (async () => {
-          const result = await getProjectThreads(id, userId);
-          if (!result.success || !result.threads) {
-            throw new Error(result.error || "Failed to load threads");
-          }
-          return result.threads;
+        (async (): Promise<ProjectThread[]> => {
+          const result = await threadsApi.list(id);
+          return result.threads.map((t) => ({
+            id: t.id,
+            project_id: t.project_id,
+            langgraph_thread_id: t.langgraph_thread_id,
+            title: t.title,
+            is_latest: t.is_latest,
+            created_at: t.created_at ? new Date(t.created_at) : null,
+            last_message_at: t.last_message_at ? new Date(t.last_message_at) : null,
+          }));
         })();
 
       if (!existingInFlight) {

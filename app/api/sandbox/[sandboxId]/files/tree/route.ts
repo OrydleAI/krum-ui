@@ -52,9 +52,10 @@ export async function GET(
 
     // Convert FastAPI FileInfo to frontend FileNode structure
     // Construct full paths using work_dir + relative path + file name
+    const workDir = filesResponse.work_dir ?? WORK_DIR;
     const baseDir = relativePath 
-      ? `${filesResponse.work_dir}/${relativePath}` 
-      : filesResponse.work_dir;
+      ? `${workDir}/${relativePath}` 
+      : workDir;
     
     let fileTree: FileNode[] = filesResponse.files.map((file) => ({
       name: file.name,

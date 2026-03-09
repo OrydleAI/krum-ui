@@ -11,7 +11,7 @@ import "./types" // Import type extensions
 // Custom adapter that handles snake_case database fields
 function createCustomPrismaAdapter(): Adapter {
   return {
-    async createUser(user) {
+    async createUser(user: AdapterUser) {
       const created = await prisma.user.create({
         data: {
           email: user.email,
@@ -100,7 +100,7 @@ function createCustomPrismaAdapter(): Adapter {
       })
     },
 
-    async linkAccount(account) {
+    async linkAccount(account: AdapterAccount) {
       await prisma.account.create({
         data: {
           user_id: parseInt(account.userId),
@@ -118,7 +118,7 @@ function createCustomPrismaAdapter(): Adapter {
       })
     },
 
-    async unlinkAccount({ providerAccountId, provider }) {
+    async unlinkAccount({ providerAccountId, provider }: Pick<AdapterAccount, "providerAccountId" | "provider">) {
       await prisma.account.deleteMany({
         where: {
           provider,
