@@ -19,10 +19,24 @@ export interface UseDialogStateReturn {
   openGroupDeleteDialog: (groupId: string, childCount: number) => void;
   closeGroupDeleteDialog: () => void;
 
-  // Node delete dialog (shown when selected nodes exist in other views)
+  // Node delete dialog (always shown when deleting non-group nodes)
   showNodeDeleteDialog: boolean;
-  nodeDeleteInfo: { nodeIds: string[]; otherViewCount: number } | null;
-  openNodeDeleteDialog: (nodeIds: string[], otherViewCount: number) => void;
+  nodeDeleteInfo: {
+    nodeIds: string[];
+    totalViewCount: number;
+    connectedEdgesCount: number;
+    associatedChildViewsCount: number;
+    cascadingNodesCount: number;
+    cascadingEdgesCount: number;
+  } | null;
+  openNodeDeleteDialog: (
+    nodeIds: string[],
+    totalViewCount: number,
+    connectedEdgesCount: number,
+    associatedChildViewsCount: number,
+    cascadingNodesCount: number,
+    cascadingEdgesCount: number
+  ) => void;
   closeNodeDeleteDialog: () => void;
 
   // Color picker dialog
@@ -47,9 +61,15 @@ export function useDialogState(): UseDialogStateReturn {
   const [showGroupDeleteDialog, setShowGroupDeleteDialog] = useState(false);
   const [groupToDelete, setGroupToDelete] = useState<{ id: string; childCount: number } | null>(null);
 
-  // Node delete dialog state
   const [showNodeDeleteDialog, setShowNodeDeleteDialog] = useState(false);
-  const [nodeDeleteInfo, setNodeDeleteInfo] = useState<{ nodeIds: string[]; otherViewCount: number } | null>(null);
+  const [nodeDeleteInfo, setNodeDeleteInfo] = useState<{
+    nodeIds: string[];
+    totalViewCount: number;
+    connectedEdgesCount: number;
+    associatedChildViewsCount: number;
+    cascadingNodesCount: number;
+    cascadingEdgesCount: number;
+  } | null>(null);
 
   // Color picker dialog state
   const [showColorPicker, setShowColorPicker] = useState(false);
@@ -86,10 +106,27 @@ export function useDialogState(): UseDialogStateReturn {
   }, []);
 
   // Node delete dialog actions
-  const openNodeDeleteDialog = useCallback((nodeIds: string[], otherViewCount: number) => {
-    setNodeDeleteInfo({ nodeIds, otherViewCount });
-    setShowNodeDeleteDialog(true);
-  }, []);
+  const openNodeDeleteDialog = useCallback(
+    (
+      nodeIds: string[],
+      totalViewCount: number,
+      connectedEdgesCount: number,
+      associatedChildViewsCount: number,
+      cascadingNodesCount: number,
+      cascadingEdgesCount: number
+    ) => {
+      setNodeDeleteInfo({
+        nodeIds,
+        totalViewCount,
+        connectedEdgesCount,
+        associatedChildViewsCount,
+        cascadingNodesCount,
+        cascadingEdgesCount,
+      });
+      setShowNodeDeleteDialog(true);
+    },
+    []
+  );
 
   const closeNodeDeleteDialog = useCallback(() => {
     setShowNodeDeleteDialog(false);

@@ -39,10 +39,6 @@ export interface WorkflowNodeData {
   metadata?: Record<string, unknown>; // e.g., runtime, language, repo path, codeTemplate
   icon?: string;
   description?: string;
-  /** C4 hierarchy parent: which system/container this node semantically belongs to.
-   *  Set at creation time in scoped views (app/component). Used by the resolver
-   *  to determine scope ancestry. Separate from `parentId` which is visual group nesting. */
-  c4ParentId?: string;
   // Side panel fields
   scope?: 'external' | 'internal';
   status?: StatusType;
@@ -70,7 +66,10 @@ export type WorkflowNodeType =
   | 'sticky-note';
 
 // Properly typed React Flow Node with our data shape
-export type AppNode = Node<WorkflowNodeData, WorkflowNodeType>;
+export type AppNode = Node<WorkflowNodeData, WorkflowNodeType> & {
+  c4ParentId?: string;
+  slugId?: string;
+};
 
 // Edge data for workflow edges
 export interface WorkflowEdgeData {
@@ -201,6 +200,8 @@ export interface ModelNode {
    *  Used by the ancestry resolver to determine scope membership in scoped views.
    *  Separate from parentId (visual group). Set at node creation in scoped views. */
   c4ParentId?: string;
+  /** Unique URL-friendly slug based on the label, generated at creation or rename */
+  slugId?: string;
 }
 
 /**
@@ -246,60 +247,28 @@ export interface ViewStickyNote {
 /** Hierarchical level of a view in the C4 drill hierarchy */
 export type ViewKind = 'context' | 'app' | 'component';
 
-/** How nodes are selected for this view */
-export type ViewMode = 'manual' | 'derived' | 'mixed';
-
-/** Membership definition — controls which nodes appear in a view */
-export type ViewMembership =
-  | {
-      mode: 'manual';
-      nodeIds: string[];
-      edgeIds?: string[];
-    }
-  | {
-      mode: 'derived';
-      include?: {
-        depth?: number;
-        relationshipMode?: 'betweenIncluded' | 'allFromScope';
-      };
-      exclude?: {
-        nodeIds?: string[];
-        tagIds?: string[];
-        externals?: boolean;
-      };
-      overrides?: {
-        addNodeIds?: string[];
-        removeNodeIds?: string[];
-      };
-    }
-  | {
-      mode: 'mixed';
-      include?: {
-        depth?: number;
-        relationshipMode?: 'betweenIncluded' | 'allFromScope';
-      };
-      exclude?: {
-        nodeIds?: string[];
-        tagIds?: string[];
-        externals?: boolean;
-      };
-      manual: {
-        nodeIds?: string[];
-        edgeIds?: string[];
-      };
-      overrides?: {
-        addNodeIds?: string[];
-        removeNodeIds?: string[];
-      };
-    };
+/** Membership definition — controls overrides on top of derived view logic */
+export interface ViewMembership {
+  include?: {
+    depth?: number;
+    relationshipMode?: 'betweenIncluded' | 'allFromScope';
+  };
+  exclude?: {
+    nodeIds?: string[];
+    tagIds?: string[];
+    externals?: boolean;
+  };
+  overrides?: {
+    addNodeIds?: string[];
+    removeNodeIds?: string[];
+  };
+}
 
 /**
  * Project-wide view configuration.
  * Stored in WorkflowJSON.config (imported/exported as `config`; stored as `viewConfig` in modelStore).
  */
 export interface WorkflowViewConfig {
-  /** Default view mode for all views (project-wide in v1) */
-  defaultMode: ViewMode;
   /** When true, context view includes immediate neighbors of scope nodes */
   includeContextNeighbors: boolean;
 }
@@ -317,6 +286,8 @@ export type ModelStickyNote = ViewStickyNote;
 export interface ViewDefinition {
   id: string;
   name: string;
+  /** Unique URL-friendly slug based on the view name */
+  slugId?: string;
   /** Hierarchical C4 kind — determines allowed node types and drill behavior */
   kind: ViewKind;
   /** ID of the parent view (null/undefined for the root context view) */
@@ -324,8 +295,8 @@ export interface ViewDefinition {
   /** Scope: the model node whose subtree this view renders (null = whole canvas for context view) */
   scopeNodeId: string | null;
   /**
-   * Membership definition — controls which nodes appear in this view.
-   * Legacy payloads with top-level nodeIds/edgeIds are normalized into { mode: 'manual', nodeIds, edgeIds }.
+   * Membership overrides — manually add/exclude nodes on top of the derived logic.
+   * Legacy payloads with top-level nodeIds/edgeIds are normalized into overrides.addNodeIds.
    */
   membership: ViewMembership;
   /** Sticky notes local to this view */
@@ -356,8 +327,6 @@ export interface WorkflowJSON {
   nodeToChildView: Record<string, string>;
   nodes: Record<string, ModelNode>;
   edges: Record<string, ModelEdge>;
-  /** Legacy compatibility only. New payloads persist sticky notes inside each view. */
-  stickyNotes: Record<string, ViewStickyNote>;
   views: Record<string, ViewDefinition>;
   activeViewId: string;
 }

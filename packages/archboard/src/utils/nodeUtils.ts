@@ -16,8 +16,6 @@ export function createTerminalNode(
     draggable: true,
     data: {
       label: data.label ?? '1',
-      title: data.title ?? 'System',
-      subtitle: data.subtitle ?? 'System',
       width: data.width ?? 240,
       height: data.height ?? 120,
       ...data,

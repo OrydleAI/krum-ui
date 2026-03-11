@@ -9,7 +9,6 @@ describe('modelMigration', () => {
         n1: { id: 'n1', type: 'default', data: { label: 'N1' } },
       },
       edges: {},
-      stickyNotes: {},
       views: {},
       activeViewId: 'view_default',
     };

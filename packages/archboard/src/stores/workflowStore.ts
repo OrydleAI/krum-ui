@@ -245,11 +245,12 @@ function appNodeToModelNode(node: AppNode): ModelNode {
   if (node.parentId) {
     modelNode.parentId = node.parentId;
   }
-  // Copy C4 hierarchy parent from data to top-level model field.
-  // c4ParentId is stored in data (ReactFlow layer) and also promoted to the
-  // top-level ModelNode field so the ancestry resolver (hasAncestor) can read it.
-  if (typeof node.data?.c4ParentId === 'string') {
-    modelNode.c4ParentId = node.data.c4ParentId;
+  // Top-level C4 hierarchy parent and slugId
+  if (typeof node.c4ParentId === 'string') {
+    modelNode.c4ParentId = node.c4ParentId;
+  }
+  if (typeof node.slugId === 'string') {
+    modelNode.slugId = node.slugId;
   }
   return modelNode;
 }

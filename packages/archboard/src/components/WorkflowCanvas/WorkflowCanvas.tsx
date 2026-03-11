@@ -561,8 +561,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             position: snappedPosition,
             data: {
               label: `Group ${groupCount}`,
-              ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
             },
+            ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
             style: { width: 480, height: 240 },
           } as AppNode;
           addNode(groupNode);
@@ -591,15 +591,15 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             icon: nodeType.icon,
             c4Type: canonicalType as 'system' | 'person' | 'container' | 'component' | 'store',
             scope: 'internal' as const,
-            // In scoped views (app/component), record the C4 semantic parent so the
-            // ancestry resolver (hasAncestor) can find this node. This is separate
-            // from `parentId` which is reserved for visual ReactFlow group nesting.
-            // Upper-level types (e.g. system/person added from an app view) do NOT get
-            // c4ParentId — they are context actors, not children of the scope node.
-            ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
-              ? { c4ParentId: activeScopeNodeId }
-              : {}),
           },
+          // In scoped views (app/component), record the C4 semantic parent so the
+          // ancestry resolver (hasAncestor) can find this node. This is separate
+          // from `parentId` which is reserved for visual ReactFlow group nesting.
+          // Upper-level types (e.g. system/person added from an app view) do NOT get
+          // c4ParentId — they are context actors, not children of the scope node.
+          ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
+            ? { c4ParentId: activeScopeNodeId }
+            : {}),
         };
 
         addNode(newNode);
@@ -610,12 +610,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         // so we pin them explicitly — same mechanism as handleExistingNodeAdd.
         if (!getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)) {
           const ms = useModelStore.getState();
-          if (ms.views[ms.activeViewId]?.membership?.mode === 'derived') {
-            const existing = (ms.views[ms.activeViewId].membership as {
-              mode: 'derived'; overrides?: { addNodeIds?: string[] };
-            }).overrides?.addNodeIds ?? [];
-            ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNodeId] });
-          }
+          const existing = ms.views[ms.activeViewId]?.membership?.overrides?.addNodeIds ?? [];
+          ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNodeId] });
         }
 
         // If there's an auto-connect source node, create an edge
@@ -734,8 +730,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           position: snappedPosition,
           data: {
             label: `Group ${groupCount}`,
-            ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
           },
+          ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
           style: { width: 480, height: 240 },
         } as AppNode;
         addNode(groupNode);
@@ -765,14 +761,14 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
           icon: nodeType.icon,
           c4Type: canonicalType as "system" | "person" | "container" | "component" | "store",
           scope: 'internal' as const,
-          // In scoped views (app/component), record the C4 semantic parent so the
-          // ancestry resolver (hasAncestor) can find this node. This is separate
-          // from `parentId` which is reserved for visual ReactFlow group nesting.
-          // Upper-level types do NOT get c4ParentId — they are context actors, not children.
-          ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
-            ? { c4ParentId: activeScopeNodeId }
-            : {}),
         },
+        // In scoped views (app/component), record the C4 semantic parent so the
+        // ancestry resolver (hasAncestor) can find this node. This is separate
+        // from `parentId` which is reserved for visual ReactFlow group nesting.
+        // Upper-level types do NOT get c4ParentId — they are context actors, not children.
+        ...(activeScopeNodeId && getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)
+          ? { c4ParentId: activeScopeNodeId }
+          : {}),
       };
 
       addNode(newNode);
@@ -780,12 +776,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       // Persist upper-level nodes into addNodeIds so they survive re-derivation
       if (!getAllowedNodeTypesForView(activeViewKind).includes(canonicalType)) {
         const ms = useModelStore.getState();
-        if (ms.views[ms.activeViewId]?.membership?.mode === 'derived') {
-          const existing = (ms.views[ms.activeViewId].membership as {
-            mode: 'derived'; overrides?: { addNodeIds?: string[] };
-          }).overrides?.addNodeIds ?? [];
-          ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNodeId] });
-        }
+        const existing = ms.views[ms.activeViewId]?.membership?.overrides?.addNodeIds ?? [];
+        ms.setDerivedOverrides(ms.activeViewId, { addNodeIds: [...existing, newNodeId] });
       }
 
       // If there's an auto-connect source node, create an edge
@@ -825,25 +817,21 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     const handleExistingNodeAdd = useCallback((nodeId: string) => {
       const ms = useModelStore.getState();
       const view = ms.views[ms.activeViewId];
-      const mode = view?.membership?.mode;
+      const overrides = view?.membership?.overrides ?? {};
 
-      if (mode === 'derived' || mode === 'mixed') {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const overrides = (view.membership as any).overrides ?? {};
-
-        // Merge new nodeId into addNodeIds
-        const nextAddNodeIds = Array.from(new Set([...(overrides.addNodeIds ?? []), nodeId]));
+      // Merge new nodeId into addNodeIds
+      const nextAddNodeIds = Array.from(new Set([...(overrides.addNodeIds ?? []), nodeId]));
 
         // CRITICAL: also strip nodeId from removeNodeIds — it has "final authority"
         // in resolveVisibleSets, so leaving it there would keep the node hidden
         // even after the user explicitly adds it back to the view.
         const nextRemoveNodeIds = (overrides.removeNodeIds ?? []).filter((id: string) => id !== nodeId);
 
-        ms.setDerivedOverrides(ms.activeViewId, {
-          addNodeIds: nextAddNodeIds,
-          removeNodeIds: nextRemoveNodeIds,
-        });
-      }
+      ms.setDerivedOverrides(ms.activeViewId, {
+        addNodeIds: nextAddNodeIds,
+        removeNodeIds: nextRemoveNodeIds,
+      });
+
       rederiveFromModel();
     }, [rederiveFromModel]);
 
@@ -966,8 +954,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       saveToHistory();
     }, [nodes, edges, setStoreNodes, saveToHistory]);
 
-    // Keyboard shortcuts hook
-    const { isMultiSelectMode: _isMultiSelectMode } = useKeyboardShortcuts({
+    const { isMultiSelectMode: _isMultiSelectMode, handleDelete } = useKeyboardShortcuts({
       refs: {
         reactFlowInstance,
         reactFlowWrapper,
@@ -987,6 +974,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       },
       ui: {
         setIsPaletteOpen,
+        closePanel,
       },
       config: {
         selectionClearDelayMs: SELECTION_CLEAR_DELAY_MS,
@@ -1726,7 +1714,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         {/* Outer div: transparent positioning column — establishes vertical bounds only */}
         {isInteractive && mounted && isCanvasReady && (
           <div
-            className={`absolute left-4 w-72 z-[40] transition-all duration-300 ease-in-out ${isPaletteOpen ? 'translate-x-0 opacity-100 pointer-events-auto' : '-translate-x-full opacity-0 pointer-events-none'}`}
+            className={`absolute left-4 w-72 z-[40] transition-all duration-300 ease-in-out pointer-events-none ${isPaletteOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0'}`}
             style={{
               top: '20px',
               bottom: '60px',
@@ -1737,16 +1725,17 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             }}
             onTransitionEnd={handlePaletteTransitionEnd}
           >
-            {/* Inner div: visual card — auto margins center it; clips from bottom as canvas shrinks */}
-            <div
-              style={{
-                marginTop: 'auto',
-                marginBottom: 'auto',
-                flexShrink: 0,
-                backgroundColor: '#161616',
-                border: '1px solid #333333',
-              }}
-            >
+              {/* Inner div: visual card — auto margins center it; clips from bottom as canvas shrinks */}
+              <div
+                className="pointer-events-auto"
+                style={{
+                  marginTop: 'auto',
+                  marginBottom: 'auto',
+                  flexShrink: 0,
+                  backgroundColor: '#161616',
+                  border: '1px solid #333333',
+                }}
+              >
               <NodePalette 
                 onNodeDragStart={onNodeDragStart}
                 onNodeSelect={handleNodeAdditionFromContextMenu}
@@ -1787,7 +1776,11 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         <NodeDeleteDialog
           isOpen={showNodeDeleteDialog}
           nodeCount={nodeDeleteInfo?.nodeIds.length ?? 0}
-          otherViewCount={nodeDeleteInfo?.otherViewCount ?? 0}
+          totalViewCount={nodeDeleteInfo?.totalViewCount ?? 0}
+          connectedEdgesCount={nodeDeleteInfo?.connectedEdgesCount ?? 0}
+          associatedChildViewsCount={nodeDeleteInfo?.associatedChildViewsCount ?? 0}
+          cascadingNodesCount={nodeDeleteInfo?.cascadingNodesCount ?? 0}
+          cascadingEdgesCount={nodeDeleteInfo?.cascadingEdgesCount ?? 0}
           onDeleteFromDiagram={handleNodeDeleteFromDiagram}
           onDeleteFromModel={handleNodeDeleteFromModel}
           onCancel={handleNodeDeleteCancel}
@@ -1855,9 +1848,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
                   saveToHistory();
                 }}
                 onDelete={() => {
-                  closePanel();
-                  removeNode(displayId);
-                  saveToHistory();
+                  handleDelete();
                 }}
                 showConnectionsTab={true}
                 detailsContent={

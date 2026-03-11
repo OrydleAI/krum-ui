@@ -862,72 +862,23 @@ export function resolveVisibleSets(
   viewConfig: WorkflowViewConfig,
 ): { nodeIds: Set<string>; edgeIds: Set<string> } {
   const membership = view.membership;
-  const effectiveMode = membership?.mode ?? viewConfig.defaultMode ?? 'derived';
 
-  let nodeIds = new Set<string>();
+  // Derived logic: ancestry-based traversal filtered by view kind
+  const nodeIds = buildDerivedBaseNodeSet(modelNodes, view);
 
-  if (effectiveMode === 'manual') {
-    // Manual mode: use explicit membership list
-    const manualMembership = membership as { mode: 'manual'; nodeIds: string[]; edgeIds?: string[] };
-    const memberNodeIds = Array.isArray(manualMembership.nodeIds) ? manualMembership.nodeIds : [];
-    for (const id of memberNodeIds) {
-      if (modelNodes[id]) nodeIds.add(id);
-    }
-  } else if (effectiveMode === 'derived') {
-    // Derived mode: ancestry-based traversal filtered by view kind
-    nodeIds = buildDerivedBaseNodeSet(modelNodes, view);
+  // Step 1: apply excludes
+  const excludeNodeIds = membership.exclude?.nodeIds ?? [];
+  for (const id of excludeNodeIds) nodeIds.delete(id);
 
-    const derivedMembership = membership as {
-      mode: 'derived';
-      exclude?: { nodeIds?: string[] };
-      overrides?: { addNodeIds?: string[]; removeNodeIds?: string[] };
-    };
-
-    // Step 1: apply excludes
-    const excludeNodeIds = derivedMembership.exclude?.nodeIds ?? [];
-    for (const id of excludeNodeIds) nodeIds.delete(id);
-
-    // Step 2: apply addNodeIds
-    const addNodeIds = derivedMembership.overrides?.addNodeIds ?? [];
-    for (const id of addNodeIds) {
-      if (modelNodes[id]) nodeIds.add(id);
-    }
-
-    // Step 3: apply removeNodeIds (final authority)
-    const removeNodeIds = derivedMembership.overrides?.removeNodeIds ?? [];
-    for (const id of removeNodeIds) nodeIds.delete(id);
-
-  } else if (effectiveMode === 'mixed') {
-    // Mixed mode: derived base + manual adds
-    nodeIds = buildDerivedBaseNodeSet(modelNodes, view);
-
-    const mixedMembership = membership as {
-      mode: 'mixed';
-      exclude?: { nodeIds?: string[] };
-      manual: { nodeIds?: string[]; edgeIds?: string[] };
-      overrides?: { addNodeIds?: string[]; removeNodeIds?: string[] };
-    };
-
-    // Step 1: apply excludes
-    const excludeNodeIds = mixedMembership.exclude?.nodeIds ?? [];
-    for (const id of excludeNodeIds) nodeIds.delete(id);
-
-    // Add manual nodeIds
-    const manualNodeIds = mixedMembership.manual?.nodeIds ?? [];
-    for (const id of manualNodeIds) {
-      if (modelNodes[id]) nodeIds.add(id);
-    }
-
-    // Step 2: apply addNodeIds
-    const addNodeIds = mixedMembership.overrides?.addNodeIds ?? [];
-    for (const id of addNodeIds) {
-      if (modelNodes[id]) nodeIds.add(id);
-    }
-
-    // Step 3: apply removeNodeIds (final authority)
-    const removeNodeIds = mixedMembership.overrides?.removeNodeIds ?? [];
-    for (const id of removeNodeIds) nodeIds.delete(id);
+  // Step 2: apply addNodeIds
+  const addNodeIds = membership.overrides?.addNodeIds ?? [];
+  for (const id of addNodeIds) {
+    if (modelNodes[id]) nodeIds.add(id);
   }
+
+  // Step 3: apply removeNodeIds (final authority)
+  const removeNodeIds = membership.overrides?.removeNodeIds ?? [];
+  for (const id of removeNodeIds) nodeIds.delete(id);
 
   // Group passthrough: re-include groups whose descendants are in the resolved set.
   // Applied AFTER all overrides so empty-group exclusion is enforced against final set.
@@ -951,6 +902,35 @@ export function resolveVisibleSets(
   return { nodeIds, edgeIds };
 }
 
+
+/**
+ * Compute absolute position of a group in the model's uncollapsed structure.
+ * Pure function - does not mutate inputs.
+ */
+function getAbsoluteGroupOrigin(
+  groupId: string,
+  modelNodes: Record<string, ModelNode>,
+  layout: Record<string, WorkflowLayoutEntry>
+): { x: number; y: number } {
+  let currentId: string | undefined = groupId;
+  let absoluteX = 0;
+  let absoluteY = 0;
+
+  const visited = new Set<string>();
+
+  while (currentId) {
+    if (visited.has(currentId)) break; // cycle guard
+    visited.add(currentId);
+
+    const pos = layout[currentId] ?? { x: 0, y: 0 };
+    absoluteX += pos.x;
+    absoluteY += pos.y;
+
+    currentId = modelNodes[currentId]?.parentId;
+  }
+
+  return { x: absoluteX, y: absoluteY };
+}
 
 /**
  * Refit a single group around its children (shrink).

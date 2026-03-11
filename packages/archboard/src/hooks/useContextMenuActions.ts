@@ -10,6 +10,7 @@ import { useCallback, type RefObject } from 'react';
 import type { Edge, ReactFlowInstance } from '@xyflow/react';
 import { useWorkflowStore } from '../stores/workflowStore';
 import { useModelStore, nodeExistsInOtherViews } from '../stores/modelStore';
+import { resolveVisibleSets } from '../stores/viewDerived';
 import type { AppNode, AppEdge } from '../types/workflow';
 import {
   getSnappedCanvasPosition,
@@ -44,7 +45,14 @@ export interface ContextMenuActions {
 /** Dialog callbacks */
 export interface ContextMenuDialogs {
   openGroupDeleteDialog: (groupId: string, childCount: number) => void;
-  openNodeDeleteDialog: (nodeIds: string[], otherViewCount: number) => void;
+  openNodeDeleteDialog: (
+    nodeIds: string[],
+    totalViewCount: number,
+    connectedEdgesCount: number,
+    associatedChildViewsCount: number,
+    cascadingNodesCount: number,
+    cascadingEdgesCount: number
+  ) => void;
   openColorPicker: (nodeIds: string[], currentColor: string, position: { x: number; y: number }) => void;
 }
 
@@ -101,7 +109,7 @@ export function useContextMenuActions(
     expandC4Node, 
     expandCollapsedNode,
     detachNodeFromGroup,
-    pushViewToStack,
+    recordNavEntry,
     rederiveFromModel,
     setPendingInlineEditNodeId,
     setPendingEdgeLabelEditId,
@@ -393,30 +401,122 @@ export function useContextMenuActions(
           return;
         }
 
-        // Check if any selected non-group node exists in other views
-        const { views, activeViewId } = useModelStore.getState();
+        // Show node delete dialog for all selected non-group nodes to confirm deletion safely
+        const { views, activeViewId, viewConfig, nodeToChildView } = useModelStore.getState();
+        const modelNodes = useModelStore.getState().nodes;
+        const modelEdges = useModelStore.getState().edges;
+
         const nonGroupSelected = selectedNodeIds.filter(id => {
           const node = nodes.find(n => n.id === id);
-          return node && node.type !== 'group';
+          return node && node.type !== 'group' && node.type !== 'collapsed-group';
         });
-        const nodesInOtherViews = nonGroupSelected.filter(id =>
-          nodeExistsInOtherViews(id, activeViewId, views)
-        );
 
-        if (nodesInOtherViews.length > 0) {
+        if (nonGroupSelected.length > 0) {
+          // Calculate total views affected
           const otherViewCounts = new Set<string>();
-          for (const id of nodesInOtherViews) {
+          for (const id of nonGroupSelected) {
             for (const [viewId, view] of Object.entries(views)) {
               if (viewId === activeViewId) continue;
+              if (view.scopeNodeId === id) continue; // Do not count its own child view!
+              if (view.membership?.overrides?.removeNodeIds?.includes(id)) continue;
               if (
                 view.layout[id] ||
-                (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(id))
+                (view.membership?.overrides?.addNodeIds ?? []).includes(id)
               ) {
                 otherViewCounts.add(viewId);
               }
             }
           }
-          openNodeDeleteDialog(selectedNodeIds, otherViewCounts.size);
+          const totalViewCount = otherViewCounts.size + 1; // Including the current view
+
+          // Determine dying views
+          const dyingViews = new Set<string>();
+          const queue: string[] = [];
+          
+          for (const nodeId of nonGroupSelected) {
+            const childViewId = nodeToChildView[nodeId];
+            if (childViewId && !dyingViews.has(childViewId)) {
+              dyingViews.add(childViewId);
+              queue.push(childViewId);
+            }
+          }
+
+          while (queue.length > 0) {
+            const vId = queue.shift()!;
+            for (const [id, view] of Object.entries(views)) {
+              if (view.parentViewId === vId && !dyingViews.has(id)) {
+                dyingViews.add(id);
+                queue.push(id);
+              }
+            }
+          }
+          
+          const associatedChildViewsCount = dyingViews.size;
+
+          // Identify exclusively owned nodes inside dying views
+          const dyingViewNodes = new Set<string>();
+          for (const vId of dyingViews) {
+            const view = views[vId];
+            if (!view) continue;
+            const { nodeIds } = resolveVisibleSets(modelNodes, modelEdges, view, viewConfig);
+            for (const id of nodeIds) {
+              if (view.scopeNodeId !== id) {
+                dyingViewNodes.add(id);
+              }
+            }
+          }
+
+          // See which of those nodes actually survive somewhere else
+          const survivingNodes = new Set<string>();
+          for (const [vId, view] of Object.entries(views)) {
+            if (dyingViews.has(vId)) continue;
+            const { nodeIds } = resolveVisibleSets(modelNodes, modelEdges, view, viewConfig);
+            for (const id of nodeIds) {
+              if (view.scopeNodeId !== id) {
+                survivingNodes.add(id);
+              }
+            }
+          }
+          for (const [nId, vId] of Object.entries(nodeToChildView)) {
+            if (!dyingViews.has(vId)) survivingNodes.add(nId);
+          }
+
+          // Calculate the final exclusive cascade
+          const exclusivelyOwnedNodes = new Set<string>();
+          for (const id of dyingViewNodes) {
+            if (!survivingNodes.has(id) && !nonGroupSelected.includes(id)) {
+              exclusivelyOwnedNodes.add(id);
+            }
+          }
+          
+          const cascadingNodesCount = exclusivelyOwnedNodes.size;
+
+          // Cascade Edges
+          const explicitEdgesCount = edges.filter(
+            e => nonGroupSelected.includes(e.source) || nonGroupSelected.includes(e.target)
+          ).length;
+          
+          const explicitEdgesSet = new Set(
+            edges
+              .filter(e => nonGroupSelected.includes(e.source) || nonGroupSelected.includes(e.target))
+              .map(e => e.id)
+          );
+
+          // We must use 'modelEdges' here because the React Flow edges array won't have the deeply cascading hidden edges.
+          // The explicit edges logic can still use 'edges' and 'nonGroupSelected' reliably.
+          const cascadingEdgesCount = Object.values(modelEdges).filter(
+            e => !explicitEdgesSet.has(e.id) && 
+                 (exclusivelyOwnedNodes.has(e.source.nodeId) || exclusivelyOwnedNodes.has(e.dest.nodeId))
+          ).length;
+
+          openNodeDeleteDialog(
+            selectedNodeIds,
+            totalViewCount,
+            explicitEdgesCount,
+            associatedChildViewsCount,
+            cascadingNodesCount,
+            cascadingEdgesCount
+          );
           closeMenu();
           return;
         }
@@ -440,7 +540,7 @@ export function useContextMenuActions(
         const nodeId = cm.id;
         if (nodeId) {
           const { activeViewId } = useModelStore.getState();
-          pushViewToStack(activeViewId);
+          recordNavEntry(activeViewId);
           useModelStore.getState().openChildView(nodeId);
           rederiveFromModel();
         }
@@ -481,7 +581,7 @@ export function useContextMenuActions(
     collapseC4Node,
     expandC4Node,
     expandCollapsedNode,
-    pushViewToStack,
+    recordNavEntry,
     rederiveFromModel,
   ]);
 

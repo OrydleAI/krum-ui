@@ -263,7 +263,6 @@ export function SidePanel({
                     color: '#E5E5E5',
                     fontFamily: "'Inter', sans-serif",
                     borderColor: 'transparent',
-                    placeholder: '#888888',
                   }}
                   value={draftDescription}
                   onChange={(e) => setDraftDescription(e.target.value)}

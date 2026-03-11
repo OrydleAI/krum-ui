@@ -49,7 +49,6 @@ export const TERMINAL_COLORS = {
     headerIcon: 'text-blue-400',
     footer: 'text-slate-500',
     footerIcon: 'text-fuchsia-500/80',
-    title: 'text-slate-50',
   },
   // Handle colors
   handle: {
@@ -63,14 +62,6 @@ export const TYPOGRAPHY = {
   header: {
     size: 'text-sm',
     weight: 'font-semibold',
-  },
-  title: {
-    size: 'text-2xl',
-    weight: 'font-bold',
-  },
-  subtitle: {
-    size: 'text-xs',
-    weight: 'font-medium',
   },
 } as const;
 

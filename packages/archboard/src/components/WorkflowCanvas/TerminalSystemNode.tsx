@@ -8,8 +8,6 @@ import { MagneticHandle } from './MagneticHandle';
 
 export interface TerminalSystemNodeData extends Record<string, unknown> {
   label?: string;
-  title?: string;
-  subtitle?: string;
   c4Type?: 'system' | 'person' | 'container' | 'component' | 'store';
   registryType?: string;
   c4Level?: 'context' | 'container' | 'component' | 'code';
@@ -101,11 +99,11 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
     }
   }, [id, navigateTo, openChildView, rederiveFromModel]);
 
-  const title = nodeData.title ?? nodeData.label ?? 'System';
+  const title = nodeData.label ?? 'Untitled';
   const resolvedTypeLabel = formatTypeLabel(
     nodeData.c4Type ?? nodeData.registryType ?? nodeData.c4Level
   );
-  const typeLabel = nodeData.subtitle ?? resolvedTypeLabel ?? 'System';
+  const typeLabel = resolvedTypeLabel ?? 'System';
   const scopeLabel = nodeData.scope
     ? nodeData.scope.charAt(0).toUpperCase() + nodeData.scope.slice(1)
     : null;
@@ -145,7 +143,7 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
           width: newWidth,
           height: newHeight,
         },
-        data: { ...nodeData, width: newWidth, height: newHeight },
+        data: { ...nodeData, label: nodeData.label || title, width: newWidth, height: newHeight },
       });
     },
     [getNode, id, nodeData, updateNode]
@@ -171,7 +169,6 @@ export function TerminalSystemNode({ data, id, selected }: NodeProps) {
         data: {
           ...nodeData,
           label: nextTitle,
-          title: nextTitle,
         },
       });
       saveToHistory();

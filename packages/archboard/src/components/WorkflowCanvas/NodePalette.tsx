@@ -134,13 +134,20 @@ interface TreeNode {
   children: TreeNode[];
   /** Whether this node is already rendered on the canvas in the current view */
   isVisible: boolean;
+  /** Whether this node has a child view but is not placed in ANY diagram */
+  hasOrphanedChildView?: boolean;
 }
 
 /**
  * Build a flat list of ModelNodes into a parent-child tree using c4ParentId.
  * Nodes whose c4ParentId does not point to another node in the list become roots.
  */
-function buildNodeTree(allNodes: ModelNode[], visibleIds: Set<string>): TreeNode[] {
+function buildNodeTree(
+  allNodes: ModelNode[], 
+  visibleIds: Set<string>,
+  globallyVisibleNodeIds: Set<string>,
+  nodeToChildView: Record<string, string>
+): TreeNode[] {
   const idSet = new Set(allNodes.map((n) => n.id));
   const byParent = new Map<string, ModelNode[]>();
   const roots: ModelNode[] = [];
@@ -157,7 +164,10 @@ function buildNodeTree(allNodes: ModelNode[], visibleIds: Set<string>): TreeNode
 
   function makeTreeNode(node: ModelNode): TreeNode {
     const children = (byParent.get(node.id) ?? []).map(makeTreeNode);
-    return { node, children, isVisible: visibleIds.has(node.id) };
+    const isVisible = visibleIds.has(node.id);
+    const hasOrphanedChildView = !globallyVisibleNodeIds.has(node.id) && !!nodeToChildView[node.id];
+
+    return { node, children, isVisible, hasOrphanedChildView };
   }
 
   return roots.map(makeTreeNode);
@@ -175,6 +185,8 @@ interface TreeNodeRowProps {
   onAdd?: (id: string) => void;
   onSelect?: (id: string) => void;
 }
+
+import { AlertTriangle } from 'lucide-react';
 
 const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
   treeNode,
@@ -259,8 +271,13 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
         {renderSmallIcon(c4Type)}
 
         {/* Label */}
-        <span className="flex-1 truncate text-xs font-medium min-w-0" style={{ color: '#E5E5E5' }}>
+        <span className="flex-1 truncate text-xs font-medium min-w-0 flex items-center gap-1.5" style={{ color: '#E5E5E5' }}>
           {label}
+          {treeNode.hasOrphanedChildView && (
+            <div title="This node has an orphaned child view because it is not placed in any diagram.">
+              <AlertTriangle className="h-3 w-3 text-yellow-500" />
+            </div>
+          )}
         </span>
 
         {/* Action indicator */}
@@ -325,6 +342,7 @@ const NodePalette: React.FC<NodePaletteProps> = ({
   const activeViewId = useModelStore((s) => s.activeViewId);
   const views = useModelStore((s) => s.views);
   const viewConfig = useModelStore((s) => s.viewConfig);
+  const nodeToChildView = useModelStore((s) => s.nodeToChildView);
 
   // Expand/collapse state for tree rows — starts fully collapsed
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -340,21 +358,33 @@ const NodePalette: React.FC<NodePaletteProps> = ({
   );
 
   // Compute all relevant model nodes (both visible and hidden) and the visible set
-  const { visibleNodeIds, allRelevantNodes } = useMemo(() => {
+  const { visibleNodeIds, allRelevantNodes, globallyVisibleNodeIds } = useMemo(() => {
     const view = views[activeViewId];
-    if (!view) return { visibleNodeIds: new Set<string>(), allRelevantNodes: [] };
+    if (!view) return { visibleNodeIds: new Set<string>(), allRelevantNodes: [], globallyVisibleNodeIds: new Set<string>() };
     const { nodeIds } = resolveVisibleSets(modelNodes, modelEdges, view, viewConfig);
+    
+    // Resolving across all diagrams to figure out global true visibility 
+    const globalVis = new Set<string>();
+    for (const v of Object.values(views)) {
+      const vResult = resolveVisibleSets(modelNodes, modelEdges, v, viewConfig);
+      for (const id of vResult.nodeIds) {
+        if (v.scopeNodeId !== id) {
+          globalVis.add(id);
+        }
+      }
+    }
+
     const relevant = Object.values(modelNodes).filter((node) => {
       const c4Type = node.data?.c4Type ?? '';
       return allowedTypes.includes(c4Type);
     });
-    return { visibleNodeIds: nodeIds, allRelevantNodes: relevant };
+    return { visibleNodeIds: nodeIds, allRelevantNodes: relevant, globallyVisibleNodeIds: globalVis };
   }, [modelNodes, modelEdges, activeViewId, views, viewConfig, allowedTypes]);
 
   // Build the hierarchy tree from the flat list
   const tree = useMemo(
-    () => buildNodeTree(allRelevantNodes, visibleNodeIds),
-    [allRelevantNodes, visibleNodeIds]
+    () => buildNodeTree(allRelevantNodes, visibleNodeIds, globallyVisibleNodeIds, nodeToChildView),
+    [allRelevantNodes, visibleNodeIds, globallyVisibleNodeIds, nodeToChildView]
   );
 
   const handleToggle = useCallback((nodeId: string) => {

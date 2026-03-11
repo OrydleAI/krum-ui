@@ -24,8 +24,6 @@ describe('nodeUtils', () => {
         it('should apply default data values when no data override is given', () => {
             const node = createTerminalNode('t1', { x: 0, y: 0 });
             expect(node.data.label).toBe('1');
-            expect(node.data.title).toBe('System');
-            expect(node.data.subtitle).toBe('System');
             expect(node.data.width).toBe(240);
             expect(node.data.height).toBe(120);
         });
@@ -35,7 +33,6 @@ describe('nodeUtils', () => {
             expect(node.data.label).toBe('MyLabel');
             expect(node.data.width).toBe(300);
             // Defaults still apply for non-overridden fields
-            expect(node.data.title).toBe('System');
             expect(node.data.height).toBe(120);
         });
     });
@@ -77,19 +74,19 @@ describe('nodeUtils', () => {
     // -------------------------------------------------------------------------
     describe('updateNodeData', () => {
         it('should merge updates into existing node data', () => {
-            const original = { label: '1', title: 'Sys', subtitle: 'Sub', width: 240, height: 120 };
-            const updated = updateNodeData(original, { title: 'Updated' });
-            expect(updated.title).toBe('Updated');
+            const original = { label: '1', width: 240, height: 120 };
+            const updated = updateNodeData(original, { label: 'Updated' });
+            expect(updated.label).toBe('Updated');
             // Other fields unchanged
-            expect(updated.label).toBe('1');
             expect(updated.width).toBe(240);
+            expect(updated.height).toBe(120);
         });
 
         it('should return a new object (not mutate original)', () => {
-            const original = { label: '1', title: 'Sys', subtitle: 'Sub', width: 240, height: 120 };
-            const updated = updateNodeData(original, { title: 'X' });
+            const original = { label: '1', width: 240, height: 120 };
+            const updated = updateNodeData(original, { width: 300 });
             expect(updated).not.toBe(original);
-            expect(original.title).toBe('Sys');
+            expect(original.label).toBe('1');
         });
     });
 
@@ -101,7 +98,7 @@ describe('nodeUtils', () => {
             id: 'orig',
             type: 'terminal-system',
             position: { x: 100, y: 200 },
-            data: { label: 'A', title: 'Sys', subtitle: 'Sub', width: 240, height: 120 },
+            data: { label: 'A', width: 240, height: 120 },
         };
 
         let originalDateNow: typeof Date.now;
@@ -131,9 +128,9 @@ describe('nodeUtils', () => {
         });
 
         it('should merge data overrides with the original data', () => {
-            const cloned = cloneNode(baseNode, { data: { label: 'Cloned' } } as any);
+            const cloned = cloneNode(baseNode, { data: { label: 'Cloned', width: 200 } } as any);
             expect(cloned.data.label).toBe('Cloned');
-            expect(cloned.data.title).toBe('Sys'); // retained from original
+            expect(cloned.data.width).toBe(200); // overridden
         });
 
         it('should not mutate the original node', () => {

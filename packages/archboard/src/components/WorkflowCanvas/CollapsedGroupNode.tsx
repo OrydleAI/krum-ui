@@ -139,7 +139,7 @@ export function CollapsedGroupNode({ data, id, selected }: NodeProps) {
           y: shouldMoveY ? params.y : currentNode.position.y,
         },
         style: { width: newWidth, height: newHeight },
-        data: { ...nodeData, width: newWidth, height: newHeight },
+        data: { ...nodeData, label: nodeData.label || 'Group', width: newWidth, height: newHeight },
       });
     },
     [getNode, id, nodeData, updateNode]

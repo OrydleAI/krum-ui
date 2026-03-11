@@ -52,13 +52,13 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
       const activeView = ms.views[ms.activeViewId];
       const scopeNodeId = activeView?.scopeNodeId ?? null;
 
-      const groupNode: Node = {
+      const groupNode: Node & { c4ParentId?: string } = {
         id: groupId,
         type: 'group',
         position: { x: groupX, y: groupY },
+        ...(scopeNodeId ? { c4ParentId: scopeNodeId } : {}),
         data: {
           label: `Group ${state.nodes.filter((n: Node) => n.type === 'group').length + 1}`,
-          ...(scopeNodeId ? { c4ParentId: scopeNodeId } : {}),
         },
         style: {
           width: groupWidth,

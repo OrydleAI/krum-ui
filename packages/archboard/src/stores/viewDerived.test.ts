@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelEdge, ModelNode, ViewDefinition, WorkflowPosition } from '../types/workflow';
+import type { ModelEdge, ModelNode, ViewDefinition, WorkflowLayoutEntry } from '../types/workflow';
 import {
   deriveReactFlowEdges,
   deriveReactFlowNodes,
@@ -11,8 +11,8 @@ function makeView(overrides: Partial<ViewDefinition> = {}): ViewDefinition {
   return {
     id: 'view_default',
     name: 'Main',
-    nodeIds: [],
-    edgeIds: [],
+    kind: 'context',
+    membership: {},
     stickyNotes: {},
     layout: {},
     groupState: {},
@@ -106,7 +106,7 @@ describe('viewDerived', () => {
       },
     });
 
-    const derivedNodes = deriveReactFlowNodes(nodes, view);
+    const derivedNodes = deriveReactFlowNodes(nodes, {}, view);
     const ids = derivedNodes.map((n) => n.id);
 
     expect(ids).toContain('group1');
@@ -133,7 +133,7 @@ describe('viewDerived', () => {
       },
     };
 
-    const layout: Record<string, WorkflowPosition> = {
+    const layout: Record<string, WorkflowLayoutEntry> = {
       group1: { x: 100, y: 100, width: 300, height: 200 },
       child1: { x: 40, y: 30 },
     };
@@ -163,7 +163,7 @@ describe('viewDerived', () => {
       },
     };
 
-    const layout: Record<string, WorkflowPosition> = {
+    const layout: Record<string, WorkflowLayoutEntry> = {
       group1: { x: 100, y: 100, width: 600, height: 400 },
       child1: { x: 40, y: 30 },
     };

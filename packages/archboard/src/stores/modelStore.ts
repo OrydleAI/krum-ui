@@ -13,6 +13,8 @@
  *   `viewNavigationStack`  lives in workflowStore — never exported here
  */
 
+import { generateUniqueSlug } from '../utils/slugUtils';
+
 import { create } from 'zustand';
 import type { Viewport } from '@xyflow/react';
 import type {
@@ -50,6 +52,8 @@ export interface HistoryEntry {
   viewport: Viewport;
 }
 import { createEmptyWorkflow, DEFAULT_VIEW_CONFIG } from '../utils/modelMigration';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import { resolveVisibleSets } from './viewDerived';
 import {
   expandGroupBoundaries,
   shrinkGroupBoundaries,
@@ -122,10 +126,9 @@ function ensureViewDefinition(
     membership = view.membership;
   } else if (Array.isArray((view as Record<string, unknown>)?.nodeIds)) {
     const legacyNodeIds: string[] = (view as Record<string, unknown>).nodeIds as string[] ?? [];
-    const legacyEdgeIds: string[] = (view as Record<string, unknown>).edgeIds as string[] ?? [];
-    membership = { mode: 'manual', nodeIds: legacyNodeIds, edgeIds: legacyEdgeIds };
+    membership = { overrides: { addNodeIds: legacyNodeIds } };
   } else {
-    membership = { mode: 'derived' };
+    membership = {};
   }
 
   // Build stickyNotes from view.stickyNotes, fallback to legacyStickyNotes
@@ -266,13 +269,10 @@ export interface ModelStoreState {
    * Falls back to the first remaining view as active.
    */
   deleteView: (viewId: string) => void;
-  /** Set project-wide default view mode. */
-  setProjectViewMode: (mode: WorkflowViewConfig['defaultMode']) => void;
   /** Toggle context neighbor enrichment flag. */
   setIncludeContextNeighbors: (enabled: boolean) => void;
   /**
    * Update derived overrides for a specific view.
-   * Only applies when view membership mode is 'derived' or 'mixed'.
    */
   setDerivedOverrides: (
     viewId: string,
@@ -360,33 +360,42 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[state.activeViewId];
       if (!view) return state;
 
-      // For manual-mode views, add node to membership.nodeIds
-      let updatedMembership: ViewMembership = view.membership;
-      if (view.membership.mode === 'manual') {
-        const currentNodeIds = view.membership.nodeIds ?? [];
-        if (!currentNodeIds.includes(node.id)) {
-          updatedMembership = {
-            ...view.membership,
-            nodeIds: [...currentNodeIds, node.id],
-          };
-        }
-      }
-      // For derived/mixed: membership is computed by resolver — don't touch it
+      // Generate a unique slugId for the new node based on its label
+      const existingSlugs = new Set(
+        Object.values(state.nodes)
+          .map((n) => n.slugId)
+          .filter((s): s is string => !!s)
+      );
 
+      const newNode = { ...node };
+      if (!newNode.slugId && newNode.data?.label) {
+        newNode.slugId = generateUniqueSlug(newNode.data.label, existingSlugs);
+      }
+
+      // Derived overrides logic automatically includes scoped nodes.
+      // Explicit node additions via the palette are automatically part of the layout.
       return {
-        nodes: { ...state.nodes, [node.id]: node },
+        nodes: { ...state.nodes, [newNode.id]: newNode },
         views: {
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            membership: updatedMembership,
             layout: { ...view.layout, [node.id]: position },
           },
         },
       };
     }),
 
-  removeModelNode: (id) =>
+  removeModelNode: (id) => {
+    // 1. Cascade delete associated child view if it exists
+    const state = get();
+    const childViewId = state.nodeToChildView[id];
+    if (childViewId && state.views[childViewId]) {
+      // Use existing deleteView function to clean up the child view
+      // and its descendants structurally.
+      get().deleteView(childViewId);
+    }
+
     set((state) => {
       const { [id]: _removed, ...remainingNodes } = state.nodes;
       const view = state.views[state.activeViewId];
@@ -406,24 +415,10 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const { [id]: _layoutRemoved, ...remainingLayout } = view.layout;
       const { [id]: _gsRemoved, ...remainingGroupState } = view.groupState;
 
-      // Update membership for manual views
-      let updatedMembership: ViewMembership = view.membership;
-      if (view.membership.mode === 'manual') {
-        const filteredNodeIds = (view.membership.nodeIds ?? []).filter((nid) => nid !== id);
-        const filteredEdgeIds = (view.membership.edgeIds ?? []).filter(
-          (eid) => !removedEdgeIds.has(eid)
-        );
-        updatedMembership = {
-          ...view.membership,
-          nodeIds: filteredNodeIds,
-          edgeIds: filteredEdgeIds,
-        };
-      }
-
       // Also remove from nodeToChildView if mapped
       const { [id]: _childViewRemoved, ...remainingNodeToChildView } = state.nodeToChildView;
 
-      return {
+      const newState = {
         nodes: remainingNodes,
         edges: remainingEdges,
         nodeToChildView: remainingNodeToChildView,
@@ -431,13 +426,35 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
           ...state.views,
           [state.activeViewId]: {
             ...view,
-            membership: updatedMembership,
             layout: remainingLayout,
             groupState: remainingGroupState,
           },
         },
       };
-    }),
+
+      // Clean up the deleted node from all view membership overrides
+      for (const [viewId, v] of Object.entries(newState.views)) {
+        if (v.membership?.overrides) {
+          const removedAdd = v.membership.overrides.addNodeIds?.filter((nId: string) => nId !== id);
+          const removedRemove = v.membership.overrides.removeNodeIds?.filter((nId: string) => nId !== id);
+          
+          newState.views[viewId] = {
+            ...newState.views[viewId],
+            membership: {
+              ...v.membership,
+              overrides: {
+                ...v.membership.overrides,
+                addNodeIds: removedAdd?.length ? removedAdd : undefined,
+                removeNodeIds: removedRemove?.length ? removedRemove : undefined,
+              }
+            }
+          };
+        }
+      }
+
+      return newState;
+    });
+  },
 
   updateModelNode: (id, updates) =>
     set((state) => {
@@ -452,10 +469,29 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const existing = state.nodes[id];
       if (!existing) return state;
+
+      let newSlugId = existing.slugId;
+      // If label changed, generate a new slug
+      if (typeof data.label === 'string' && data.label !== existing.data.label) {
+        const existingSlugs = new Set(
+          Object.values(state.nodes)
+            .map((n) => n.slugId)
+            .filter((s): s is string => !!s)
+        );
+        // Exclude current slug from "existing" if we are renaming ourselves
+        if (existing.slugId) existingSlugs.delete(existing.slugId);
+        
+        newSlugId = generateUniqueSlug(data.label, existingSlugs);
+      }
+
       return {
         nodes: {
           ...state.nodes,
-          [id]: { ...existing, data: { ...existing.data, ...data } },
+          [id]: { 
+            ...existing, 
+            data: { ...existing.data, ...data },
+            ...(newSlugId ? { slugId: newSlugId } : {}),
+          },
         },
       };
     }),
@@ -469,27 +505,12 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[state.activeViewId];
       if (!view) return state;
 
-      // For manual-mode views, add edge to membership.edgeIds
-      let updatedMembership: ViewMembership = view.membership;
-      if (view.membership.mode === 'manual') {
-        const currentEdgeIds = view.membership.edgeIds ?? [];
-        if (!currentEdgeIds.includes(edge.id)) {
-          updatedMembership = {
-            ...view.membership,
-            edgeIds: [...currentEdgeIds, edge.id],
-          };
-        }
-      }
-      // For derived/mixed: edges are computed by resolver — don't touch membership
-
+      // Edge connectivity is automatically resolved based on visible nodes
       return {
         edges: { ...state.edges, [edge.id]: edge },
         views: {
           ...state.views,
-          [state.activeViewId]: {
-            ...view,
-            membership: updatedMembership,
-          },
+          [state.activeViewId]: view,
         },
       };
     }),
@@ -500,22 +521,11 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[state.activeViewId];
       if (!view) return { edges: remainingEdges };
 
-      let updatedMembership: ViewMembership = view.membership;
-      if (view.membership.mode === 'manual') {
-        updatedMembership = {
-          ...view.membership,
-          edgeIds: (view.membership.edgeIds ?? []).filter((eid) => eid !== id),
-        };
-      }
-
       return {
         edges: remainingEdges,
         views: {
           ...state.views,
-          [state.activeViewId]: {
-            ...view,
-            membership: updatedMembership,
-          },
+          [state.activeViewId]: view,
         },
       };
     }),
@@ -845,10 +855,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
         nodes[nodeId] = node as ModelNode;
       }
       const edges = { ...data.edges };
-      const legacyStickyNotes =
-        data.stickyNotes && typeof data.stickyNotes === 'object'
-          ? { ...data.stickyNotes, ...extractedStickyNotes }
-          : { ...extractedStickyNotes };
+      const legacyStickyNotes = { ...extractedStickyNotes };
       const allNodeIds = Object.keys(nodes);
       const allEdgeIds = Object.keys(edges);
 
@@ -941,8 +948,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       nodeToChildView: { ...state.nodeToChildView },
       nodes: { ...state.nodes },
       edges: { ...state.edges },
-      // Keep legacy key empty for backward compatibility with older consumers.
-      stickyNotes: {},
+
       views: { ...state.views },
       activeViewId: state.activeViewId,
     };
@@ -1024,7 +1030,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
         kind: 'context',
         parentViewId: null,
         scopeNodeId: null,
-        membership: { mode: state.viewConfig.defaultMode },
+        membership: {},
         layout: {},
         groupState: {},
         meta: { canvas: { zoom: 1, pan: { x: 0, y: 0 } } },
@@ -1050,13 +1056,24 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
 
     const childViewId = generateViewId();
     const kindLabels: Record<string, string> = { app: 'App View', component: 'Component View' };
+    const childViewName = node.data?.label ?? 'Node';
+    
+    // Generate view-level slug
+    const existingViewSlugs = new Set(
+      Object.values(state.views)
+        .map((v) => v.slugId)
+        .filter((s): s is string => !!s)
+    );
+    const slugId = generateUniqueSlug(childViewName, existingViewSlugs);
+
     const childView: ViewDefinition = {
       id: childViewId,
-      name: `${node.data?.label ?? 'Node'} — ${kindLabels[childKind] ?? childKind}`,
+      name: childViewName,
+      slugId,
       kind: childKind,
       parentViewId: state.activeViewId,
       scopeNodeId: nodeId,
-      membership: { mode: state.viewConfig.defaultMode },
+      membership: {},
       // Seed the scope node as a group at a predictable position so the child view
       // opens with a visible scope group already placed on the canvas.
       layout: { [nodeId]: { x: 50, y: 50, width: 700, height: 450 } },
@@ -1115,10 +1132,22 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
     set((state) => {
       const view = state.views[viewId];
       if (!view) return state;
+
+      let newSlugId = view.slugId;
+      if (name !== view.name) {
+        const existingViewSlugs = new Set(
+          Object.values(state.views)
+            .map((v) => v.slugId)
+            .filter((s): s is string => !!s)
+        );
+        if (view.slugId) existingViewSlugs.delete(view.slugId);
+        newSlugId = generateUniqueSlug(name, existingViewSlugs);
+      }
+
       return {
         views: {
           ...state.views,
-          [viewId]: { ...view, name },
+          [viewId]: { ...view, name, ...(newSlugId ? { slugId: newSlugId } : {}) },
         },
       };
     }),
@@ -1148,6 +1177,57 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
         if (!toDelete.has(vId)) remainingNodeToChildView[nId] = vId;
       }
 
+      // 1. Calculate nodes visible in the dying views
+      const dyingViewNodes = new Set<string>();
+      for (const vId of toDelete) {
+        const view = state.views[vId];
+        if (!view) continue;
+        const { nodeIds } = resolveVisibleSets(state.nodes, state.edges, view, state.viewConfig);
+        for (const id of nodeIds) {
+          if (view.scopeNodeId !== id) {
+            dyingViewNodes.add(id);
+          }
+        }
+      }
+
+      // 2. Calculate nodes visible in the surviving views or acting as parents of surviving child views
+      const survivingNodes = new Set<string>();
+      for (const view of Object.values(remainingViews)) {
+        const { nodeIds } = resolveVisibleSets(state.nodes, state.edges, view, state.viewConfig);
+        for (const id of nodeIds) {
+          if (view.scopeNodeId !== id) {
+            survivingNodes.add(id);
+          }
+        }
+      }
+      for (const nId of Object.keys(remainingNodeToChildView)) {
+        survivingNodes.add(nId);
+      }
+
+      // 3. The exclusively owned nodes are those in dyingViewNodes but not reproducing in survivingNodes
+      const exclusivelyOwnedNodes = new Set<string>();
+      for (const id of dyingViewNodes) {
+        if (!survivingNodes.has(id)) {
+          exclusivelyOwnedNodes.add(id);
+        }
+      }
+
+      // 4. Purge the exclusively owned nodes
+      const remainingNodes: Record<string, ModelNode> = {};
+      for (const [nId, node] of Object.entries(state.nodes)) {
+        if (!exclusivelyOwnedNodes.has(nId)) {
+          remainingNodes[nId] = node;
+        }
+      }
+
+      // 5. Purge any edges connected to the fully deleted nodes
+      const remainingEdges: Record<string, ModelEdge> = {};
+      for (const [eId, edge] of Object.entries(state.edges)) {
+        if (!exclusivelyOwnedNodes.has(edge.source.nodeId) && !exclusivelyOwnedNodes.has(edge.dest.nodeId)) {
+          remainingEdges[eId] = edge;
+        }
+      }
+
       // Determine new activeViewId
       let newActiveViewId = state.activeViewId;
       if (toDelete.has(state.activeViewId)) {
@@ -1156,16 +1236,13 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       }
 
       return {
+        nodes: remainingNodes,
+        edges: remainingEdges,
         views: remainingViews,
         nodeToChildView: remainingNodeToChildView,
         activeViewId: newActiveViewId,
       };
     }),
-
-  setProjectViewMode: (mode) =>
-    set((state) => ({
-      viewConfig: { ...state.viewConfig, defaultMode: mode },
-    })),
 
   setIncludeContextNeighbors: (enabled) =>
     set((state) => ({
@@ -1177,12 +1254,11 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[viewId];
       if (!view) return state;
       const m = view.membership;
-      if (m.mode !== 'derived' && m.mode !== 'mixed') return state;
 
-      const updatedMembership: ViewMembership =
-        m.mode === 'derived'
-          ? { ...m, overrides: { ...m.overrides, ...overrides } }
-          : { ...m, overrides: { ...m.overrides, ...overrides } };
+      const updatedMembership: ViewMembership = {
+        ...m,
+        overrides: { ...(m.overrides ?? {}), ...overrides },
+      };
 
       return {
         views: {
@@ -1197,60 +1273,21 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[state.activeViewId];
       if (!view || nodeIds.length === 0) return state;
 
-      const hideSet = new Set(nodeIds);
       const m = view.membership;
-
-      if (m.mode === 'manual') {
-        // Remove from nodeIds list
-        const filteredNodeIds = (m.nodeIds ?? []).filter((id) => !hideSet.has(id));
-
-        // Remove edges where either endpoint is a hidden node
-        const filteredEdgeIds = (m.edgeIds ?? []).filter((eid) => {
-          const edge = state.edges[eid];
-          if (!edge) return false;
-          return !hideSet.has(edge.source.nodeId) && !hideSet.has(edge.dest.nodeId);
-        });
-
-        // Remove layout entries for hidden nodes
-        const updatedLayout = { ...view.layout };
-        for (const id of nodeIds) {
-          delete updatedLayout[id];
-        }
-
-        return {
-          views: {
-            ...state.views,
-            [state.activeViewId]: {
-              ...view,
-              layout: updatedLayout,
-              membership: {
-                ...m,
-                nodeIds: filteredNodeIds,
-                edgeIds: filteredEdgeIds,
-              },
+      const existingRemove = m.overrides?.removeNodeIds ?? [];
+      const mergedRemove = Array.from(new Set([...existingRemove, ...nodeIds]));
+      return {
+        views: {
+          ...state.views,
+          [state.activeViewId]: {
+            ...view,
+            membership: {
+              ...m,
+              overrides: { ...(m.overrides ?? {}), removeNodeIds: mergedRemove },
             },
           },
-        };
-      }
-
-      if (m.mode === 'derived' || m.mode === 'mixed') {
-        const existingRemove = m.overrides?.removeNodeIds ?? [];
-        const mergedRemove = Array.from(new Set([...existingRemove, ...nodeIds]));
-        return {
-          views: {
-            ...state.views,
-            [state.activeViewId]: {
-              ...view,
-              membership: {
-                ...m,
-                overrides: { ...m.overrides, removeNodeIds: mergedRemove },
-              },
-            },
-          },
-        };
-      }
-
-      return state;
+        },
+      };
     }),
 
   removeNodeFromLayout: (nodeId) =>
@@ -1354,7 +1391,7 @@ export function nodeExistsInOtherViews(
   for (const [viewId, view] of Object.entries(views)) {
     if (viewId === activeViewId) continue;
     if (view.layout[nodeId]) return true;
-    if (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(nodeId)) {
+    if (view.membership.overrides?.addNodeIds?.includes(nodeId)) {
       return true;
     }
   }
@@ -1374,7 +1411,7 @@ export function otherViewCountForNode(
     if (viewId === activeViewId) continue;
     if (
       view.layout[nodeId] ||
-      (view.membership.mode === 'manual' && (view.membership.nodeIds ?? []).includes(nodeId))
+      view.membership.overrides?.addNodeIds?.includes(nodeId)
     ) {
       count++;
     }

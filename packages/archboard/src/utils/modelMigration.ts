@@ -32,7 +32,6 @@ const DEFAULT_ZOOM = 1;
 const DEFAULT_PAN: WorkflowPosition = { x: 0, y: 0 };
 
 export const DEFAULT_VIEW_CONFIG: WorkflowViewConfig = {
-  defaultMode: 'derived',
   includeContextNeighbors: false,
 };
 
@@ -276,9 +275,9 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
 
   // --- View ---
   const membership: ViewMembership = {
-    mode: 'manual',
-    nodeIds: allNodeIds,
-    edgeIds: allEdgeIds,
+    overrides: {
+      addNodeIds: allNodeIds,
+    }
   };
 
   const view: ViewDefinition = {
@@ -310,8 +309,7 @@ export function migrateV1ToV2(v1: LegacyWorkflowJSON): WorkflowJSON {
     nodeToChildView: {},
     nodes: modelNodes,
     edges: modelEdges,
-    // Legacy compatibility key; sticky notes now live under views[*].stickyNotes.
-    stickyNotes: {},
+
     views: { [DEFAULT_VIEW_ID]: view },
     activeViewId: DEFAULT_VIEW_ID,
   };
@@ -371,20 +369,14 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
     }
   }
 
-  // Derive node/edge ID sets from membership (backward compat: manual.nodeIds or derived all)
+  // Derive node/edge ID sets from membership
+  // Since we only have derived logic with overrides, we'll try to use overrides,
+  // or fall back to all nodes if we're not running the full derived resolver here.
   const membershipNodeIds: Set<string> = new Set(
-    activeView.membership.mode === 'manual'
-      ? activeView.membership.nodeIds
-      : activeView.membership.mode === 'mixed'
-        ? (activeView.membership.manual?.nodeIds ?? [])
-        : Object.keys(v2.nodes)
+    activeView.membership.overrides?.addNodeIds ?? Object.keys(v2.nodes)
   );
   const membershipEdgeIds: Set<string> = new Set(
-    activeView.membership.mode === 'manual'
-      ? (activeView.membership.edgeIds ?? Object.keys(v2.edges))
-      : activeView.membership.mode === 'mixed'
-        ? (activeView.membership.manual?.edgeIds ?? Object.keys(v2.edges))
-        : Object.keys(v2.edges)
+    Object.keys(v2.edges)
   );
 
   // Find all nodes that are descendants of collapsed groups
@@ -483,18 +475,17 @@ export function migrateV2ToV1(v2: WorkflowJSON): LegacyWorkflowJSON {
   }
 
   // Convert sticky notes (view-scoped primary, legacy top-level fallback).
+  const activeStickyNotes = activeView.stickyNotes as Record<string, ViewStickyNote> | undefined;
+  const sourceStickyNotes = activeStickyNotes ?? {};
+
   const stickyNotes: StickyNote[] = [];
-  const sourceStickyNotes =
-    Object.keys(activeView.stickyNotes || {}).length > 0
-      ? activeView.stickyNotes
-      : (v2.stickyNotes ?? {});
-  for (const [noteId, modelNote] of Object.entries(sourceStickyNotes)) {
-    const layoutEntry = activeView.layout[noteId] ?? { x: 0, y: 0 };
+  for (const [id, note] of Object.entries(sourceStickyNotes)) {
+    const layoutEntry = activeView.layout[id] ?? { x: 0, y: 0 };
     const stickyNote: StickyNote = {
-      id: modelNote.id,
+      id: note.id,
+      text: note.text,
+      color: note.color,
       position: { x: layoutEntry.x, y: layoutEntry.y },
-      text: modelNote.text,
-      color: modelNote.color,
       ...(typeof layoutEntry.width === 'number' ? { width: layoutEntry.width } : {}),
       ...(typeof layoutEntry.height === 'number' ? { height: layoutEntry.height } : {}),
     };
@@ -539,7 +530,6 @@ export function createEmptyWorkflow(): WorkflowJSON {
     nodeToChildView: {},
     nodes: {},
     edges: {},
-    stickyNotes: {},
     views: {
       [DEFAULT_VIEW_ID]: {
         id: DEFAULT_VIEW_ID,
@@ -547,7 +537,7 @@ export function createEmptyWorkflow(): WorkflowJSON {
         kind: 'context',
         parentViewId: null,
         scopeNodeId: null,
-        membership: { mode: 'derived' },
+        membership: {},
         stickyNotes: {},
         layout: {},
         groupState: {},

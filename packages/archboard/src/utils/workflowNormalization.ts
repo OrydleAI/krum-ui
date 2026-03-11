@@ -60,8 +60,12 @@ function normalizeWorkflowNode(value: unknown): WorkflowNode | null {
     return null;
   }
 
-  const data = isObject(value.data) ? { ...value.data } : {};
-  if (typeof data.label !== "string") {
+  const data: Record<string, unknown> = isObject(value.data) ? { ...value.data } : {};
+
+  if (typeof value.label === "string" && !data.label) {
+    data.label = value.label;
+  }
+  if (!data.label) {
     data.label = value.id;
   }
 
@@ -69,7 +73,7 @@ function normalizeWorkflowNode(value: unknown): WorkflowNode | null {
     id: value.id,
     type: typeof value.type === "string" && value.type.length > 0 ? value.type : "default",
     position: normalizePosition(value.position),
-    data,
+    data: data as WorkflowNode['data'],
   };
 
   if (value.parentId === null || typeof value.parentId === "string") {
@@ -82,7 +86,7 @@ function normalizeWorkflowNode(value: unknown): WorkflowNode | null {
     node.visible = value.visible;
   }
   if ("style" in value) {
-    (node as Record<string, unknown>).style = value.style;
+    (node as unknown as Record<string, unknown>).style = value.style;
   }
 
   return node;
@@ -470,51 +474,50 @@ export function normalizeWorkflowJSON(input: unknown): LegacyWorkflowJSON {
 // ============================================================================
 
 const DEFAULT_VIEW_CONFIG: WorkflowViewConfig = {
-  defaultMode: 'derived',
   includeContextNeighbors: false,
 };
 
 function normalizeViewConfig(value: unknown): WorkflowViewConfig {
   if (!isObject(value)) return { ...DEFAULT_VIEW_CONFIG };
-  const mode = value.defaultMode;
-  const defaultMode =
-    mode === 'manual' || mode === 'derived' || mode === 'mixed' ? mode : DEFAULT_VIEW_CONFIG.defaultMode;
   const includeContextNeighbors =
     typeof value.includeContextNeighbors === 'boolean'
       ? value.includeContextNeighbors
       : DEFAULT_VIEW_CONFIG.includeContextNeighbors;
-  return { defaultMode, includeContextNeighbors };
+  return { includeContextNeighbors };
 }
 
 function normalizeViewMembership(raw: unknown, legacyNodeIds?: string[], legacyEdgeIds?: string[]): ViewMembership {
-  // If existing membership object is present and valid, parse it
+  const membership: ViewMembership = {};
+  
   if (isObject(raw)) {
-    const mode = raw.mode;
-    if (mode === 'manual') {
+    const { include, exclude, overrides } = raw as Record<string, unknown>;
+    
+    if (isObject(include)) membership.include = include as any;
+    if (isObject(exclude)) membership.exclude = exclude as any;
+    if (isObject(overrides)) membership.overrides = overrides as any;
+    
+    // Legacy: mode 'manual' with nodeIds mapping
+    if (raw.mode === 'manual') {
       const nodeIds = Array.isArray(raw.nodeIds)
         ? (raw.nodeIds as unknown[]).filter((id): id is string => typeof id === 'string')
         : (legacyNodeIds ?? []);
-      const edgeIds = Array.isArray(raw.edgeIds)
-        ? (raw.edgeIds as unknown[]).filter((id): id is string => typeof id === 'string')
-        : (legacyEdgeIds ?? []);
-      const membership: ViewMembership = { mode: 'manual', nodeIds };
-      if (edgeIds.length > 0) membership.edgeIds = edgeIds;
-      return membership;
-    }
-    if (mode === 'derived') {
-      return { mode: 'derived' };
-    }
-    if (mode === 'mixed') {
-      return { mode: 'mixed', manual: {} };
+        
+      if (nodeIds.length > 0) {
+        if (!membership.overrides) membership.overrides = {};
+        membership.overrides.addNodeIds = nodeIds;
+      }
     }
   }
+
   // Backward-compat: legacy payload had top-level nodeIds/edgeIds on the view
-  if (legacyNodeIds !== undefined) {
-    const membership: ViewMembership = { mode: 'manual', nodeIds: legacyNodeIds };
-    if (legacyEdgeIds && legacyEdgeIds.length > 0) membership.edgeIds = legacyEdgeIds;
-    return membership;
+  if (legacyNodeIds !== undefined && legacyNodeIds.length > 0) {
+    if (!membership.overrides) membership.overrides = {};
+    if (!membership.overrides.addNodeIds) {
+      membership.overrides.addNodeIds = legacyNodeIds;
+    }
   }
-  return { mode: 'derived' };
+
+  return membership;
 }
 
 function normalizeViewKind(value: unknown): ViewKind {
@@ -589,12 +592,12 @@ function normalizeModelNode(id: string, raw: unknown): ModelNode | null {
       label: typeof data.label === 'string' ? data.label : id,
       description: typeof data.description === 'string' ? data.description : '',
       c4Type: typeof data.c4Type === 'string' ? (data.c4Type as ModelNode['data']['c4Type']) : 'system',
-      // Preserve c4ParentId in data for round-trip through ReactFlow layer
-      ...(typeof data.c4ParentId === 'string' ? { c4ParentId: data.c4ParentId } : {}),
     },
     ...(typeof raw.parentId === 'string' || raw.parentId === null ? { parentId: raw.parentId as string | null } : {}),
-    // Preserve top-level c4ParentId (used by ancestry resolver)
-    ...(typeof raw.c4ParentId === 'string' ? { c4ParentId: raw.c4ParentId } : {}),
+    // Map top-level c4ParentId and slugId
+    ...((typeof raw.c4ParentId === 'string' || typeof data.c4ParentId === 'string') 
+        ? { c4ParentId: (raw.c4ParentId as string) || (data.c4ParentId as string) } : {}),
+    ...(typeof raw.slugId === 'string' ? { slugId: raw.slugId } : {}),
   } as ModelNode;
   return node;
 }
@@ -605,14 +608,17 @@ function normalizeModelEdge(id: string, raw: unknown): ModelEdge | null {
   const data = isObject(raw.data) ? (raw.data as Record<string, unknown>) : {};
   const edge: ModelEdge = {
     id,
-    source: raw.source,
-    target: raw.target,
-    type: (raw.type === 'TB' ? 'TB' : 'LR') as 'LR' | 'TB',
+    source: {
+      nodeId: raw.source,
+      handle: typeof raw.sourceHandle === 'string' ? raw.sourceHandle : undefined,
+    },
+    dest: {
+      nodeId: raw.target,
+      handle: typeof raw.targetHandle === 'string' ? raw.targetHandle : undefined,
+    },
   };
-  if (typeof raw.sourceHandle === 'string') edge.sourceHandle = raw.sourceHandle;
-  if (typeof raw.targetHandle === 'string') edge.targetHandle = raw.targetHandle;
   const label = normalizeEdgeLabel(raw.label) ?? normalizeEdgeLabel(data.label);
-  if (label) edge.label = label;
+  if (label) edge.name = label;
   return edge;
 }
 
@@ -623,8 +629,6 @@ function normalizeModelStickyNote(id: string, raw: unknown): ModelStickyNote | n
     text: typeof raw.text === 'string' ? raw.text : '',
   };
   if (typeof raw.color === 'string') note.color = raw.color;
-  if (typeof raw.width === 'number' && Number.isFinite(raw.width)) note.width = raw.width;
-  if (typeof raw.height === 'number' && Number.isFinite(raw.height)) note.height = raw.height;
   return note;
 }
 
@@ -663,13 +667,7 @@ export function normalizeWorkflowV2JSON(input: unknown): WorkflowJSON {
     }
   }
 
-  const stickyNotes: Record<string, ModelStickyNote> = {};
-  if (isObject(raw.stickyNotes)) {
-    for (const [id, rawNote] of Object.entries(raw.stickyNotes)) {
-      const note = normalizeModelStickyNote(id, rawNote);
-      if (note) stickyNotes[id] = note;
-    }
-  }
+
 
   const views: Record<string, ViewDefinition> = {};
   if (isObject(raw.views)) {
@@ -691,7 +689,7 @@ export function normalizeWorkflowV2JSON(input: unknown): WorkflowJSON {
         kind: 'context',
         parentViewId: null,
         scopeNodeId: null,
-        membership: { mode: 'derived' },
+        membership: {},
         layout: {},
         groupState: {},
         meta: {
@@ -712,10 +710,6 @@ export function normalizeWorkflowV2JSON(input: unknown): WorkflowJSON {
         const node = nodes[nodeId];
         if (node && !node.c4ParentId) {
           node.c4ParentId = view.scopeNodeId;
-          // Also set in data so it round-trips through the ReactFlow layer
-          if (!node.data.c4ParentId) {
-            node.data.c4ParentId = view.scopeNodeId;
-          }
         }
       }
     }
@@ -727,7 +721,7 @@ export function normalizeWorkflowV2JSON(input: unknown): WorkflowJSON {
     nodeToChildView,
     nodes,
     edges,
-    stickyNotes,
+
     views,
     activeViewId,
   };

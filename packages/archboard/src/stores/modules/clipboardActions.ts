@@ -416,7 +416,7 @@ export const createClipboardActions = (set: any, get: any) => ({
           type: edge.type,
           animated: edge.animated,
           style: edge.style ? { ...edge.style } : undefined,
-          markerEnd: edge.markerEnd ? { ...edge.markerEnd } : undefined,
+          markerEnd: typeof edge.markerEnd === 'object' && edge.markerEnd !== null ? { ...edge.markerEnd } : edge.markerEnd,
           data: edge.data ? { ...edge.data, label: normalizeEdgeLabel(edge.data.label) } : undefined,
         };
         
