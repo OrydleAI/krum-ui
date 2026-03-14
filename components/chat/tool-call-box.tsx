@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ToolCall } from "@/lib/types/agent-state";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
 interface ToolCallBoxProps {
   toolCall: ToolCall;
@@ -73,6 +74,25 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
     }
   };
 
+  const riskLevel = useMemo(() => {
+    const toolName = name;
+    if (["write_file", "edit_file", "write_todos", "update_arch_canvas"].includes(toolName)) return "HIGH";
+    if (toolName === "execute") {
+      const cmd = String((args as any).command || "");
+      if (cmd.includes("rm ") || cmd.includes("delete")) return "CRITICAL";
+      return "HIGH";
+    }
+    if (["task", "think_tool"].includes(toolName)) return "MEDIUM";
+    return "LOW";
+  }, [name, args]);
+
+  const riskColor = {
+    LOW: "bg-green-500/50",
+    MEDIUM: "bg-yellow-500",
+    HIGH: "bg-orange-500",
+    CRITICAL: "bg-red-500",
+  }[riskLevel];
+
   return (
     <div className="border border-border bg-panel text-foreground rounded-sm">
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
@@ -83,6 +103,7 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
           >
             <div className="flex items-center gap-2 min-w-0">
               <Wrench size={13} className="text-muted-foreground shrink-0" />
+              <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", riskColor)} title={`Risk: ${riskLevel}`} />
               <span className="text-[11px] font-mono truncate">{name}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">

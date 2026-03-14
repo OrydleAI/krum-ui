@@ -129,6 +129,7 @@ export function useChat(
   const [staleTimeRemaining, setStaleTimeRemaining] = useState<number | null>(null);
   
   // Interrupt/Approval state
+  const [pendingInterrupts, setPendingInterrupts] = useState<Interrupt[]>([]);
   const [pendingInterrupt, setPendingInterrupt] = useState<Interrupt | null>(null);
   const [approvalCheckpoints, setApprovalCheckpoints] = useState<ApprovalCheckpoint[]>([]);
   const [isWaitingApproval, setIsWaitingApproval] = useState(false);
@@ -392,70 +393,68 @@ export function useChat(
         // Check for pending interrupts
         // @ts-ignore - interrupts might not be typed in SDK
         if (state.tasks && Array.isArray(state.tasks)) {
+          const queuedInterrupts: Interrupt[] = [];
+
           // @ts-ignore
-          const interruptTasks = state.tasks.filter((task: any) => 
-            task.interrupts && task.interrupts.length > 0
-          );
-          
-          if (interruptTasks.length > 0) {
-            // @ts-ignore
-            const interrupt = interruptTasks[0].interrupts[0];
-            const rawValue = interrupt.value as any;
-            
-            // Normalize: deepagents HITL sends HITLRequest {action_requests, review_configs}
-            // Legacy format sends InterruptData {type, agent, ...}
-            let interruptValue: InterruptData;
-            if (rawValue?.action_requests && Array.isArray(rawValue.action_requests)) {
-              // HITLRequest format from HumanInTheLoopMiddleware
-              const actions = rawValue.action_requests as Array<{name: string; args: Record<string, any>; description?: string}>;
-              const toolNames = actions.map((a: {name: string}) => a.name).join(', ');
-              const description = actions.map((a: {description?: string; name: string; args: Record<string, any>}) =>
-                a.description || `Tool: ${a.name}\nArgs: ${JSON.stringify(a.args)}`
-              ).join('\n\n');
-              interruptValue = {
-                type: 'approval',
-                agent: 'engineer' as AgentType,
-                question: `Approve ${toolNames}?`,
-                content: description,
-                full_content: description,
-                context: { hitl_request: rawValue },
-                timestamp: new Date().toISOString(),
-                instructions: `The agent wants to execute: ${toolNames}. Review the details and approve or reject.`,
+          const interruptTasks = state.tasks.filter((task: any) => task.interrupts && task.interrupts.length > 0);
+
+          for (const task of interruptTasks) {
+            for (const interrupt of task.interrupts) {
+              const rawValue = interrupt.value as any;
+
+              let interruptValue: InterruptData;
+              if (rawValue?.action_requests && Array.isArray(rawValue.action_requests)) {
+                const actions = rawValue.action_requests as Array<{ name: string; args: Record<string, any>; description?: string }>;
+                const toolNames = actions.map((a) => a.name).join(', ');
+                const description = actions
+                  .map((a) => a.description || `Tool: ${a.name}\nArgs: ${JSON.stringify(a.args)}`)
+                  .join('\n\n');
+                interruptValue = {
+                  type: 'approval',
+                  agent: 'engineer' as AgentType,
+                  question: `Approve ${toolNames}?`,
+                  content: description,
+                  full_content: description,
+                  context: { hitl_request: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: `The agent wants to execute: ${toolNames}. Review the details and decide approve/edit/reject/escalate.`,
+                };
+              } else {
+                interruptValue = (rawValue || {}) as InterruptData;
+              }
+
+              const normalizedInterrupt: Interrupt = {
+                id: interrupt.id || `interrupt-${Date.now()}-${Math.random()}`,
+                value: interruptValue,
+                resumable: interrupt.resumable ?? true,
+                ns: interrupt.ns,
               };
-            } else {
-              interruptValue = (rawValue || {}) as InterruptData;
+              queuedInterrupts.push(normalizedInterrupt);
+
+              if (interruptValue?.type === 'approval') {
+                const checkpoint: ApprovalCheckpoint = {
+                  id: normalizedInterrupt.id,
+                  agentName: interruptValue.agent || 'engineer',
+                  agentOutput: interruptValue.full_content || interruptValue.content || 'No content',
+                  timestamp: new Date(),
+                  status: "pending",
+                  interruptId: normalizedInterrupt.id,
+                  hitlRequest: rawValue?.action_requests ? rawValue : undefined,
+                };
+
+                setApprovalCheckpoints(prev => {
+                  if (prev.some(cp => cp.id === checkpoint.id)) {
+                    return prev;
+                  }
+                  return [...prev, { ...checkpoint, queueIndex: prev.length }];
+                });
+              }
             }
-            
-            setPendingInterrupt({
-              id: interrupt.id || `interrupt-${Date.now()}`,
-              value: interruptValue,
-              resumable: interrupt.resumable ?? true,
-              ns: interrupt.ns,
-            });
-            setIsWaitingApproval(true);
-            
-            // Create approval checkpoint from interrupt
-            if (interruptValue?.type === 'approval') {
-              const checkpoint: ApprovalCheckpoint = {
-                id: interrupt.id || `checkpoint-${Date.now()}`,
-                agentName: interruptValue.agent || 'engineer',
-                agentOutput: interruptValue.full_content || interruptValue.content || 'No content',
-                timestamp: new Date(),
-                status: "pending",
-                interruptId: interrupt.id,
-              };
-              
-              setApprovalCheckpoints(prev => {
-                // Avoid duplicates
-                if (prev.some(cp => cp.id === checkpoint.id)) {
-                  return prev;
-                }
-                return [...prev, checkpoint];
-              });
-            }
-          } else {
-            setPendingInterrupt(null);
           }
+
+          setPendingInterrupts(queuedInterrupts);
+          setPendingInterrupt(queuedInterrupts[0] ?? null);
+          setIsWaitingApproval(queuedInterrupts.length > 0);
         }
       } catch (error) {
         console.error("Error checking for interrupts:", error);
@@ -525,6 +524,7 @@ export function useChat(
       setIsStopped(false);
       setLastMessage(message);
       setPendingInterrupt(null);
+      setPendingInterrupts([]);
       setIsWaitingApproval(false);
 
       const humanMessage: Message = {
@@ -575,13 +575,23 @@ export function useChat(
    * Resume workflow from an interrupt (approve/reject/provide value)
    */
   const resumeFromInterrupt = useCallback(
-    async (resumeValue: boolean | string | Record<string, any>, feedback?: string) => {
+    async (
+      resumeValue: boolean | string | Record<string, any>,
+      feedback?: string,
+      checkpointId?: string,
+      decisionType?: "approve" | "edit" | "reject" | "escalate" | "request_changes",
+      editedAction?: Record<string, any>,
+    ) => {
       if (!enabled) {
         setChatError(RUNTIME_DISABLED_MESSAGE);
         return;
       }
 
-      if (!threadId || !pendingInterrupt) {
+      const activeInterrupt = checkpointId
+        ? pendingInterrupts.find((i) => i.id === checkpointId) || pendingInterrupt
+        : pendingInterrupt;
+
+      if (!threadId || !activeInterrupt) {
         console.error("Cannot resume: no thread or pending interrupt");
         return;
       }
@@ -593,13 +603,13 @@ export function useChat(
       
       try {
         // Update the checkpoint status optimistically
-        const checkpointId = pendingInterrupt.id;
-        if (checkpointId) {
+        const activeCheckpointId = activeInterrupt.id;
+        if (activeCheckpointId) {
           const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
-          
+
           setApprovalCheckpoints(prev =>
             prev.map(cp =>
-              cp.id === checkpointId || cp.interruptId === checkpointId
+              cp.id === activeCheckpointId || cp.interruptId === activeCheckpointId
                 ? { ...cp, status: approved ? "approved" : "rejected", feedback }
                 : cp
             )
@@ -611,20 +621,29 @@ export function useChat(
         //               { decisions: [{ type: "reject", message?: "..." }] }
         // One decision per action_request in the original HITLRequest.
         let finalResumeValue: any;
-        const isHitlInterrupt = pendingInterrupt.value?.context?.hitl_request;
+        const isHitlInterrupt = activeInterrupt.value?.context?.hitl_request;
         
         if (isHitlInterrupt) {
           const actionCount = isHitlInterrupt.action_requests?.length || 1;
-          const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
-          
-          if (approved) {
-            const decisions = Array.from({ length: actionCount }, () => ({ type: "approve" as const }));
-            finalResumeValue = { decisions };
-          } else {
-            const message = feedback || "User rejected the operation.";
-            const decisions = Array.from({ length: actionCount }, () => ({ type: "reject" as const, message }));
-            finalResumeValue = { decisions };
-          }
+          const normalizedDecision: "approve" | "edit" | "reject" | "escalate" | "request_changes" =
+            decisionType || (typeof resumeValue === 'boolean' ? (resumeValue ? "approve" : "reject") : "approve");
+
+          const decisions = Array.from({ length: actionCount }, (_, idx) => {
+            if (normalizedDecision === "edit" && editedAction) {
+              return { type: "edit" as const, edited_action: editedAction };
+            }
+            if (normalizedDecision === "reject") {
+              return { type: "reject" as const, message: feedback || "User rejected the operation." };
+            }
+            if (normalizedDecision === "request_changes") {
+              return { type: "request_changes" as const, message: feedback || "Requesting safer parameters before execution." };
+            }
+            if (normalizedDecision === "escalate") {
+              return { type: "escalate" as const, message: feedback || "Escalated by user for manual review." };
+            }
+            return { type: "approve" as const };
+          });
+          finalResumeValue = { decisions };
         } else {
           // Legacy/generic interrupt format
           finalResumeValue = resumeValue;
@@ -651,23 +670,31 @@ export function useChat(
         );
         
         // Clear pending interrupt
-        setPendingInterrupt(null);
-        setIsWaitingApproval(false);
+        const remainingInterrupts = pendingInterrupts.filter((i) => i.id !== activeInterrupt.id);
+        setPendingInterrupts(remainingInterrupts);
+        setPendingInterrupt(remainingInterrupts[0] ?? null);
+        setIsWaitingApproval(remainingInterrupts.length > 0);
         
       } catch (error: any) {
         console.error("Failed to resume from interrupt:", error);
         setChatError(error.message || "Failed to resume workflow");
       }
     },
-    [threadId, pendingInterrupt, stream, projectId, enabled],
+    [threadId, pendingInterrupt, pendingInterrupts, stream, projectId, enabled],
   );
 
   /**
    * Approve the current pending interrupt
    */
   const approveInterrupt = useCallback(
-    (feedback?: string) => {
-      return resumeFromInterrupt(true, feedback);
+    (checkpointId?: string, feedback?: string, editedAction?: Record<string, any>) => {
+      return resumeFromInterrupt(
+        true,
+        feedback,
+        checkpointId,
+        editedAction ? "edit" : "approve",
+        editedAction,
+      );
     },
     [resumeFromInterrupt],
   );
@@ -676,8 +703,15 @@ export function useChat(
    * Reject the current pending interrupt
    */
   const rejectInterrupt = useCallback(
-    (feedback?: string) => {
-      return resumeFromInterrupt(false, feedback);
+    (checkpointId?: string, feedback?: string) => {
+      return resumeFromInterrupt(false, feedback, checkpointId, "reject");
+    },
+    [resumeFromInterrupt],
+  );
+
+  const escalateInterrupt = useCallback(
+    (checkpointId?: string, feedback?: string) => {
+      return resumeFromInterrupt(false, feedback, checkpointId, "escalate");
     },
     [resumeFromInterrupt],
   );
@@ -739,6 +773,10 @@ export function useChat(
    */
   const getPendingCheckpoint = useCallback((): ApprovalCheckpoint | null => {
     return approvalCheckpoints.find(cp => cp.status === "pending") || null;
+  }, [approvalCheckpoints]);
+
+  const getPendingCheckpoints = useCallback((): ApprovalCheckpoint[] => {
+    return approvalCheckpoints.filter(cp => cp.status === "pending");
   }, [approvalCheckpoints]);
 
   /**
@@ -818,12 +856,15 @@ export function useChat(
     
     // Interrupt/Approval state
     pendingInterrupt,
+    pendingInterrupts,
     approvalCheckpoints,
     isWaitingApproval,
     approveInterrupt,
     rejectInterrupt,
+    escalateInterrupt,
     resumeFromInterrupt,
     getPendingCheckpoint,
+    getPendingCheckpoints,
     
     // Agent state
     currentAgent,

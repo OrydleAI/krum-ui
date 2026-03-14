@@ -72,9 +72,10 @@ interface ChatMessageAreaProps {
   authError?: string | null
 
   // Approval
-  pendingCheckpoint: ApprovalCheckpoint | null
-  onApproveCheckpoint: (checkpointId: string, feedback?: string) => void
+  pendingCheckpoints: ApprovalCheckpoint[]
+  onApproveCheckpoint: (checkpointId: string, feedback?: string, editedAction?: Record<string, any>) => void
   onRejectCheckpoint: (checkpointId: string, feedback: string) => void
+  onEscalateCheckpoint?: (checkpointId: string, feedback?: string) => void
 
   // Interaction
   selectedSubAgent: SubAgent | null
@@ -207,9 +208,10 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   isWaitingApproval,
   chatError,
   authError,
-  pendingCheckpoint,
+  pendingCheckpoints,
   onApproveCheckpoint,
   onRejectCheckpoint,
+  onEscalateCheckpoint,
   selectedSubAgent,
   onSelectSubAgent,
   onNewThread,
@@ -548,7 +550,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
     orderedMessagesForRender.length,
     isStopped,
     isWaitingApproval,
-    Boolean(pendingCheckpoint),
+    pendingCheckpoints.length,
     scrollMessagesToBottom,
   ])
 
@@ -704,19 +706,20 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             </>
           )}
 
-          {/* Pending Approval Checkpoint */}
-          {pendingCheckpoint && (
-            <div className="mb-4">
+          {/* Pending Approval Checkpoints */}
+          {pendingCheckpoints.map((checkpoint) => (
+            <div key={checkpoint.id} className="mb-4">
               <ApprovalCheckpointCard
-                checkpoint={pendingCheckpoint}
+                checkpoint={checkpoint}
                 onApprove={onApproveCheckpoint}
                 onReject={onRejectCheckpoint}
+                onEscalate={onEscalateCheckpoint}
               />
             </div>
-          )}
+          ))}
 
           {/* Waiting for Approval Indicator */}
-          {isWaitingApproval && !pendingCheckpoint && (
+          {isWaitingApproval && pendingCheckpoints.length === 0 && (
             <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
               <PauseCircle className="h-5 w-5" />
               <span className="text-sm font-medium">

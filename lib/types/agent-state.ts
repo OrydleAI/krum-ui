@@ -27,6 +27,44 @@ export type InterruptType =
   | "validation"
   | "tool_call";
 
+export interface ActionRequest {
+  name: string;
+  args: Record<string, any>;
+  description?: string;
+  action_class?: "READ" | "WRITE" | "EDIT" | "EXECUTE" | "NETWORK" | "DELETE" | "DELEGATE";
+  risk_level: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  risk_score?: number;
+  side_effect?: boolean;
+  blast_radius?: string;
+  decision_id?: string;
+  tool_call_id?: string;
+  timeout_seconds?: number;
+  safe_abort?: boolean;
+  requires_second_approval?: boolean;
+  constraints?: string[];
+  policy_reason: string;
+}
+
+export interface ReviewConfig {
+  action_name: string;
+  allowed_decisions: ("approve" | "edit" | "reject" | "escalate")[];
+}
+
+export interface HITLRequest {
+  action_requests: ActionRequest[];
+  review_configs: ReviewConfig[];
+  policy_version?: string;
+  policy_scope?: string;
+  fail_closed?: boolean;
+  created_at?: string;
+}
+
+export interface Decision {
+  type: "approve" | "edit" | "reject" | "escalate" | "request_changes";
+  edited_action?: Record<string, any>;
+  message?: string;
+}
+
 // Interrupt data structure from LangGraph
 export interface InterruptData {
   type: InterruptType;
@@ -225,6 +263,9 @@ export interface ApprovalCheckpoint {
   status: "pending" | "approved" | "rejected";
   feedback?: string;
   interruptId?: string;
+  hitlRequest?: HITLRequest;
+  queueIndex?: number;
+  escalationSuggested?: boolean;
 }
 
 // Stream state info for detecting interrupts

@@ -8,6 +8,9 @@ import { useTerminalWs } from "@/hooks/use-terminal-ws"
 import { useTerminalStore } from "@/lib/stores/terminal-store"
 import { closeTerminalSession } from "@/lib/actions/terminals"
 
+// Store resource limits from server for display
+let sessionResourceLimits: Record<string, string> | null = null
+
 interface TerminalInstanceProps {
   projectId: number
   sessionId: string
@@ -102,7 +105,7 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
 
   // Callbacks for WS messages
   const handleOutput = useCallback(
-    (msg: { data: string; stream: string; exitCode: number; cwd: string }) => {
+    (msg: { data: string; stream: string }) => {
       const term = xtermRef.current
       if (!term) return
 
@@ -116,13 +119,20 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
         }
       }
 
-      // Update cwd from server response
+    },
+    [],
+  )
+
+  const handleExit = useCallback(
+    (msg: { exitCode: number; cwd: string; durationMs?: number }) => {
+      const term = xtermRef.current
+      if (!term) return
+
       if (msg.cwd) {
         cwdRef.current = msg.cwd
         updateSession(sessionId, { cwd: msg.cwd })
       }
 
-      // Show new prompt
       setExecuting(sessionId, false)
       writePrompt(term, msg.cwd || cwdRef.current)
       inputBufferRef.current = ""
@@ -132,7 +142,7 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
   )
 
   const handleStatus = useCallback(
-    (status: string, data?: string, _shell?: string) => {
+    (status: string, data?: string, _shell?: string, resourceLimits?: Record<string, string>) => {
       const term = xtermRef.current
       if (!term) return
 
@@ -141,6 +151,9 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
         if (data) {
           cwdRef.current = data
           updateSession(sessionId, { cwd: data })
+        }
+        if (resourceLimits) {
+          sessionResourceLimits = resourceLimits
         }
 
         // Welcome banner
@@ -152,8 +165,20 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
         term.write("╚══════════════════════════════════════════════╝\r\n")
         term.write("\x1b[0m")
         term.write("\x1b[2m  bash shell • env vars persist • cd works\x1b[0m\r\n")
-        term.write("\r\n")
 
+        // Show resource limits if available
+        if (resourceLimits) {
+          term.write("\r\n\x1b[2m  Resources: ")
+          if (resourceLimits.cpu) term.write(`CPU ${resourceLimits.cpu}  `)
+          if (resourceLimits.memory) term.write(`Mem ${resourceLimits.memory}  `)
+          if (resourceLimits.disk) term.write(`Disk ${resourceLimits.disk}`)
+          term.write("\x1b[0m\r\n")
+          if (resourceLimits.plan_tier) {
+            term.write(`\x1b[2m  Plan: ${resourceLimits.plan_tier}  •  Rate: ${resourceLimits.rate_limit || '60/min'}\x1b[0m\r\n`)
+          }
+        }
+
+        term.write("\r\n")
         writePrompt(term)
       } else if (status === "closed") {
         connectedRef.current = false
@@ -173,12 +198,41 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
     }
   }, [writePrompt])
 
+  const handleFilterBlocked = useCallback((message: string, cwd: string) => {
+    const term = xtermRef.current
+    if (!term) return
+    if (cwd) cwdRef.current = cwd
+    term.write(`\x1b[1;31m✗ Blocked: ${message}\x1b[0m\r\n`)
+    setExecuting(sessionId, false)
+    writePrompt(term, cwd || cwdRef.current)
+    inputBufferRef.current = ""
+    cursorPosRef.current = 0
+  }, [sessionId, setExecuting, writePrompt])
+
+  const handleSessionError = useCallback((message: string, retryable: boolean) => {
+    const term = xtermRef.current
+    if (!term) return
+    term.write(`\r\n\x1b[1;31m● Session error: ${message}\x1b[0m\r\n`)
+    if (retryable) {
+      term.write("\x1b[2m  Retrying...\x1b[0m\r\n")
+    } else {
+      term.write("\x1b[2m  Session is no longer available.\x1b[0m\r\n")
+      connectedRef.current = false
+      updateSession(sessionId, { status: "closed" })
+    }
+    setExecuting(sessionId, false)
+    if (connectedRef.current) writePrompt(term)
+  }, [sessionId, setExecuting, updateSession, writePrompt])
+
   const { sendInput, sendResize } = useTerminalWs({
     projectId,
     sessionId,
     onOutput: handleOutput,
+    onExit: handleExit,
     onStatus: handleStatus,
     onError: handleError,
+    onFilterBlocked: handleFilterBlocked,
+    onSessionError: handleSessionError,
   })
 
   // Initialize xterm
@@ -268,7 +322,7 @@ export function TerminalInstance({ projectId, sessionId }: TerminalInstanceProps
           term.write("  cat / less       View file contents\r\n")
           term.write("  cp / mv / rm     Copy, move, remove files\r\n")
           term.write("  mkdir / touch    Create directories and files\r\n")
-          term.write("  chmod / chown    Change permissions (user dirs only)\r\n")
+          term.write("  chmod            Limited permission changes (dangerous modes blocked)\r\n")
           term.write("  grep / sed / awk Text processing\r\n")
           term.write("\r\n")
           term.write("  \x1b[1;33mDevelopment:\x1b[0m\r\n")
