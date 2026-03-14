@@ -31,8 +31,12 @@ function getWsUrl(projectId: number, sessionId: string, userId: string): string 
 interface OutputMessage {
   data: string;
   stream: string;
+}
+
+interface ExitMessage {
   exitCode: number;
   cwd: string;
+  durationMs?: number;
 }
 
 interface UseTerminalWsOptions {
@@ -40,10 +44,16 @@ interface UseTerminalWsOptions {
   sessionId: string;
   /** Callback when command output arrives */
   onOutput: (msg: OutputMessage) => void;
+  /** Callback when a command exits */
+  onExit?: (msg: ExitMessage) => void;
   /** Callback on status change (connected, closed) */
-  onStatus?: (status: string, data?: string, shell?: string) => void;
+  onStatus?: (status: string, data?: string, shell?: string, resourceLimits?: Record<string, string>) => void;
   /** Callback on error */
   onError?: (message: string) => void;
+  /** Callback when a command is blocked by the security filter */
+  onFilterBlocked?: (message: string, cwd: string) => void;
+  /** Callback on session-level error (crash, disconnect) */
+  onSessionError?: (message: string, retryable: boolean) => void;
 }
 
 const MAX_RECONNECT_ATTEMPTS = 5;
@@ -52,8 +62,11 @@ export function useTerminalWs({
   projectId,
   sessionId,
   onOutput,
+  onExit,
   onStatus,
   onError,
+  onFilterBlocked,
+  onSessionError,
 }: UseTerminalWsOptions) {
   const { data: session } = useSession();
   const userId = session?.user?.id;
@@ -87,19 +100,31 @@ export function useTerminalWs({
       try {
         const msg = JSON.parse(event.data);
         switch (msg.type) {
+          case 'terminal.output':
           case 'output':
             onOutput({
               data: msg.data ?? '',
               stream: msg.stream ?? 'stdout',
-              exitCode: msg.exit_code ?? 0,
+            });
+            break;
+          case 'terminal.exit':
+            onExit?.({
+              exitCode: msg.exitCode ?? 0,
               cwd: msg.cwd ?? '',
+              durationMs: msg.durationMs,
             });
             break;
           case 'status':
-            onStatus?.(msg.status, msg.data, msg.shell);
+            onStatus?.(msg.status, msg.data, msg.shell, msg.resource_limits);
             break;
           case 'error':
             onError?.(msg.data ?? 'Unknown error');
+            break;
+          case 'filter.blocked':
+            onFilterBlocked?.(msg.data ?? 'Command blocked', msg.cwd ?? '');
+            break;
+          case 'session.error':
+            onSessionError?.(msg.data ?? 'Session error', msg.retryable ?? false);
             break;
           case 'pong':
             // Keep-alive response — no action needed
@@ -107,7 +132,7 @@ export function useTerminalWs({
         }
       } catch {
         // Non-JSON message — write raw
-        onOutput({ data: event.data, stream: 'stdout', exitCode: 0, cwd: '' });
+        onOutput({ data: event.data, stream: 'stdout' });
       }
     };
 
@@ -131,7 +156,7 @@ export function useTerminalWs({
         onError?.('WebSocket connection lost. Reconnecting...');
       }
     };
-  }, [userId, projectId, sessionId, onOutput, onStatus, onError, setWs]);
+  }, [userId, projectId, sessionId, onOutput, onExit, onStatus, onError, onFilterBlocked, onSessionError, setWs]);
 
   // Send a command through the WebSocket
   const sendInput = useCallback(
