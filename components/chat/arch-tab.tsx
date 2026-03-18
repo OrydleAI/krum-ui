@@ -36,6 +36,14 @@ export function ArchTab({ projectId }: ArchTabProps) {
   const [reloadToken, setReloadToken] = useState(0);
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
 
+  // Auto-reload when diagram agent submits operations
+  const archReloadToken = useArchCacheStore((s) => s.archReloadToken);
+  useEffect(() => {
+    if (archReloadToken > 0) {
+      setReloadToken((t) => t + 1);
+    }
+  }, [archReloadToken]);
+
   // Mutual exclusion: node side panel ↔ chat panel
   const isChatPanelCollapsed = useUIStore((s) => s.isChatPanelCollapsed);
   const setIsChatPanelCollapsed = useUIStore((s) => s.setIsChatPanelCollapsed);

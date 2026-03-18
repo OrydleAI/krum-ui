@@ -82,6 +82,15 @@ export function toSubAgent(toolCall: ToolCall): SubAgent {
   };
 }
 
+/**
+ * Check if a langgraph_checkpoint_ns string indicates this message
+ * is from inside a subgraph (contains a "tools:" segment).
+ */
+function isSubgraphCheckpointNs(ns: unknown): boolean {
+  if (typeof ns !== "string") return false;
+  return ns.includes("tools:");
+}
+
 export function buildMessageExecutionContextMap(
   processedMessages: ProcessedMessage[],
   getMessagesMetadata?: (
@@ -102,20 +111,6 @@ export function buildMessageExecutionContextMap(
     activeTaskBySubagent.set(subagentType, existing);
     if (!activeTaskIds.includes(taskId)) {
       activeTaskIds.push(taskId);
-    }
-  };
-
-  const removeActiveTask = (subagentType: string, taskId: string) => {
-    const existing = activeTaskBySubagent.get(subagentType) ?? [];
-    const next = existing.filter((id) => id !== taskId);
-    if (next.length === 0) {
-      activeTaskBySubagent.delete(subagentType);
-    } else {
-      activeTaskBySubagent.set(subagentType, next);
-    }
-    const taskIndex = activeTaskIds.indexOf(taskId);
-    if (taskIndex !== -1) {
-      activeTaskIds.splice(taskIndex, 1);
     }
   };
 
@@ -144,25 +139,47 @@ export function buildMessageExecutionContextMap(
     for (const taskCall of taskCalls) {
       const subagentType = getSubagentTypeFromTaskCall(taskCall);
       if (!subagentType) continue;
-      if (taskCall.status === "pending") {
-        addActiveTask(subagentType, taskCall.id);
-      }
+      // Register ALL task calls (regardless of status) so attribution works
+      // even when the batch contains the completion result.
+      addActiveTask(subagentType, taskCall.id);
       subagentTypeByTaskId.set(taskCall.id, subagentType);
     }
 
-    let parentTaskId = getLatestTaskForSubagent(sourceNode);
+    // Check if this message comes from inside a subgraph via checkpoint namespace.
+    const checkpointNs = metadata?.streamMetadata?.langgraph_checkpoint_ns
+      ?? metadata?.streamMetadata?.checkpoint_ns
+      ?? (message as any)?.additional_kwargs?.langgraph_checkpoint_ns;
+    const isFromSubgraph = isSubgraphCheckpointNs(checkpointNs);
 
-    if (!parentTaskId && lineageNodes.length > 0) {
+    // Supervisor messages should never be attributed to a subagent
+    const isSupervisor = sourceNode === "supervisor" || (!sourceNode && taskCalls.length > 0);
+
+    // Priority 1: Match source node to agent type (works when node name = agent name)
+    let parentTaskId = isSupervisor ? undefined : getLatestTaskForSubagent(sourceNode);
+
+    // Priority 2: Check lineage path
+    if (!parentTaskId && !isSupervisor && lineageNodes.length > 0) {
       for (let lineageIndex = lineageNodes.length - 1; lineageIndex >= 0; lineageIndex -= 1) {
         parentTaskId = getLatestTaskForSubagent(lineageNodes[lineageIndex]);
         if (parentTaskId) break;
       }
     }
 
-    // Conservative fallback for turns that lack lineage metadata:
-    // if exactly one active task exists, attribute message to it.
-    if (!parentTaskId && activeTaskIds.length === 1) {
+    // Priority 3: If message is from a subgraph (checkpoint_ns has "tools:"),
+    // attribute to the most recently registered task.
+    if (!parentTaskId && !isSupervisor && isFromSubgraph && activeTaskIds.length > 0) {
+      parentTaskId = activeTaskIds[activeTaskIds.length - 1];
+    }
+
+    // Priority 4: If exactly one active task and message is not from supervisor,
+    // attribute to it.
+    if (!parentTaskId && !isSupervisor && activeTaskIds.length === 1) {
       parentTaskId = activeTaskIds[0];
+    }
+
+    // Don't attribute supervisor-level messages (those with task tool calls) to themselves
+    if (parentTaskId && taskCalls.length > 0 && taskCalls.some(tc => tc.id === parentTaskId)) {
+      parentTaskId = undefined;
     }
 
     contextMap.set(messageId, {
@@ -173,13 +190,10 @@ export function buildMessageExecutionContextMap(
         : undefined,
     });
 
-    for (const taskCall of taskCalls) {
-      if (taskCall.status === "completed" || taskCall.status === "error" || taskCall.status === "interrupted") {
-        const subagentType = getSubagentTypeFromTaskCall(taskCall);
-        if (!subagentType) continue;
-        removeActiveTask(subagentType, taskCall.id);
-      }
-    }
+    // NOTE: We intentionally do NOT remove completed tasks from activeTaskIds.
+    // During batch processing (reload or fast streaming), the task completion
+    // result arrives in the same batch as child messages, causing the task
+    // to be removed before its children are processed.
   }
 
   return contextMap;

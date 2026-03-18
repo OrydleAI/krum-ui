@@ -1,11 +1,12 @@
 "use client"
 
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button"
 import { Copy, User, Bot } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
 import type { MessageExecutionContext, SubAgent, ToolCall } from "@/lib/types/agent-state"
 import { Message } from "@langchain/langgraph-sdk"
+import type { SubagentStream } from "@langchain/langgraph-sdk/react"
 import { extractStringFromMessageContent } from "@/lib/utils"
 import { MarkdownContent } from "./markdown-content"
 import { ToolCallBox } from "./tool-call-box";
@@ -23,6 +24,7 @@ import {
 interface ChatMessageProps {
   message: Message;
   toolCalls: ToolCall[];
+  sdkSubagents?: SubagentStream[];
   nestedMessages?: Array<{
     id: string;
     content: string;
@@ -38,6 +40,8 @@ interface ChatMessageProps {
   showAgentLabel?: boolean;
   onSelectSubAgent: (subAgent: SubAgent) => void;
   selectedSubAgent: SubAgent | null;
+  /** Subgraph checkpoint messages for reload reconstruction (keyed by tool call ID) */
+  subgraphMessages?: Map<string, Message[]>;
 }
 
 function getFirstStringValue(
@@ -79,8 +83,38 @@ function getThinkingContent(toolCall: ToolCall): string {
   return "Processing...";
 }
 
+function mapSdkToolCallToToolCall(
+  sdkToolCall: {
+    id: string;
+    call: any;
+    result?: any;
+    state: "pending" | "completed" | "error";
+  },
+): ToolCall {
+  const call = sdkToolCall.call ?? {};
+  return {
+    id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
+    name:
+      (typeof call.name === "string" && call.name) ||
+      (typeof call.function?.name === "string" && call.function.name) ||
+      "tool",
+    args:
+      (call.args && typeof call.args === "object" ? call.args : undefined) ||
+      {},
+    result: sdkToolCall.result
+      ? extractStringFromMessageContent(sdkToolCall.result as Message)
+      : undefined,
+    status:
+      sdkToolCall.state === "error"
+        ? "error"
+        : sdkToolCall.state === "completed"
+          ? "completed"
+          : "pending",
+  };
+}
+
 export const ChatMessage = React.memo<ChatMessageProps>(
-  ({ message, toolCalls, nestedMessages = [], messageMetadata, executionContext, showAvatar, showAgentLabel = true, onSelectSubAgent, selectedSubAgent }) => {
+  ({ message, toolCalls, sdkSubagents = [], nestedMessages = [], messageMetadata, executionContext, showAvatar, showAgentLabel = true, onSelectSubAgent, selectedSubAgent, subgraphMessages }) => {
     const isUser = message.type === "human";
     const messageContent = extractStringFromMessageContent(message);
     const hasContent = messageContent && messageContent.trim() !== "";
@@ -129,7 +163,151 @@ export const ChatMessage = React.memo<ChatMessageProps>(
         childToolCalls: ToolCall[];
       }> = [];
 
+      // Use SDK subagent path only if the SDK actually has message/toolCall data.
+      // When filterSubagentMessages is false (or server doesn't deliver messages-tuple
+      // events), SDK subagents exist for status tracking but have empty messages —
+      // fall through to the manual nestedMessages attribution path instead.
+      const sdkHasMessageData = sdkSubagents.length > 0 && sdkSubagents.some(
+        (s) => s.messages.length > 0 || s.toolCalls.length > 0
+      );
+
+      if (sdkHasMessageData) {
+        for (const sdkSubagent of sdkSubagents) {
+          const rawSubagentType =
+            (typeof sdkSubagent.toolCall?.args?.subagent_type === "string" &&
+              sdkSubagent.toolCall.args.subagent_type) ||
+            "subagent";
+          const normalizedName = normalizeNodeName(rawSubagentType) || rawSubagentType;
+          const parentTaskCall = taskCalls.find((toolCall) => toolCall.id === sdkSubagent.id);
+          const status: SubAgent["status"] =
+            sdkSubagent.status === "error"
+              ? "error"
+              : sdkSubagent.status === "running"
+                ? "active"
+                : sdkSubagent.status === "complete"
+                  ? "completed"
+                  : "pending";
+
+          const timelineSubAgent: SubAgent = {
+            id: sdkSubagent.id,
+            name: "task",
+            subAgentName: normalizedName,
+            input: sdkSubagent.toolCall?.args ?? {},
+            output: sdkSubagent.result ?? undefined,
+            status,
+          };
+
+          if (parentTaskCall) {
+            consumedToolCallIds.add(parentTaskCall.id);
+          }
+
+          // If SDK subagent has no messages (reload case), try subgraph checkpoint data
+          let childSourceMessages = (sdkSubagent.messages as Message[]) ?? [];
+          if (childSourceMessages.length === 0 && subgraphMessages?.has(sdkSubagent.id)) {
+            childSourceMessages = subgraphMessages.get(sdkSubagent.id) ?? [];
+          }
+
+          const childMessages = childSourceMessages
+            .map((childMessage, childIndex) => {
+              const sdkCallsForMessage =
+                childMessage.type === "ai"
+                  ? (sdkSubagent as any).getToolCalls?.(childMessage) ?? []
+                  : [];
+
+              return {
+                id: childMessage.id ?? `${sdkSubagent.id}-msg-${childIndex}`,
+                content: extractStringFromMessageContent(childMessage),
+                sourceNode:
+                  normalizeNodeName(
+                    (childMessage as any)?.additional_kwargs?.langgraph_node as string | undefined,
+                  ) || normalizedName,
+                toolCalls: sdkCallsForMessage.map(mapSdkToolCallToToolCall),
+              };
+            })
+            .filter((child) => child.content.trim().length > 0 || child.toolCalls.length > 0);
+
+          const orphanToolMessageCalls: ToolCall[] = (childSourceMessages as any[])
+            .filter((rawChildMessage) => rawChildMessage?.type === "tool")
+            .map((rawToolMessage, rawIndex) => {
+              const toolCallId =
+                (typeof rawToolMessage?.tool_call_id === "string" && rawToolMessage.tool_call_id) ||
+                `${sdkSubagent.id}-tool-msg-${rawIndex}`;
+              return {
+                id: toolCallId,
+                name:
+                  (typeof rawToolMessage?.name === "string" && rawToolMessage.name) || "tool",
+                args: {},
+                result: extractStringFromMessageContent(rawToolMessage as Message),
+                status:
+                  rawToolMessage?.status === "error" ||
+                  rawToolMessage?.additional_kwargs?.is_error === true
+                    ? "error"
+                    : "completed",
+              } as ToolCall;
+            });
+
+          const childToolCallsFromStream: ToolCall[] = sdkSubagent.toolCalls.map((callWithResult) => {
+            consumedToolCallIds.add(callWithResult.id);
+            return mapSdkToolCallToToolCall(callWithResult as any);
+          });
+
+          const childToolCallById = new Map<string, ToolCall>();
+          for (const childMessage of childMessages) {
+            for (const call of childMessage.toolCalls) {
+              childToolCallById.set(call.id, call);
+            }
+          }
+          for (const streamCall of childToolCallsFromStream) {
+            const existing = childToolCallById.get(streamCall.id);
+            if (existing) {
+              existing.result = streamCall.result ?? existing.result;
+              existing.status = streamCall.status === "error" ? "error" : streamCall.status;
+              existing.args = Object.keys(existing.args || {}).length > 0 ? existing.args : streamCall.args;
+              existing.name = existing.name || streamCall.name;
+            } else {
+              childToolCallById.set(streamCall.id, streamCall);
+            }
+          }
+          for (const orphanCall of orphanToolMessageCalls) {
+            if (!childToolCallById.has(orphanCall.id)) {
+              childToolCallById.set(orphanCall.id, orphanCall);
+            }
+          }
+
+          const allChildToolCalls = Array.from(childToolCallById.values());
+
+          if (childMessages.length === 0 && allChildToolCalls.length === 0 && parentTaskCall) {
+            childMessages.push({
+              id: `${parentTaskCall.id}-task`,
+              content: "",
+              sourceNode: normalizedName,
+              toolCalls: [parentTaskCall],
+            });
+          }
+
+          timelines.push({
+            subAgent: timelineSubAgent,
+            childMessages,
+            childThinkCalls: allChildToolCalls.filter(isThinkToolCall),
+            childToolCalls: allChildToolCalls.filter((toolCall) => !isThinkToolCall(toolCall)),
+          });
+        }
+
+        return { timelines, consumedToolCallIds };
+      }
+
       if (subAgents.length > 0) {
+        // Build a lookup from SDK subagents for status (pending/running/complete)
+        const sdkStatusById = new Map<string, SubAgent["status"]>();
+        for (const sdkSub of sdkSubagents) {
+          sdkStatusById.set(sdkSub.id,
+            sdkSub.status === "error" ? "error"
+              : sdkSub.status === "running" ? "active"
+              : sdkSub.status === "complete" ? "completed"
+              : "pending"
+          );
+        }
+
         const timelinesByTaskId = new Map<
           string,
           {
@@ -148,6 +326,10 @@ export const ChatMessage = React.memo<ChatMessageProps>(
         const seenToolCallIdsByTaskId = new Map<string, Set<string>>();
 
         for (const subAgent of subAgents) {
+          // Override status from SDK subagent if available (more accurate than tool-call-based)
+          const sdkStatus = sdkStatusById.get(subAgent.id);
+          if (sdkStatus) subAgent.status = sdkStatus;
+
           consumedToolCallIds.add(subAgent.id);
           const timeline = {
             subAgent,
@@ -333,7 +515,9 @@ export const ChatMessage = React.memo<ChatMessageProps>(
       messageContent,
       nonTaskNonThinkToolCalls,
       nestedMessages,
+      sdkSubagents,
       subAgents,
+      subgraphMessages,
       thinkToolCalls,
     ]);
 
@@ -354,19 +538,30 @@ export const ChatMessage = React.memo<ChatMessageProps>(
       return JSON.stringify(subAgents);
     }, [subAgents]);
 
+    const selectedSubAgentRef = useRef<SubAgent | null>(selectedSubAgent);
+    selectedSubAgentRef.current = selectedSubAgent;
+    const lastSyncedSubAgentSignatureRef = useRef<string | null>(null);
+
     useEffect(() => {
-      if (
-        subAgents.some(
-          (subAgent: SubAgent) => subAgent.id === selectedSubAgent?.id,
-        )
-      ) {
-        onSelectSubAgent(
-          subAgents.find(
-            (subAgent: SubAgent) => subAgent.id === selectedSubAgent?.id,
-          )!,
-        );
-      }
-    }, [selectedSubAgent, onSelectSubAgent, subAgentsString]);
+      const currentSelected = selectedSubAgentRef.current;
+      if (!currentSelected) return;
+
+      const fresh = subAgents.find(
+        (subAgent: SubAgent) => subAgent.id === currentSelected.id,
+      );
+      if (!fresh) return;
+
+      const signature = JSON.stringify({
+        id: fresh.id,
+        status: fresh.status,
+        input: fresh.input,
+        output: fresh.output,
+      });
+
+      if (lastSyncedSubAgentSignatureRef.current === signature) return;
+      lastSyncedSubAgentSignatureRef.current = signature;
+      onSelectSubAgent(fresh);
+    }, [onSelectSubAgent, subAgentsString]);
 
     return (
       <div

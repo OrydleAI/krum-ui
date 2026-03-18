@@ -10,12 +10,16 @@ interface ArchCacheEntry {
 
 interface ArchCacheState {
   cacheByProjectId: Record<number, ArchCacheEntry>;
+  /** Incremented when the diagram agent submits operations; arch-tab subscribes to trigger reload */
+  archReloadToken: number;
   setProjectCache: (projectId: number, entry: ArchCacheEntry) => void;
   clearProjectCache: (projectId: number) => void;
+  bumpArchReload: () => void;
 }
 
 export const useArchCacheStore = create<ArchCacheState>()((set) => ({
   cacheByProjectId: {},
+  archReloadToken: 0,
   setProjectCache: (projectId, entry) =>
     set((state) => ({
       cacheByProjectId: {
@@ -29,4 +33,6 @@ export const useArchCacheStore = create<ArchCacheState>()((set) => ({
       delete nextCache[projectId];
       return { cacheByProjectId: nextCache };
     }),
+  bumpArchReload: () =>
+    set((state) => ({ archReloadToken: state.archReloadToken + 1 })),
 }));

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { useStream } from "@langchain/langgraph-sdk/react";
 import { Client, type Message } from "@langchain/langgraph-sdk";
+import type { SubagentStream } from "@langchain/langgraph-sdk/react";
 import { getConfig } from "@/lib/langgraph/config";
 import { v4 as uuidv4 } from "uuid";
 import type { 
@@ -21,12 +22,12 @@ import {
   buildStoppedStorageKey,
 } from "@/lib/utils/initial-message";
 import { 
-  processMessagesWithToolCalls, 
   getAllToolCalls,
   type ProcessedMessage,
 } from "@/lib/utils/tool-calls";
 import { buildMessageExecutionContextMap } from "@/lib/utils/subagent-events";
 import { updateThreadActivity } from "@/lib/actions/threads";
+import { extractStringFromMessageContent } from "@/lib/utils";
 
 const RUNTIME_DISABLED_MESSAGE =
   "Agent runtime is disabled in this environment.";
@@ -133,16 +134,19 @@ export function useChat(
   const [approvalCheckpoints, setApprovalCheckpoints] = useState<ApprovalCheckpoint[]>([]);
   const [isWaitingApproval, setIsWaitingApproval] = useState(false);
   
-  // Agent tracking state
   const [currentAgent, setCurrentAgent] = useState<AgentType | null>(null);
   const [workflowStatus, setWorkflowStatus] = useState<WorkflowStatus | null>(null);
   const [pendingToolCall, setPendingToolCall] = useState<PendingToolCall | null>(null);
-  const previousProcessedMessagesRef = useRef<ProcessedMessage[]>([]);
   const messageExecutionContextsRef = useRef<Map<string, {
     sourceNode?: string;
     parentTaskId?: string;
     parentSubagentType?: string;
   }>>(new Map());
+
+  // Subgraph reload: stores internal messages fetched from subgraph checkpoints
+  const subgraphMessagesRef = useRef<Map<string, Message[]>>(new Map());
+  const [subgraphReloadTick, setSubgraphReloadTick] = useState(0);
+  const subgraphFetchedRef = useRef<Set<string>>(new Set());
 
   const agentId = useMemo(() => {
     if (!enabled) {
@@ -199,15 +203,18 @@ export function useChat(
     }
   }, [shouldRetry, retryCount, enabled]);
 
+  // handleUpdateEvent — matches master branch pattern.
+  // Direct setState calls are safe here: React 18 batches updates from
+  // event callbacks, and the SDK calls onUpdateEvent during stream event
+  // processing (not during render).
   const handleUpdateEvent = useCallback(
     (data: { [node: string]: Partial<StreamStateType> }) => {
       const validAgents = new Set(['supervisor', 'pm', 'architect', 'engineer', 'diagram']);
-      
+
       Object.entries(data).forEach(([nodeName, nodeData]) => {
         if (nodeData?.todos) onTodosUpdate(nodeData.todos);
         if (nodeData?.files) onFilesUpdate(nodeData.files);
-        
-        // Track current agent from node name or state
+
         const nodeAgent = nodeName?.toLowerCase();
         if (validAgents.has(nodeAgent)) {
           setCurrentAgent(nodeAgent as AgentType);
@@ -215,17 +222,14 @@ export function useChat(
         if (nodeData?.current_agent) {
           setCurrentAgent(nodeData.current_agent as AgentType);
         }
-        // Track next_agent from state
         if (nodeData?.next_agent && nodeData.next_agent !== 'FINISH') {
           setCurrentAgent(nodeData.next_agent as AgentType);
         }
-        // Track pending_tool_call
         if (nodeData?.pending_tool_call) {
           setPendingToolCall(nodeData.pending_tool_call as PendingToolCall);
         } else if (nodeData?.agent_needs_continue === false) {
           setPendingToolCall(null);
         }
-        // Check for approval requirement (for future HITL support)
         if (nodeData?.requires_human_approval) {
           setIsWaitingApproval(nodeData.requires_human_approval);
         }
@@ -240,6 +244,9 @@ export function useChat(
     reconnectOnMount: enabled && !reconnectBlockedByStop,
     threadId: enabled ? (threadId ?? null) : null,
     fetchStateHistory: true,
+    // Batch rapid state updates to prevent render storms during streaming.
+    // Official SDK option: https://docs.langchain.com/oss/javascript/langchain/streaming/frontend
+    throttle: 50,
     onUpdateEvent: handleUpdateEvent,
     onThreadId: setThreadId,
     onCreated: (run: any) => {
@@ -275,7 +282,7 @@ export function useChat(
         setShouldRetry(true);
       }
     },
-  });
+  } as any);
 
   // Network online/offline listener — auto-retry on reconnect
   useEffect(() => {
@@ -310,8 +317,9 @@ export function useChat(
   const staleDeadlineRef = useRef<number | null>(null);
   const lastMessageCountRef = useRef(0);
 
+  // Stale stream detection — only depends on isLoading (NOT stream.messages.length).
+  // Message count is checked inside the timeout callback via ref to avoid re-render loops.
   useEffect(() => {
-    // Cleanup helpers
     const clearTimers = () => {
       if (staleStreamTimerRef.current) {
         clearTimeout(staleStreamTimerRef.current);
@@ -322,24 +330,18 @@ export function useChat(
         staleCountdownRef.current = null;
       }
       staleDeadlineRef.current = null;
-      setStaleTimeRemaining(null);
     };
 
     clearTimers();
+    setStaleTimeRemaining(null);
 
     if (!stream.isLoading) {
-      lastMessageCountRef.current = stream.messages?.length ?? 0;
       return;
     }
 
-    const currentCount = stream.messages?.length ?? 0;
+    // Snapshot current message count when loading starts
+    lastMessageCountRef.current = stream.messages?.length ?? 0;
 
-    // Messages changed → activity detected, reset timer
-    if (currentCount !== lastMessageCountRef.current) {
-      lastMessageCountRef.current = currentCount;
-    }
-
-    // Set deadline and start countdown
     const deadline = Date.now() + STALE_TIMEOUT_SECS * 1000;
     staleDeadlineRef.current = deadline;
     setStaleTimeRemaining(STALE_TIMEOUT_SECS);
@@ -354,7 +356,6 @@ export function useChat(
       }
     }, 1000);
 
-    // Set a 5-minute staleness timeout
     staleStreamTimerRef.current = setTimeout(() => {
       const latestCount = stream.messages?.length ?? 0;
       if (stream.isLoading && latestCount === lastMessageCountRef.current) {
@@ -363,10 +364,12 @@ export function useChat(
         setChatError("Stream appears stale — no activity for 5 minutes. Click retry to reconnect.");
       }
       clearTimers();
+      setStaleTimeRemaining(null);
     }, STALE_TIMEOUT_SECS * 1000);
 
     return clearTimers;
-  }, [stream.isLoading, stream.messages?.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream.isLoading]);
 
   // Check for interrupts in stream state
   useEffect(() => {
@@ -475,6 +478,10 @@ export function useChat(
     }
   }, [chatError, stream.isLoading, retryCount]);
 
+  // Store stream ref for join logic to avoid depending on unstable `stream` object
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+
   useEffect(() => {
     if (!enabled || !threadId || reconnectBlockedByStop) return;
     if (!canUseSessionStorage()) return;
@@ -498,7 +505,7 @@ export function useChat(
           return;
         }
 
-        const joinStream = (stream as any).joinStream;
+        const joinStream = (streamRef.current as any).joinStream;
         if (typeof joinStream !== "function") return;
 
         joinStream(storedRunId);
@@ -510,7 +517,8 @@ export function useChat(
     };
 
     void maybeJoin();
-  }, [enabled, reconnectBlockedByStop, stream, threadId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, reconnectBlockedByStop, threadId]);
 
   const sendMessage = useCallback(
     (message: string, options?: SendMessageOptions) => {
@@ -554,6 +562,7 @@ export function useChat(
                 project_id: projectId,  // Pass in configurable - accessible via get_config()
               },
             },
+            streamMode: ["values", "messages", "updates"] as any,
             streamSubgraphs: true,
             streamResumable: options?.streamResumable ?? true,
           },
@@ -646,10 +655,11 @@ export function useChat(
                 project_id: projectId,  // Re-pass project_id on resume
               },
             },
+            streamMode: ["values", "messages", "updates"] as any,
             streamSubgraphs: true,
           }
         );
-        
+
         // Clear pending interrupt
         setPendingInterrupt(null);
         setIsWaitingApproval(false);
@@ -718,6 +728,7 @@ export function useChat(
           project_id: projectId,  // Re-pass project_id on resume
         },
       },
+      streamMode: ["values", "messages", "updates"] as any,
       streamSubgraphs: true,
     });
   }, [threadId, stream, projectId, enabled]);
@@ -741,17 +752,78 @@ export function useChat(
     return approvalCheckpoints.find(cp => cp.status === "pending") || null;
   }, [approvalCheckpoints]);
 
+  const mapSdkToolCallToToolCall = useCallback(
+    (
+      sdkToolCall: {
+        id: string;
+        call: any;
+        result?: any;
+        state: "pending" | "completed" | "error";
+      },
+      interrupted: boolean,
+    ): ToolCall => {
+      const call = sdkToolCall.call ?? {};
+      const status: ToolCall["status"] =
+        sdkToolCall.state === "error"
+          ? "error"
+          : sdkToolCall.state === "completed"
+            ? "completed"
+            : interrupted
+              ? "interrupted"
+              : "pending";
+
+      return {
+        id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
+        name:
+          (typeof call.name === "string" && call.name) ||
+          (typeof call.function?.name === "string" && call.function.name) ||
+          "tool",
+        args:
+          (call.args && typeof call.args === "object" ? call.args : undefined) ||
+          {},
+        result: sdkToolCall.result
+          ? extractStringFromMessageContent(sdkToolCall.result as Message)
+          : undefined,
+        status,
+      };
+    },
+    [],
+  );
+
   /**
-   * Process messages with tool calls - extracts tool calls from AI messages
-   * and matches tool results. Tool calls persist with their status.
+   * Process messages — matches master branch pattern.
+   * stream.messages is a getter (new array ref each call) so this useMemo
+   * effectively recomputes every render. This is fine: the computation is
+   * lightweight, and master has been stable with this approach.
    */
   const processedMessages = useMemo<ProcessedMessage[]>(() => {
-    const nextProcessedMessages = processMessagesWithToolCalls(stream.messages, {
-      interrupted: Boolean(stream.interrupt),
-      previousProcessedMessages: previousProcessedMessagesRef.current,
+    const msgs = stream.messages;
+    const interrupted = Boolean(stream.interrupt);
+    const getToolCallsFn = (stream as any).getToolCalls as ((message: Message) => any[]) | undefined;
+    const next: ProcessedMessage[] = [];
+
+    for (let index = 0; index < msgs.length; index += 1) {
+      const currentMessage = msgs[index] as Message;
+      if (currentMessage.type !== "human" && currentMessage.type !== "ai") {
+        continue;
+      }
+      const sdkToolCalls =
+        currentMessage.type === "ai"
+          ? (getToolCallsFn?.(currentMessage) ?? [])
+          : [];
+
+      next.push({
+        message: currentMessage,
+        toolCalls: sdkToolCalls.map((sdkToolCall: any) =>
+          mapSdkToolCallToToolCall(sdkToolCall, interrupted),
+        ),
+      });
+    }
+
+    return next.map((data, index) => {
+      const prevMessage = index > 0 ? next[index - 1].message : null;
+      return { ...data, showAvatar: data.message.type !== prevMessage?.type };
     });
-    previousProcessedMessagesRef.current = nextProcessedMessages;
-    return nextProcessedMessages;
   }, [stream.messages, stream.interrupt]);
 
   /**
@@ -797,6 +869,101 @@ export function useChat(
     return new Map(merged);
   }, [processedMessages, stream.getMessagesMetadata]);
 
+  // SDK-native subagent lookup — MUST be lazy (called from child components
+  // during their render, NOT during this hook's render). Accessing
+  // stream.subagents or stream.getSubagentsByMessage during this hook's
+  // render body can trigger StreamManager.getSubagents() which may change
+  // the internal snapshot, causing useSyncExternalStore to re-render →
+  // infinite loop.
+  // (streamRef is declared above for join logic — reuse it)
+
+  const getSubagentsByMessage = useCallback(
+    (messageId: string): SubagentStream[] => {
+      return (streamRef.current as any).getSubagentsByMessage?.(messageId) ?? [];
+    },
+    [],
+  );
+
+  const getSubagentsMap = useCallback(
+    (): Map<string, SubagentStream> => {
+      return (streamRef.current as any).subagents ?? new Map();
+    },
+    [],
+  );
+
+  // Fetch subgraph checkpoint states on reload to populate subagent internal messages.
+  // The SDK's reconstructFromMessages only creates entries with messages: [] on reload.
+  useEffect(() => {
+    if (!threadId || !enabled || stream.isLoading) return;
+    if (subgraphFetchedRef.current.has(threadId)) return;
+
+    // Access subagents lazily inside the effect (not during render)
+    const currentSubagents: Map<string, SubagentStream> =
+      (stream as any).subagents ?? new Map();
+    if (currentSubagents.size === 0) return;
+
+    // Check if any completed subagents have empty messages (need reconstruction)
+    const emptySubagents = [...currentSubagents.entries()].filter(
+      ([, s]) => (s.status === "complete" || s.status === "error") && s.messages.length === 0
+    );
+    if (emptySubagents.length === 0) return;
+
+    subgraphFetchedRef.current.add(threadId);
+
+    const fetchSubgraphStates = async (): Promise<void> => {
+      try {
+        const history = await clientRef.current.threads.getHistory(threadId, {
+          limit: 20,
+        });
+
+        for (const checkpoint of history) {
+          if (!checkpoint.tasks?.length) continue;
+
+          const stateWithSubgraphs = await clientRef.current.threads.getState(
+            threadId,
+            checkpoint.checkpoint,
+            { subgraphs: true } as any,
+          );
+
+          if (!(stateWithSubgraphs as any)?.tasks) continue;
+
+          for (const task of (stateWithSubgraphs as any).tasks) {
+            if (!task.state?.values?.messages) continue;
+
+            const taskMessages = task.state.values.messages as Message[];
+            const firstHumanMsg = taskMessages.find((m: Message) => m.type === "human");
+            if (!firstHumanMsg) continue;
+            const description = typeof firstHumanMsg.content === "string"
+              ? firstHumanMsg.content : "";
+
+            for (const [toolCallId, subagent] of emptySubagents) {
+              const subagentDesc = (subagent.toolCall?.args as Record<string, unknown>)?.description;
+              const subagentDescStr = typeof subagentDesc === "string" ? subagentDesc : "";
+              if (subagentDescStr && description.includes(subagentDescStr)) {
+                subgraphMessagesRef.current.set(toolCallId, taskMessages);
+                break;
+              }
+            }
+          }
+        }
+        // Trigger re-render to pick up the new subgraph messages
+        setSubgraphReloadTick(t => t + 1);
+      } catch (error) {
+        console.warn("Failed to fetch subgraph states for reload:", error);
+      }
+    };
+
+    void fetchSubgraphStates();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId, enabled, stream.isLoading]);
+
+  // Force consumers to re-read subgraphMessages when tick changes
+  const subgraphMessages = useMemo(
+    () => new Map(subgraphMessagesRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subgraphReloadTick],
+  );
+
   return {
     // Message state
     messages: stream.messages,
@@ -835,11 +1002,14 @@ export function useChat(
     // Stream state access
     streamState: stream.values,
 
-    // Stream utilities used for message source attribution
+    // Stream utilities
     stream,
     getMessagesMetadata: stream.getMessagesMetadata,
     messageExecutionContexts,
-    // Backward-compatible alias for timeline consumers.
-    subagentEvents: messageExecutionContexts,
+    // SDK-native subagent APIs — lazy access to avoid render-time snapshot changes
+    getSubagentsMap,
+    getSubagentsByMessage,
+    // Subgraph checkpoint messages for reload reconstruction
+    subgraphMessages,
   };
 }

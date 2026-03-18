@@ -310,6 +310,8 @@ export interface ViewDefinition {
     lastPrompt?: string;
     lastPromptAt?: string;
   };
+  /** True when the view's scopeNode is not visible in any other view (set by backend) */
+  orphaned?: boolean;
 }
 
 /**

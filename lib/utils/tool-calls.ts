@@ -63,6 +63,38 @@ function stableHash(input: string): string {
   return Math.abs(hash).toString(36);
 }
 
+function isMeaningfulArgs(value: unknown): boolean {
+  if (value == null) return false;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && trimmed !== "{}";
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === "object") {
+    return Object.keys(value as Record<string, unknown>).length > 0;
+  }
+  return true;
+}
+
+function selectBestRawArgs(raw: RawToolCall): unknown {
+  const candidates: unknown[] = [
+    raw.function?.arguments,
+    raw.args,
+    raw.input,
+  ];
+
+  for (const candidate of candidates) {
+    const parsed = parseArgs(candidate);
+    if (isMeaningfulArgs(parsed)) {
+      return candidate;
+    }
+  }
+
+  return raw.function?.arguments ?? raw.args ?? raw.input ?? {};
+}
+
 function hasMeaningfulValue(value: unknown): boolean {
   if (value == null) return false;
   if (typeof value === "string") {
@@ -122,13 +154,11 @@ function mergeToolCall(previous: ToolCall, incoming: ToolCall): ToolCall {
 function buildFallbackToolCallId(
   message: Message,
   name: string,
-  args: Record<string, any>,
   occurrence: number,
   messageIndex?: number,
 ): string {
   const messageKey = message.id ?? `${message.type}-${messageIndex ?? 0}`;
-  const argsHash = stableHash(JSON.stringify(args ?? {}));
-  return `tool-${stableHash(`${messageKey}:${name}:${argsHash}:${occurrence}`)}`;
+  return `tool-${stableHash(`${messageKey}:${name}:${occurrence}`)}`;
 }
 
 function isIgnoredToolCallName(name: string): boolean {
@@ -227,16 +257,16 @@ function parseRawToolCall(
   const name = (raw.function?.name || raw.name || "").trim();
   if (isIgnoredToolCallName(name)) return null;
 
-  const rawArgs = raw.function?.arguments || raw.args || raw.input || {};
+  const rawArgs = selectBestRawArgs(raw);
   const args = parseArgs(rawArgs);
-  const signature = `${name}:${stableHash(JSON.stringify(args ?? {}))}`;
+  const signature = `${name}:${stableHash(JSON.stringify(parseArgs(selectBestRawArgs(raw)) ?? {}))}`;
   const occurrence = idlessOccurrenceBySignature.get(signature) ?? 0;
   idlessOccurrenceBySignature.set(signature, occurrence + 1);
   const rawId =
     raw.id ||
     raw.tool_call_id ||
     raw.call_id ||
-    buildFallbackToolCallId(message, name, args, occurrence, messageIndex);
+    buildFallbackToolCallId(message, name, occurrence, messageIndex);
 
   return {
     id: rawId,
@@ -531,4 +561,11 @@ export function getCompletedFileOperations(toolCalls: ToolCall[]): ToolCall[] {
   return toolCalls.filter(
     tc => tc.status === "completed" && fileOpTools.includes(tc.name)
   );
+}
+
+/**
+ * Check if a tool call is a completed diagram operation (submit_operations).
+ */
+export function isDiagramOperationTool(tc: ToolCall): boolean {
+  return tc.name === "submit_operations" && tc.status === "completed";
 }

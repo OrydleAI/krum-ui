@@ -224,7 +224,6 @@ export const useUIStore = create<UIState>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         activeTab: state.activeTab,
-        isChatPanelCollapsed: state.isChatPanelCollapsed,
       }),
     }
   )

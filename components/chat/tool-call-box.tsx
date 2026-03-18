@@ -102,7 +102,7 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
                   <Copy size={11} />
                 </Button>
               </div>
-              <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap text-foreground/80">
+              <pre className="text-[11px] font-mono max-h-52 overflow-x-auto overflow-y-auto whitespace-pre-wrap text-foreground/80">
                 {JSON.stringify(args, null, 2)}
               </pre>
             </div>
@@ -116,7 +116,7 @@ export const ToolCallBox = React.memo<ToolCallBoxProps>(({ toolCall }) => {
                     <Copy size={11} />
                   </Button>
                 </div>
-                <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap text-foreground/80">
+                <pre className="text-[11px] font-mono max-h-52 overflow-x-auto overflow-y-auto whitespace-pre-wrap text-foreground/80">
                   {result}
                 </pre>
               </div>

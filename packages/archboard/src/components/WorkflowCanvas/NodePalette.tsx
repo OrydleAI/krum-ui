@@ -145,8 +145,8 @@ interface TreeNode {
 function buildNodeTree(
   allNodes: ModelNode[], 
   visibleIds: Set<string>,
-  globallyVisibleNodeIds: Set<string>,
-  nodeToChildView: Record<string, string>
+  nodeToChildView: Record<string, string>,
+  views: Record<string, import('../../types/workflow').ViewDefinition>
 ): TreeNode[] {
   const idSet = new Set(allNodes.map((n) => n.id));
   const byParent = new Map<string, ModelNode[]>();
@@ -165,7 +165,8 @@ function buildNodeTree(
   function makeTreeNode(node: ModelNode): TreeNode {
     const children = (byParent.get(node.id) ?? []).map(makeTreeNode);
     const isVisible = visibleIds.has(node.id);
-    const hasOrphanedChildView = !globallyVisibleNodeIds.has(node.id) && !!nodeToChildView[node.id];
+    const childViewId = nodeToChildView[node.id];
+    const hasOrphanedChildView = !!childViewId && (views[childViewId]?.orphaned === true);
 
     return { node, children, isVisible, hasOrphanedChildView };
   }
@@ -358,33 +359,22 @@ const NodePalette: React.FC<NodePaletteProps> = ({
   );
 
   // Compute all relevant model nodes (both visible and hidden) and the visible set
-  const { visibleNodeIds, allRelevantNodes, globallyVisibleNodeIds } = useMemo(() => {
+  const { visibleNodeIds, allRelevantNodes } = useMemo(() => {
     const view = views[activeViewId];
-    if (!view) return { visibleNodeIds: new Set<string>(), allRelevantNodes: [], globallyVisibleNodeIds: new Set<string>() };
+    if (!view) return { visibleNodeIds: new Set<string>(), allRelevantNodes: [] };
     const { nodeIds } = resolveVisibleSets(modelNodes, modelEdges, view, viewConfig);
-    
-    // Resolving across all diagrams to figure out global true visibility 
-    const globalVis = new Set<string>();
-    for (const v of Object.values(views)) {
-      const vResult = resolveVisibleSets(modelNodes, modelEdges, v, viewConfig);
-      for (const id of vResult.nodeIds) {
-        if (v.scopeNodeId !== id) {
-          globalVis.add(id);
-        }
-      }
-    }
 
     const relevant = Object.values(modelNodes).filter((node) => {
       const c4Type = node.data?.c4Type ?? '';
       return allowedTypes.includes(c4Type);
     });
-    return { visibleNodeIds: nodeIds, allRelevantNodes: relevant, globallyVisibleNodeIds: globalVis };
+    return { visibleNodeIds: nodeIds, allRelevantNodes: relevant };
   }, [modelNodes, modelEdges, activeViewId, views, viewConfig, allowedTypes]);
 
   // Build the hierarchy tree from the flat list
   const tree = useMemo(
-    () => buildNodeTree(allRelevantNodes, visibleNodeIds, globallyVisibleNodeIds, nodeToChildView),
-    [allRelevantNodes, visibleNodeIds, globallyVisibleNodeIds, nodeToChildView]
+    () => buildNodeTree(allRelevantNodes, visibleNodeIds, nodeToChildView, views),
+    [allRelevantNodes, visibleNodeIds, nodeToChildView, views]
   );
 
   const handleToggle = useCallback((nodeId: string) => {

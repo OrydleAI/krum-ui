@@ -35,6 +35,7 @@ import type { TodoItem, SubAgent } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { useChat } from "../../hooks/useChat"
+import type { SubagentStream } from "@langchain/langgraph-sdk/react"
 import { useAgentState } from "@/hooks/use-agent-state"
 import { useProjects } from "@/hooks/use-projects"
 import { useProjectThreads } from "@/hooks/use-project-threads"
@@ -42,6 +43,8 @@ import { useSession, signOut } from "next-auth/react"
 import { formatDistanceToNow } from "date-fns"
 import type { Project, ProjectThread } from "@/lib/types/database"
 import { isFileOperationTool, parseFileOperation } from "@/lib/utils/file-tree-sync"
+import { isDiagramOperationTool } from "@/lib/utils/tool-calls"
+import { useArchCacheStore } from "@/lib/stores/arch-cache-store"
 import type { PendingInitialMessagePayload } from "@/lib/utils/initial-message"
 import { cn } from "@/lib/utils"
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable"
@@ -132,7 +135,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
     rejectInterrupt, currentAgent: chatCurrentAgent, streamState,
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
-    isOffline, staleTimeRemaining,
+    isOffline, staleTimeRemaining, getSubagentsByMessage, getSubagentsMap, subgraphMessages,
   } = useChat(
     agentRuntimeEnabled ? threadId : null,
     agentRuntimeEnabled ? setThreadId : () => {},
@@ -149,6 +152,15 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     () => approvalCheckpoints.find((cp) => cp.status === "pending") || null,
     [approvalCheckpoints],
   )
+
+  const getSdkSubagentsByMessage = useCallback(
+    (messageId: string): SubagentStream[] => getSubagentsByMessage(messageId),
+    [getSubagentsByMessage],
+  )
+
+  useEffect(() => {
+    setIsChatPanelCollapsed(false)
+  }, [setIsChatPanelCollapsed])
 
   /* ── Approval handlers ───────────────────────────────────────── */
 
@@ -308,6 +320,27 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     for (const fp of prev) { if (!curr.has(fp)) queueFileOperation({ type: "delete", path: fp, nodeType: "file", sandboxId }) }
     previousFilePathsRef.current = curr; previousFileContentsRef.current = new Map(Object.entries(files))
   }, [files, currentProject?.sandbox_id, queueFileOperation, isRuntimeDisabled])
+
+  /* ── Diagram operation auto-reload ───────────────────────────── */
+
+  const bumpArchReload = useArchCacheStore((s) => s.bumpArchReload)
+  const processedDiagramToolIdsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => { processedDiagramToolIdsRef.current.clear() }, [threadId])
+
+  useEffect(() => {
+    let bumped = false
+    for (const tc of allToolCalls) {
+      if (processedDiagramToolIdsRef.current.has(tc.id)) continue
+      if (isDiagramOperationTool(tc)) {
+        bumped = true
+      }
+      if (tc.status === "completed" || tc.status === "error") {
+        processedDiagramToolIdsRef.current.add(tc.id)
+      }
+    }
+    if (bumped) bumpArchReload()
+  }, [allToolCalls, bumpArchReload])
 
   /* ── Chat panel drag-to-resize ───────────────────────────────── */
 
@@ -603,7 +636,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
             </div>
 
             {/* Floating input bar — shown at bottom-center when chat panel is collapsed */}
-            {isChatPanelCollapsed && !isLoadingThreadState && (
+            {isChatPanelCollapsed && (
               <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1300] flex items-end gap-2 bg-card border border-border rounded-2xl shadow-[0_0_15px_rgba(255,255,255,0.05)] px-3 py-2 min-w-[480px] max-w-[640px] focus-within:border-primary transition-colors">
                 <div className="flex items-center justify-center w-5 h-5 rounded-sm bg-primary shrink-0 mb-0.5">
                   <span className="text-[10px] font-bold text-white font-mono leading-none">K</span>
@@ -753,6 +786,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   processedMessages={processedMessages} messages={messages}
                   messageExecutionContexts={messageExecutionContexts}
                   getMessagesMetadata={getMessagesMetadata} todos={todos}
+                  getSubagentsByMessage={getSdkSubagentsByMessage}
+                  getSubagentsMap={getSubagentsMap}
+                  subgraphMessages={subgraphMessages}
                   threadId={threadId} isLoadingThreadState={isLoadingThreadState}
                   isCreatingThread={isCreatingThread}
                   chatCurrentAgent={chatCurrentAgent} agentCurrentAgent={agentState.currentAgent}

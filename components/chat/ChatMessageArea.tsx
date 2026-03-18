@@ -15,6 +15,7 @@ import { isTaskToolCall, normalizeNodeName } from "@/lib/utils/subagent-events"
 import type { AgentName, AgentStatus } from "@/hooks/use-agent-state"
 import type { AgentType } from "@/lib/types/agent-state"
 import type { Message } from "@langchain/langgraph-sdk"
+import type { SubagentStream } from "@langchain/langgraph-sdk/react"
 
 /* ── Nested message type (matches ChatMessage props) ───────────── */
 
@@ -46,6 +47,10 @@ interface ChatMessageAreaProps {
   messages: Message[]
   messageExecutionContexts: Map<string, MessageExecutionContext>
   getMessagesMetadata?: (message: Message, index?: number) => { streamMetadata?: Record<string, unknown> } | undefined
+  getSubagentsByMessage?: (messageId: string) => SubagentStream[]
+  getSubagentsMap?: () => Map<string, SubagentStream>
+  /** Subgraph checkpoint messages for reload reconstruction (keyed by tool call ID) */
+  subgraphMessages?: Map<string, Message[]>
   todos: TodoItem[]
 
   // Threading
@@ -191,6 +196,9 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   messages,
   messageExecutionContexts,
   getMessagesMetadata,
+  getSubagentsByMessage,
+  getSubagentsMap,
+  subgraphMessages,
   todos,
   threadId,
   isLoadingThreadState,
@@ -230,6 +238,10 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   const taskHistoryRef = useRef<Map<string, NestedMessage[]>>(new Map())
 
   const currentAgentLabel = chatCurrentAgent ? agentLabels[chatCurrentAgent] : null
+
+  // Stabilize getMessagesMetadata to avoid triggering messagesForRender recalculation
+  const getMessagesMetadataRef = useRef(getMessagesMetadata)
+  getMessagesMetadataRef.current = getMessagesMetadata
 
   /* ── Scroll helpers ───────────────────────────────────────────── */
 
@@ -320,7 +332,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
       const data = processedMessages[index]
       const messageId = data.message.id ?? `${data.message.type}-${index}`
       const executionContext = messageExecutionContexts.get(messageId)
-      const messageMetadata = getMessagesMetadata?.(data.message, index)
+      const messageMetadata = getMessagesMetadataRef.current?.(data.message, index)
       const taskCalls = data.toolCalls.filter(isTaskToolCall)
 
       if (taskCalls.length > 0) {
@@ -347,35 +359,48 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
         continue
       }
 
+      // Determine the source node for this message to decide if it belongs
+      // inside a subagent timeline or at the top level.
+      const messageSourceNode =
+        executionContext?.sourceNode ||
+        (typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
+          ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
+          : undefined) ||
+        normalizeNodeName((data.message as any)?.name as string | undefined) ||
+        normalizeNodeName((data.message as any)?.agent as string | undefined)
+
+      // Supervisor messages should NEVER be nested inside a subagent dropdown.
+      // They render at the top level even if they appear after a subagent completes.
+      const isSupervisorMessage = messageSourceNode === "supervisor" || !messageSourceNode
+
       let parentTaskId = executionContext?.parentTaskId
-      if (!parentTaskId) {
-        const sourceNode = executionContext?.sourceNode
-        if (sourceNode) parentTaskId = latestTaskBySubagentType.get(sourceNode)
+      if (!parentTaskId && !isSupervisorMessage) {
+        if (messageSourceNode) parentTaskId = latestTaskBySubagentType.get(messageSourceNode)
       }
-      if (!parentTaskId) {
+      if (!parentTaskId && !isSupervisorMessage) {
         const metadataNode =
           typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
             ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
             : undefined
-        if (metadataNode) parentTaskId = latestTaskBySubagentType.get(metadataNode)
+        if (metadataNode && metadataNode !== "supervisor") {
+          parentTaskId = latestTaskBySubagentType.get(metadataNode)
+        }
       }
-      if (!parentTaskId) {
+      if (!parentTaskId && !isSupervisorMessage) {
         const messageNode =
-          normalizeNodeName((data.message as any)?.name as string | undefined) ||
-          normalizeNodeName((data.message as any)?.agent as string | undefined) ||
           normalizeNodeName(
             typeof (data.message as any)?.additional_kwargs?.langgraph_node === "string"
               ? (data.message as any).additional_kwargs.langgraph_node
               : undefined,
           )
-        if (messageNode && latestTaskBySubagentType.has(messageNode)) {
+        if (messageNode && messageNode !== "supervisor" && latestTaskBySubagentType.has(messageNode)) {
           parentTaskId = latestTaskBySubagentType.get(messageNode)
         }
       }
-      if (!parentTaskId) {
+      if (!parentTaskId && !isSupervisorMessage) {
         for (const toolCall of data.toolCalls) {
           const toolNode = normalizeNodeName(toolCall.metadata?.langgraph_node)
-          if (toolNode && latestTaskBySubagentType.has(toolNode)) {
+          if (toolNode && toolNode !== "supervisor" && latestTaskBySubagentType.has(toolNode)) {
             parentTaskId = latestTaskBySubagentType.get(toolNode)
             break
           }
@@ -505,7 +530,8 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
 
     taskHistoryRef.current = new Map(persistedHistory)
     return rendered
-  }, [processedMessages, messageExecutionContexts, getMessagesMetadata, messages, isLoading])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [processedMessages, messageExecutionContexts, messages, isLoading])
 
   /* ── Sorted messages ──────────────────────────────────────────── */
 
@@ -674,16 +700,47 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
                       }}
                     >
                       <div className="pb-4">
-                        <ChatMessage
-                          message={data.message}
-                          toolCalls={data.toolCalls}
-                          nestedMessages={data.nestedMessages}
-                          messageMetadata={data.messageMetadata}
-                          executionContext={data.executionContext}
-                          showAvatar={data.showAvatar ?? true}
-                          onSelectSubAgent={onSelectSubAgent}
-                          selectedSubAgent={selectedSubAgent}
-                        />
+                        {(() => {
+                          const fromMessage = getSubagentsByMessage?.(data.message.id ?? "") ?? []
+                          if (fromMessage.length > 0) {
+                            return (
+                              <ChatMessage
+                                message={data.message}
+                                toolCalls={data.toolCalls}
+                                nestedMessages={data.nestedMessages}
+                                sdkSubagents={fromMessage}
+                                messageMetadata={data.messageMetadata}
+                                executionContext={data.executionContext}
+                                showAvatar={data.showAvatar ?? true}
+                                onSelectSubAgent={onSelectSubAgent}
+                                selectedSubAgent={selectedSubAgent}
+                                subgraphMessages={subgraphMessages}
+                              />
+                            )
+                          }
+
+                          const taskIds = data.toolCalls
+                            .filter(isTaskToolCall)
+                            .map((call) => call.id)
+                          const fromMap = taskIds
+                            .map((taskId) => getSubagentsMap?.()?.get(taskId))
+                            .filter((subagent): subagent is SubagentStream => Boolean(subagent))
+
+                          return (
+                            <ChatMessage
+                              message={data.message}
+                              toolCalls={data.toolCalls}
+                              nestedMessages={data.nestedMessages}
+                              sdkSubagents={fromMap}
+                              messageMetadata={data.messageMetadata}
+                              executionContext={data.executionContext}
+                              showAvatar={data.showAvatar ?? true}
+                              onSelectSubAgent={onSelectSubAgent}
+                              selectedSubAgent={selectedSubAgent}
+                              subgraphMessages={subgraphMessages}
+                            />
+                          )
+                        })()}
                       </div>
                     </div>
                   )
