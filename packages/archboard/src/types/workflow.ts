@@ -169,6 +169,8 @@ export interface WorkflowCanvasRef {
   closePanel?: () => void;
   /** Close the side panel instantly (no animation) — use when switching contexts like chat opening. */
   closePanelInstant?: () => void;
+  /** Run C4-aware auto-layout on all (or selected) nodes and reassign edge handles. */
+  autoLayout: () => void;
 }
 
 export interface ClipboardData {

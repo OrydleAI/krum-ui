@@ -44,6 +44,7 @@ import {
   GROUP_PADDING,
 } from '../constants/canvas';
 import { GRID_SIZE } from '../utils/grid';
+import { getNodeType, mapLegacyTypeToCanonicalType } from '../utils/nodeRegistry';
 
 // ============================================================================
 // Constants
@@ -338,7 +339,7 @@ export function deriveReactFlowEdges(
 
     if (sourceVisible && destVisible) {
       // Both visible — render normal edge
-      edges.push(createReactFlowEdge(modelEdge, sourceId, destId, false));
+      edges.push(createReactFlowEdge(modelEdge, sourceId, destId, false, undefined, view.layout, modelNodes));
     } else if (sourceVisible && !destVisible) {
       // Dest inside collapsed group — proxy to group
       const collapsedAncestor = findCollapsedAncestor(destId, modelNodes, view);
@@ -352,7 +353,9 @@ export function deriveReactFlowEdges(
               sourceId,
               collapsedAncestor,
               true,
-              `proxy_${modelEdge.id}`
+              `proxy_${modelEdge.id}`,
+              view.layout,
+              modelNodes,
             )
           );
         }
@@ -370,7 +373,9 @@ export function deriveReactFlowEdges(
               collapsedAncestor,
               destId,
               true,
-              `proxy_${modelEdge.id}`
+              `proxy_${modelEdge.id}`,
+              view.layout,
+              modelNodes,
             )
           );
         }
@@ -383,6 +388,55 @@ export function deriveReactFlowEdges(
 }
 
 /**
+ * Compute default edge handles from layout positions when model handles
+ * are unset (e.g. agent-generated edges). Uses the same angle-based logic
+ * as assignSmartHandles in layout.ts.
+ */
+function computeHandlesFromLayout(
+  sourceId: string,
+  targetId: string,
+  layout: Record<string, WorkflowLayoutEntry>,
+  modelNodes: Record<string, ModelNode>,
+): { sourceHandle: string; targetHandle: string; edgeType: 'TB' | 'LR' } | null {
+  const srcLayout = layout[sourceId];
+  const dstLayout = layout[targetId];
+  if (!srcLayout || !dstLayout) return null;
+
+  const resolveWidth = (nodeId: string, entry: WorkflowLayoutEntry): number => {
+    if (typeof entry.width === 'number') return entry.width;
+    const node = modelNodes[nodeId];
+    const c4Type = (node?.data?.c4Type as string) || node?.type;
+    const canonical = mapLegacyTypeToCanonicalType(typeof c4Type === 'string' ? c4Type : undefined);
+    return getNodeType(canonical)?.preferredWidth || DEFAULT_NODE_WIDTH;
+  };
+
+  const resolveHeight = (nodeId: string, entry: WorkflowLayoutEntry): number => {
+    if (typeof entry.height === 'number') return entry.height;
+    const node = modelNodes[nodeId];
+    const c4Type = (node?.data?.c4Type as string) || node?.type;
+    const canonical = mapLegacyTypeToCanonicalType(typeof c4Type === 'string' ? c4Type : undefined);
+    return getNodeType(canonical)?.preferredHeight || DEFAULT_NODE_HEIGHT;
+  };
+
+  const srcW = resolveWidth(sourceId, srcLayout);
+  const srcH = resolveHeight(sourceId, srcLayout);
+  const dstW = resolveWidth(targetId, dstLayout);
+  const dstH = resolveHeight(targetId, dstLayout);
+
+  const dx = (dstLayout.x + dstW / 2) - (srcLayout.x + srcW / 2);
+  const dy = (dstLayout.y + dstH / 2) - (srcLayout.y + srcH / 2);
+
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy >= 0
+      ? { sourceHandle: 'bottom', targetHandle: 'top', edgeType: 'TB' }
+      : { sourceHandle: 'top-source', targetHandle: 'bottom-target', edgeType: 'TB' };
+  }
+  return dx >= 0
+    ? { sourceHandle: 'right', targetHandle: 'left', edgeType: 'LR' }
+    : { sourceHandle: 'left-source', targetHandle: 'right-target', edgeType: 'LR' };
+}
+
+/**
  * Create a ReactFlow edge from a model edge.
  */
 function createReactFlowEdge(
@@ -390,14 +444,30 @@ function createReactFlowEdge(
   source: string,
   target: string,
   isProxy: boolean,
-  overrideId?: string
+  overrideId?: string,
+  layout?: Record<string, WorkflowLayoutEntry>,
+  modelNodes?: Record<string, ModelNode>,
 ): AppEdge {
+  let sourceHandle = modelEdge.source.handle;
+  let targetHandle = modelEdge.dest.handle;
+  let edgeType: 'TB' | 'LR' | undefined;
+
+  // Geometric fallback for edges with no explicit handles (e.g. agent-generated)
+  if (!sourceHandle && !targetHandle && layout && modelNodes) {
+    const computed = computeHandlesFromLayout(source, target, layout, modelNodes);
+    if (computed) {
+      sourceHandle = computed.sourceHandle;
+      targetHandle = computed.targetHandle;
+      edgeType = computed.edgeType;
+    }
+  }
+
   return {
     id: overrideId || modelEdge.id,
     source,
     target,
-    sourceHandle: modelEdge.source.handle,
-    targetHandle: modelEdge.dest.handle,
+    sourceHandle,
+    targetHandle,
     type: 'default',
     animated: false,
     style: {
@@ -413,6 +483,7 @@ function createReactFlowEdge(
       label: modelEdge.name,
       isProxy,
       ...(isProxy ? { originalEdgeId: modelEdge.id } : {}),
+      ...(edgeType ? { edgeType } : {}),
     },
   };
 }

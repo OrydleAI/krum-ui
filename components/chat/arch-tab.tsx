@@ -38,8 +38,10 @@ export function ArchTab({ projectId }: ArchTabProps) {
 
   // Auto-reload when diagram agent submits operations
   const archReloadToken = useArchCacheStore((s) => s.archReloadToken);
+  const pendingAgentLayoutRef = useRef(false);
   useEffect(() => {
     if (archReloadToken > 0) {
+      pendingAgentLayoutRef.current = true;
       setReloadToken((t) => t + 1);
     }
   }, [archReloadToken]);
@@ -153,6 +155,17 @@ export function ArchTab({ projectId }: ArchTabProps) {
       }
 
       canvasRef.current.importWorkflow(workflowToImport);
+
+      // Run C4 auto-layout after agent-triggered reloads.
+      // Use a timeout to allow React Flow to render and measure nodes
+      // (ResizeObserver populates node.measured after paint).
+      if (pendingAgentLayoutRef.current) {
+        pendingAgentLayoutRef.current = false;
+        setTimeout(() => {
+          canvasRef.current?.autoLayout();
+        }, 150);
+      }
+
       setWorkflowToImport(null);
       setIsLoading(false);
       setAutoSaveEnabled(true);

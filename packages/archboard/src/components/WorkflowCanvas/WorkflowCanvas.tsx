@@ -27,7 +27,7 @@ import type { Edge, Node, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useWorkflowStore, appEdgeToModelEdge } from '../../stores/workflowStore';
 import { useModelStore } from '../../stores/modelStore';
 import { useSmartAutosave } from '../../utils/smartAutosave';
-import { autoLayoutNodes, getHierarchicalLayout, lockGroupChildrenPositions } from '../../utils/layout';
+import { autoLayoutNodes, getHierarchicalLayout, getC4Layout, lockGroupChildrenPositions } from '../../utils/layout';
 import { EdgeContextProvider } from './EdgeContext';
 import { edgeTypes } from './edgeTypes';
 import WorkflowConnectionLine from './WorkflowConnectionLine';
@@ -202,6 +202,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       pendingEdgeLabelEditId,
       setPendingEdgeLabelEditId,
     } = useWorkflowStore();
+
+    // Current view kind for C4-aware layout
+    const viewKind = useModelStore((s) => s.views[s.activeViewId]?.kind ?? 'context');
 
     // Navigation history
     const navHistory = useWorkflowStore((s) => s.navHistory);
@@ -884,75 +887,50 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       // handleSelectionChange will fire and call openPanel automatically
     }, []);
 
-    // Auto-layout functionality
+    // Auto-layout functionality — C4-aware tiered layout with smart edge handles
     const autoLayout = useCallback(() => {
-      // Early return if no nodes
-      if (nodes.length === 0) {
-        return;
-      }
-      
-      const selectedNodes = nodes.filter(node => node.selected);
-      const selectedEdges = edges.filter(edge => 
-        selectedNodes.some(n => n.id === edge.source) && 
-        selectedNodes.some(n => n.id === edge.target)
+      if (nodes.length === 0) return;
+
+      const selectedNodes = nodes.filter(n => n.selected);
+      const nodesToLayout = selectedNodes.length > 0 ? selectedNodes : nodes;
+
+      // When laying out selected nodes, include edges that touch the selection
+      const selectedIds = new Set(selectedNodes.map(n => n.id));
+      const relevantEdges = selectedNodes.length > 0
+        ? edges.filter(e => selectedIds.has(e.source) || selectedIds.has(e.target))
+        : edges;
+
+      const { nodes: layoutedNodes, edges: layoutedEdges } = getC4Layout(
+        nodesToLayout,
+        relevantEdges,
+        viewKind,
+        { rankSep: 150, nodeSep: 100 },
       );
-      
-      // Determine predominant edge direction
-      let lrCount = 0;
-      let tbCount = 0;
-      
-      selectedEdges.forEach(edge => {
-        if (edge.data?.edgeType === 'TB') {
-          tbCount++;
-        } else if (edge.data?.edgeType === 'LR') {
-          lrCount++;
-        } else {
-          // Fallback: determine from handle positions
-          const isVertical =
-            inferEdgeTypeFromHandles(edge.sourceHandle ?? undefined, edge.targetHandle ?? undefined) === 'TB';
-          if (isVertical) {
-            tbCount++;
-          } else {
-            lrCount++;
-          }
-        }
-      });
-      
-      // Use TB layout if TB edges are predominant, otherwise use LR
-      const layoutDirection = tbCount > lrCount ? 'TB' : 'LR';
-      
-      let layoutedNodes: AppNode[];
-      
-      if (LAYOUT_MODE === 'c4') {
-        // Use hierarchical layout for C4 mode
-        const nodesToLayout = selectedNodes.length > 0 ? selectedNodes : nodes;
-        const { nodes: hierarchicalNodes } = getHierarchicalLayout(
-          nodesToLayout,
-          edges,
-          {
-            rankSep: 150,
-            nodeSep: 100,
-          }
-        );
-        const lockedHierarchicalNodes = lockGroupChildrenPositions(nodes, hierarchicalNodes);
-        
-        // Merge laid-out nodes back with unchanged nodes (if only selected nodes were laid out)
-        if (selectedNodes.length > 0) {
-          const layoutedNodeMap = new Map(lockedHierarchicalNodes.map(n => [n.id, n]));
-          layoutedNodes = nodes.map(n => layoutedNodeMap.get(n.id) || n) as AppNode[];
-        } else {
-          layoutedNodes = lockedHierarchicalNodes as AppNode[];
-        }
+
+      const lockedNodes = lockGroupChildrenPositions(nodes, layoutedNodes);
+
+      // Merge back if only selected were laid out
+      let finalNodes: AppNode[];
+      if (selectedNodes.length > 0) {
+        const layoutedMap = new Map(lockedNodes.map(n => [n.id, n]));
+        finalNodes = nodes.map(n => layoutedMap.get(n.id) || n) as AppNode[];
       } else {
-        // Use existing Dagre layout for graph mode
-        layoutedNodes = autoLayoutNodes(selectedNodes, nodes, edges, {
-          direction: layoutDirection
-        }) as AppNode[];
+        finalNodes = lockedNodes as AppNode[];
       }
-      
-      setStoreNodes(layoutedNodes);
+
+      // Merge layouted edges back (preserve edges not included in layout)
+      let finalEdges: AppEdge[];
+      if (selectedNodes.length > 0) {
+        const layoutedEdgeMap = new Map(layoutedEdges.map(e => [e.id, e]));
+        finalEdges = edges.map(e => (layoutedEdgeMap.get(e.id) as AppEdge) || e);
+      } else {
+        finalEdges = layoutedEdges as AppEdge[];
+      }
+
+      setStoreNodes(finalNodes);
+      setStoreEdges(finalEdges);
       saveToHistory();
-    }, [nodes, edges, setStoreNodes, saveToHistory]);
+    }, [nodes, edges, viewKind, setStoreNodes, setStoreEdges, saveToHistory]);
 
     const { isMultiSelectMode: _isMultiSelectMode, handleDelete } = useKeyboardShortcuts({
       refs: {
@@ -1020,7 +998,8 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       forceSaveNow: autosave?.forceSaveNow,
       closePanel,
       closePanelInstant,
-    }), [importFromJSON, exportToJSON, autosave, closePanel, closePanelInstant]);
+      autoLayout,
+    }), [importFromJSON, exportToJSON, autosave, closePanel, closePanelInstant, autoLayout]);
 
     // Auto fit-view on view load / change
     useEffect(() => {
