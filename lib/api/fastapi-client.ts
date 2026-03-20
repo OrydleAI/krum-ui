@@ -36,6 +36,7 @@ import type {
 
 // Environment configuration
 const FASTAPI_URL = process.env.FASTAPI_URL || 'http://localhost:8000';
+const FASTAPI_SERVICE_KEY = process.env.FASTAPI_SERVICE_KEY || '';
 
 /**
  * Error thrown when FastAPI request fails
@@ -50,6 +51,25 @@ export class FastAPIError extends Error {
     super(message);
     this.name = 'FastAPIError';
   }
+}
+
+/**
+ * Reliable type guard for FastAPIError that works across module boundaries.
+ * `instanceof` can fail when Next.js bundles server actions separately.
+ */
+export function isFastAPIError(
+  error: unknown,
+): error is FastAPIError {
+  if (error instanceof FastAPIError) return true;
+  if (
+    error &&
+    typeof error === 'object' &&
+    (error as Error).name === 'FastAPIError' &&
+    typeof (error as FastAPIError).status === 'number'
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -71,6 +91,8 @@ interface RequestConfig {
   headers?: Record<string, string>;
   /** Skip session token attachment (for public endpoints) */
   skipAuth?: boolean;
+  /** Attach X-Service-Key header for internal service-to-service calls */
+  serviceAuth?: boolean;
 }
 
 /**
@@ -143,6 +165,7 @@ export async function fastapi<T>(
     body,
     headers = {},
     skipAuth = false,
+    serviceAuth = false,
   } = config;
 
   // Build URL
@@ -161,6 +184,11 @@ export async function fastapi<T>(
       requestHeaders['X-User-ID'] = authInfo.userId;
       requestHeaders['X-User-Email'] = authInfo.email;
     }
+  }
+
+  // Attach service key for internal service-to-service calls (e.g. /tools/ endpoints)
+  if (serviceAuth && FASTAPI_SERVICE_KEY) {
+    requestHeaders['X-Service-Key'] = FASTAPI_SERVICE_KEY;
   }
 
   // Make request

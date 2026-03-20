@@ -27,6 +27,7 @@ interface ChatRightPanelProps {
   isRuntimeDisabled: boolean
   sandboxId?: string | null
   projectId?: number | null
+  detectedPreviewPort?: number | null
 }
 
 const TAB_ITEMS: { id: TabId; label: string }[] = [
@@ -53,6 +54,7 @@ export const ChatRightPanel = React.memo<ChatRightPanelProps>(function ChatRight
   isRuntimeDisabled,
   sandboxId,
   projectId,
+  detectedPreviewPort,
 }) {
   return (
     <div className="flex flex-col overflow-hidden border-l border-border flex-1 min-w-0 p-2">
@@ -135,7 +137,7 @@ export const ChatRightPanel = React.memo<ChatRightPanelProps>(function ChatRight
                 </div>
               </div>
             ) : (
-              <PreviewTab sandboxId={sandboxId} />
+              <PreviewTab sandboxId={sandboxId} detectedPort={detectedPreviewPort} />
             )}
           </div>
         </div>

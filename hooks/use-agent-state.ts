@@ -9,7 +9,7 @@ import type {
 
 // Re-export types with frontend naming
 export type AgentName = AgentType;
-export type AgentStatus = "idle" | "thinking" | "working" | "completed" | "waiting_approval" | "error";
+export type AgentStatus = "idle" | "thinking" | "working" | "completed" | "waiting_approval" | "waiting_preflight" | "waiting_plan" | "error";
 
 // Re-export WorkflowStatus as WorkflowStep for backward compatibility
 export type WorkflowStep = WorkflowStatus;
@@ -63,8 +63,15 @@ export function mapWorkflowStatus(backendStatus: string | undefined | null): Wor
 function determineAgentStatus(
   nextAgent: string | null, 
   hasInterrupt: boolean,
-  isLoading: boolean
+  isLoading: boolean,
+  pendingInterrupt: Interrupt | null,
 ): AgentStatus {
+  if (hasInterrupt && pendingInterrupt) {
+    const ctx = pendingInterrupt.value?.context;
+    if (ctx?.preflight_conversation) return "waiting_preflight";
+    if (ctx?.plan_confirmation) return "waiting_plan";
+    return "waiting_approval";
+  }
   if (hasInterrupt) {
     return "waiting_approval"
   }
@@ -142,7 +149,7 @@ export function useAgentState(
 
     // Determine agent status
     const nextAgentStr = (nextAgent as string) || null;
-    const status = determineAgentStatus(nextAgentStr, hasInterrupt, isLoading)
+    const status = determineAgentStatus(nextAgentStr, hasInterrupt, isLoading, pendingInterrupt)
     setAgentStatus(status)
 
     // Extract status message from artifacts or messages

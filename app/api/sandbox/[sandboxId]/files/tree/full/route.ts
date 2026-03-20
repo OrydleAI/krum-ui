@@ -41,7 +41,7 @@ export async function GET(
     // Call the internal tools endpoint (no auth required on backend side)
     const { data } = await fastapi<FullFileTreeResponse>(
       `/tools/${sandbox.project_id}/files/tree/full`,
-      { skipAuth: true }
+      { skipAuth: true, serviceAuth: true }
     );
 
     return NextResponse.json({ success: true, ...data });

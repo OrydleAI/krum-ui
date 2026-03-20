@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { getProjectThreads } from "@/lib/actions/threads";
 import type { ProjectThread } from "@/lib/types/database";
@@ -17,14 +17,14 @@ export function useProjectThreads(projectId: number | null) {
   const [threads, setThreads] = useState<ProjectThread[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const userId = session?.user?.id ? parseInt(session.user.id) : null;
 
-  const loadThreads = async (id: number, options?: { force?: boolean }) => {
-    if (!session?.user?.id) {
+  const loadThreads = useCallback(async (id: number, options?: { force?: boolean }) => {
+    if (!userId) {
       setError("User not authenticated");
       return;
     }
 
-    const userId = parseInt(session.user.id);
     const requestKey = `${userId}:${id}`;
     const shouldForce = options?.force === true;
 
@@ -82,21 +82,26 @@ export function useProjectThreads(projectId: number | null) {
       threadsInFlightByProject.delete(requestKey);
       setLoading(false);
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
-    if (projectId && session?.user?.id) {
-      loadThreads(projectId);
+    if (projectId && userId) {
+      void loadThreads(projectId);
     } else {
       setThreads([]);
       setLoading(false);
     }
-  }, [projectId, session?.user?.id]);
+  }, [loadThreads, projectId, userId]);
+
+  const refetch = useCallback(() => {
+    if (!projectId) return;
+    void loadThreads(projectId, { force: true });
+  }, [loadThreads, projectId]);
 
   return {
     threads,
     loading,
     error,
-    refetch: () => projectId && loadThreads(projectId, { force: true }),
+    refetch,
   };
 }

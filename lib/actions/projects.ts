@@ -5,7 +5,7 @@ import {
   projectsApi,
   threadsApi,
   sandboxApi,
-  FastAPIError,
+  isFastAPIError,
 } from "@/lib/api/fastapi-client";
 import { isAgentRuntimeEnabled } from "@/lib/config/runtime-flags";
 
@@ -45,11 +45,11 @@ export async function createProject(
   } catch (error) {
     console.error("Error creating project:", error);
 
-    if (error instanceof FastAPIError) {
+    if (isFastAPIError(error)) {
       return { success: false, error: error.detail || error.message };
     }
 
-    return { success: false, error: "Failed to create project" };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to create project" };
   }
 }
 
@@ -63,11 +63,14 @@ export async function getUserProjects(userId: number) {
   } catch (error) {
     console.error("Error fetching user projects:", error);
 
-    if (error instanceof FastAPIError) {
+    if (isFastAPIError(error)) {
       return { success: false, error: error.detail || error.message };
     }
 
-    return { success: false, error: "Failed to fetch projects" };
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to fetch projects",
+    };
   }
 }
 
@@ -81,14 +84,14 @@ export async function getProject(projectId: number, userId: number) {
   } catch (error) {
     console.error("Error fetching project:", error);
 
-    if (error instanceof FastAPIError) {
+    if (isFastAPIError(error)) {
       if (error.status === 404) {
         return { success: false, error: "Project not found" };
       }
       return { success: false, error: error.detail || error.message };
     }
 
-    return { success: false, error: "Failed to fetch project" };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to fetch project" };
   }
 }
 
@@ -109,11 +112,11 @@ export async function updateProjectLatestThread(
   } catch (error) {
     console.error("Error updating project latest thread:", error);
 
-    if (error instanceof FastAPIError) {
+    if (isFastAPIError(error)) {
       return { success: false, error: error.detail || error.message };
     }
 
-    return { success: false, error: "Failed to update project" };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to update project" };
   }
 }
 
@@ -145,7 +148,7 @@ export async function createSandboxForProject(
   } catch (error) {
     console.error("Error creating sandbox for project:", error);
 
-    if (error instanceof FastAPIError) {
+    if (isFastAPIError(error)) {
       return {
         success: false,
         error: error.detail || error.message,
@@ -172,13 +175,13 @@ export async function deleteProject(projectId: number, userId: number) {
   } catch (error) {
     console.error("Error deleting project:", error);
 
-    if (error instanceof FastAPIError) {
+    if (isFastAPIError(error)) {
       if (error.status === 404) {
         return { success: false, error: "Project not found" };
       }
       return { success: false, error: error.detail || error.message };
     }
 
-    return { success: false, error: "Failed to delete project" };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to delete project" };
   }
 }

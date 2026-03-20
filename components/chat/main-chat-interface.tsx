@@ -130,7 +130,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     messages, processedMessages, allToolCalls, isLoading, sendMessage, stopStream,
     resumeWorkflow, isStopped, chatError, lastMessage, retryConnection, isRetrying,
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
+<<<<<<< Updated upstream
     rejectInterrupt, currentAgent: chatCurrentAgent, streamState,
+=======
+    rejectInterrupt, escalateInterrupt, resumePreflight, resumePlanConfirmation,
+    resumeFileReview, currentAgent: chatCurrentAgent, streamState,
+>>>>>>> Stashed changes
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
     isOffline, staleTimeRemaining,
   } = useChat(
@@ -142,6 +147,24 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   )
 
   const agentState = useAgentState(streamState, isLoading, pendingInterrupt)
+
+  // Detect [PREVIEW_PORT:XXXX] marker from agent messages for auto-preview
+  const detectedPreviewPort = useMemo(() => {
+    if (!messages?.length) return null
+    const markerRe = /\[PREVIEW_PORT:(\d{2,5})\]/
+    // Scan from newest to oldest, AI messages only
+    for (let i = messages.length - 1; i >= Math.max(0, messages.length - 10); i--) {
+      const msg = messages[i]
+      if (msg.type !== "ai") continue
+      const content = typeof msg.content === "string" ? msg.content : ""
+      const match = content.match(markerRe)
+      if (match) {
+        const port = parseInt(match[1], 10)
+        if (port >= 1 && port <= 65535) return port
+      }
+    }
+    return null
+  }, [messages])
 
   useEffect(() => { if (lastCreatedRun?.threadId) refetchThreads() }, [lastCreatedRun?.threadId, refetchThreads])
 
@@ -157,11 +180,36 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     catch { toast.error("Error", { description: "Failed to approve. Please try again." }) }
   }, [approveInterrupt])
 
+<<<<<<< Updated upstream
   const handleRejectCheckpoint = useCallback(async (_: string, feedback: string) => {
     try { await rejectInterrupt(feedback); toast.success("Rejected", { description: "Agent will retry with your feedback." }) }
     catch { toast.error("Error", { description: "Failed to reject. Please try again." }) }
   }, [rejectInterrupt])
 
+=======
+  const handleRejectCheckpoint = useCallback(async (checkpointId: string, feedback: string, target?: string) => {
+    try { await rejectInterrupt(checkpointId, feedback, target); toast.success("Rejected", { description: "Agent will retry with your feedback." }) }
+    catch { toast.error("Error", { description: "Failed to reject. Please try again." }) }
+  }, [rejectInterrupt])
+
+  const handleEscalateCheckpoint = useCallback(async (checkpointId: string, feedback?: string) => {
+    try { await escalateInterrupt(checkpointId, feedback); toast.success("Escalated", { description: "Request escalated for manual review." }) }
+    catch { toast.error("Error", { description: "Failed to escalate. Please try again." }) }
+  }, [escalateInterrupt])
+
+  const handleResumePreflight = useCallback(async (reply: string, checkpointId: string) => {
+    try { await resumePreflight(reply, checkpointId); toast.success("Reply sent", { description: "Supervisor is building the plan..." }) }
+    catch { toast.error("Error", { description: "Failed to submit reply. Please try again." }) }
+  }, [resumePreflight])
+
+  const handleResumePlanConfirmation = useCallback(async (additionalConstraints: string | undefined, checkpointId: string) => {
+    try {
+      await resumePlanConfirmation(additionalConstraints, checkpointId)
+      toast.success("Plan confirmed", { description: "Starting agent pipeline..." })
+    } catch { toast.error("Error", { description: "Failed to confirm plan. Please try again." }) }
+  }, [resumePlanConfirmation])
+
+>>>>>>> Stashed changes
   /* ── Initial dispatch logic ──────────────────────────────────── */
 
   const clearInitialDispatchTimer = useCallback(() => {
@@ -453,10 +501,21 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
               {tab === "files" ? "Files" : tab === "arch" ? "Architecture" : "Preview"}
             </button>
           ))}
+
         </nav>
 
         {/* Right — User menu */}
         <div className="flex items-center justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleToggleTerminal}
+            title={terminalIsOpen ? "Close terminal" : "Open terminal"}
+            aria-label={terminalIsOpen ? "Close terminal" : "Open terminal"}
+            className={terminalIsOpen ? "text-primary" : ""}
+          >
+            <Terminal className="h-4 w-4" />
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="h-8 w-8 p-0 rounded-sm">
@@ -548,7 +607,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                     )}
                   </div>
 
-                  {/* Terminal trigger — bottom of files tab, styled like PROJECT FILES header */}
+                  {/* Terminal trigger — bottom of files tab */}
                   {!isRuntimeDisabled && currentProject?.sandbox_id && (
                     <div className="shrink-0 border-t border-border bg-panel flex items-center px-3 py-1.5">
                       <button
@@ -588,7 +647,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                         </div>
                       </div>
                     ) : (
-                      <PreviewTab sandboxId={currentProject?.sandbox_id} />
+                      <PreviewTab sandboxId={currentProject?.sandbox_id} detectedPort={detectedPreviewPort} />
                     )}
                   </div>
                 </div>
@@ -763,6 +822,12 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   chatError={chatError} authError={authError}
                   pendingCheckpoint={pendingCheckpoint}
                   onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
+<<<<<<< Updated upstream
+=======
+                  onEscalateCheckpoint={handleEscalateCheckpoint}
+                  onResumePreflight={handleResumePreflight}
+                  onResumePlanConfirmation={handleResumePlanConfirmation}
+>>>>>>> Stashed changes
                   selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
                   onNewThread={handleNewThread} onRetry={handleRetry}
                   hasPendingInitialForThread={hasPendingInitialForThread}

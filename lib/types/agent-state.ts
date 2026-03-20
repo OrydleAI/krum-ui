@@ -42,6 +42,56 @@ export interface InterruptData {
   next_on_reject?: string;
 }
 
+// ==========================================
+// HITL interrupt types — preflight, plan, file_review
+// ==========================================
+
+/** Preflight conversation interrupt — supervisor asks clarifying questions before planning */
+export interface PreflightInterrupt {
+  type: "preflight_conversation";
+  message: string;
+  missingFields: ("tech_stack" | "scope" | "nfr" | "ui_style")[];
+}
+
+/** Plan confirmation interrupt — presents the generated plan for user approval */
+export interface AgentPlanItem {
+  agent: 'pm' | 'architect' | 'diagram' | 'engineer';
+  output: string;
+  status: 'up_next' | 'queued';
+}
+
+export interface PlanConfirmationInterrupt {
+  type: "plan_confirmation";
+  agentsToRun: AgentPlanItem[];
+  filesToCreate: string[];
+  techStack: string;
+  scope: string;
+  nfr: string;
+  uiStyle?: string;
+  supervisorDefaultsApplied: string[];
+}
+
+/** Extended file review request with type discriminator, agent source, and review target */
+export interface FileReviewRequest {
+  type: "file_review";
+  file_path: string;
+  file_content: string;
+  diff: string;
+  tool_name: string;
+  agent_name: string;
+  review_target: "document" | "code" | "diagram";
+  decision_id?: string;
+  tool_call_id?: string;
+  created_at?: string;
+}
+
+/** Union of all Krum interrupt shapes coming from the backend */
+export type KrumInterrupt =
+  | PreflightInterrupt
+  | PlanConfirmationInterrupt
+  | FileReviewRequest
+  | HITLRequest;
+
 // Interrupt from LangGraph state
 export interface Interrupt {
   id: string;
@@ -225,6 +275,15 @@ export interface ApprovalCheckpoint {
   status: "pending" | "approved" | "rejected";
   feedback?: string;
   interruptId?: string;
+<<<<<<< Updated upstream
+=======
+  hitlRequest?: HITLRequest;
+  fileReview?: FileReviewRequest;
+  preflightConversation?: PreflightInterrupt;
+  planConfirmation?: PlanConfirmationInterrupt;
+  queueIndex?: number;
+  escalationSuggested?: boolean;
+>>>>>>> Stashed changes
 }
 
 // Stream state info for detecting interrupts

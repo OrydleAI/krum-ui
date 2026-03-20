@@ -94,7 +94,9 @@ export function useProjects() {
       setProjects(transformedProjects);
       setError(null);
     } catch (err) {
-      setError("An error occurred while loading projects");
+      const message =
+        err instanceof Error ? err.message : "An error occurred while loading projects";
+      setError(message);
       console.error("Error loading projects:", err);
     } finally {
       projectsInFlightByUser.delete(userId);

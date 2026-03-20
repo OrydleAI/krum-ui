@@ -1,14 +1,15 @@
 "use client"
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Play, ExternalLink, Globe, AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
 
 interface PreviewTabProps {
   sandboxId?: string | null;
+  detectedPort?: number | null;
 }
 
-export function PreviewTab({ sandboxId }: PreviewTabProps) {
+export function PreviewTab({ sandboxId, detectedPort }: PreviewTabProps) {
   const [port, setPort] = useState<string>('');
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [currentPort, setCurrentPort] = useState<number | null>(null);
@@ -17,22 +18,15 @@ export function PreviewTab({ sandboxId }: PreviewTabProps) {
   const [showIframeFallback, setShowIframeFallback] = useState(false);
   const [isChangingPort, setIsChangingPort] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const autoPreviewedPortRef = useRef<number | null>(null);
 
-  const handlePreview = async () => {
-    const portNum = parseInt(port);
-    if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
-      setError('Please enter a valid port number (1–65535)');
-      return;
-    }
-    if (!sandboxId) {
-      setError('No sandbox connected to this project');
-      return;
-    }
+  const loadPreview = useCallback(async (portNum: number) => {
+    if (!sandboxId) return;
     setIsLoading(true);
     setError('');
     setShowIframeFallback(false);
     try {
-      const response = await fetch(`/api/preview/url?sandbox_id=${sandboxId}&port=${portNum}`);
+      const response = await fetch(`/api/preview/url?sandbox_id=${encodeURIComponent(sandboxId)}&port=${portNum}`);
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(errorData.error || 'Failed to get preview URL');
@@ -49,7 +43,29 @@ export function PreviewTab({ sandboxId }: PreviewTabProps) {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [sandboxId]);
+
+  const handlePreview = useCallback(async () => {
+    const portNum = parseInt(port);
+    if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
+      setError('Please enter a valid port number (1–65535)');
+      return;
+    }
+    await loadPreview(portNum);
+  }, [port, loadPreview]);
+
+  // Auto-trigger preview when the agent reports a port
+  useEffect(() => {
+    if (
+      detectedPort &&
+      sandboxId &&
+      detectedPort !== autoPreviewedPortRef.current
+    ) {
+      autoPreviewedPortRef.current = detectedPort;
+      setPort(String(detectedPort));
+      loadPreview(detectedPort);
+    }
+  }, [detectedPort, sandboxId, loadPreview]);
 
   const handleReload = useCallback(() => {
     if (iframeRef.current && previewUrl) {

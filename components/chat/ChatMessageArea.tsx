@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useRef, useEffect, useMemo, useCallback } from "react"
+import React, { useRef, useEffect, useMemo, useCallback, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { Plus, AlertTriangle, PauseCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,6 +8,10 @@ import { ChatMessage } from "./chat-messages"
 import { TodoPanel } from "./todo-panel"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
+import { PreflightChat } from "@/components/hitl/PreflightChat"
+import { PlanConfirmationCard } from "@/components/hitl/PlanConfirmationCard"
+import { DocumentReviewCard } from "@/components/hitl/DocumentReviewCard"
+import { CodeDiffCard } from "@/components/hitl/CodeDiffCard"
 import { ChatInlineError, ChatInitialDispatchError } from "./ChatErrorBanner"
 import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext } from "@/lib/types/agent-state"
 import type { ProcessedMessage } from "@/lib/utils/tool-calls"
@@ -72,9 +76,18 @@ interface ChatMessageAreaProps {
   authError?: string | null
 
   // Approval
+<<<<<<< Updated upstream
   pendingCheckpoint: ApprovalCheckpoint | null
   onApproveCheckpoint: (checkpointId: string, feedback?: string) => void
   onRejectCheckpoint: (checkpointId: string, feedback: string) => void
+=======
+  pendingCheckpoints: ApprovalCheckpoint[]
+  onApproveCheckpoint: (checkpointId: string, feedback?: string, editedAction?: Record<string, any>) => void
+  onRejectCheckpoint: (checkpointId: string, feedback: string, target?: string) => void
+  onEscalateCheckpoint?: (checkpointId: string, feedback?: string) => void
+  onResumePreflight?: (reply: string, checkpointId: string) => void
+  onResumePlanConfirmation?: (additionalConstraints: string | undefined, checkpointId: string) => void
+>>>>>>> Stashed changes
 
   // Interaction
   selectedSubAgent: SubAgent | null
@@ -184,6 +197,53 @@ const agentLabels: Record<string, string> = {
   engineer: "Engineer",
 }
 
+/* ── CodeDiff bridge: manages file-tracking state for CodeDiffCard ── */
+
+function CodeDiffWrapper({
+  checkpoint,
+  onApprove,
+  onReject,
+}: {
+  checkpoint: ApprovalCheckpoint
+  onApprove: (checkpointId: string, feedback?: string) => void
+  onReject: (checkpointId: string, feedback: string) => void
+}) {
+  const fr = checkpoint.fileReview!
+  const basename = fr.file_path.split("/").pop() || fr.file_path
+
+  const [allFiles, setAllFiles] = useState<
+    Array<{ filename: string; shortname: string; approved: boolean }>
+  >(() => [{ filename: fr.file_path, shortname: basename, approved: false }])
+  const [currentIndex, setCurrentIndex] = useState(0)
+
+  const handleApproveFile = useCallback(() => {
+    setAllFiles((prev) => prev.map((f, i) => (i === currentIndex ? { ...f, approved: true } : f)))
+    onApprove(checkpoint.id)
+  }, [checkpoint.id, currentIndex, onApprove])
+
+  const handleApproveAll = useCallback(() => {
+    setAllFiles((prev) => prev.map((f) => ({ ...f, approved: true })))
+    onApprove(checkpoint.id)
+  }, [checkpoint.id, onApprove])
+
+  const handleRequestChanges = useCallback(
+    (feedback: string) => onReject(checkpoint.id, feedback),
+    [checkpoint.id, onReject],
+  )
+
+  return (
+    <CodeDiffCard
+      interrupt={fr}
+      allFiles={allFiles}
+      currentIndex={currentIndex}
+      onApproveFile={handleApproveFile}
+      onApproveAll={handleApproveAll}
+      onRequestChanges={handleRequestChanges}
+      onNavigate={setCurrentIndex}
+    />
+  )
+}
+
 /* ── Component ─────────────────────────────────────────────────── */
 
 export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMessageArea({
@@ -210,6 +270,12 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   pendingCheckpoint,
   onApproveCheckpoint,
   onRejectCheckpoint,
+<<<<<<< Updated upstream
+=======
+  onEscalateCheckpoint,
+  onResumePreflight,
+  onResumePlanConfirmation,
+>>>>>>> Stashed changes
   selectedSubAgent,
   onSelectSubAgent,
   onNewThread,
@@ -704,6 +770,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             </>
           )}
 
+<<<<<<< Updated upstream
           {/* Pending Approval Checkpoint */}
           {pendingCheckpoint && (
             <div className="mb-4">
@@ -712,6 +779,43 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
                 onApprove={onApproveCheckpoint}
                 onReject={onRejectCheckpoint}
               />
+=======
+          {/* Pending Approval Checkpoints */}
+          {pendingCheckpoints.map((checkpoint) => (
+            <div key={checkpoint.id} className="mb-4">
+              {checkpoint.preflightConversation && onResumePreflight ? (
+                <PreflightChat
+                  interrupt={checkpoint.preflightConversation}
+                  checkpointId={checkpoint.id}
+                  onSubmit={onResumePreflight}
+                />
+              ) : checkpoint.planConfirmation && onResumePlanConfirmation ? (
+                <PlanConfirmationCard
+                  interrupt={checkpoint.planConfirmation}
+                  checkpointId={checkpoint.id}
+                  onConfirm={(constraints, id) => onResumePlanConfirmation(constraints, id)}
+                />
+              ) : checkpoint.fileReview && checkpoint.fileReview.review_target === "code" ? (
+                <CodeDiffWrapper
+                  checkpoint={checkpoint}
+                  onApprove={onApproveCheckpoint}
+                  onReject={onRejectCheckpoint}
+                />
+              ) : checkpoint.fileReview && (checkpoint.fileReview.review_target === "document" || checkpoint.fileReview.review_target === "diagram") ? (
+                <DocumentReviewCard
+                  interrupt={checkpoint.fileReview}
+                  onApprove={(note) => onApproveCheckpoint(checkpoint.id, note)}
+                  onRequestChanges={(feedback, target) => onRejectCheckpoint(checkpoint.id, feedback, target)}
+                />
+              ) : (
+                <ApprovalCheckpointCard
+                  checkpoint={checkpoint}
+                  onApprove={onApproveCheckpoint}
+                  onReject={onRejectCheckpoint}
+                  onEscalate={onEscalateCheckpoint}
+                />
+              )}
+>>>>>>> Stashed changes
             </div>
           )}
 

@@ -10,9 +10,13 @@ import type {
   InterruptData,
   ApprovalCheckpoint, 
   AgentType, 
+  AgentPlanItem,
   WorkflowStatus,
   PendingToolCall,
   ToolCall,
+  PreflightInterrupt,
+  PlanConfirmationInterrupt,
+  FileReviewRequest,
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
@@ -393,6 +397,7 @@ export function useChat(
         // @ts-ignore - interrupts might not be typed in SDK
         if (state.tasks && Array.isArray(state.tasks)) {
           // @ts-ignore
+<<<<<<< Updated upstream
           const interruptTasks = state.tasks.filter((task: any) => 
             task.interrupts && task.interrupts.length > 0
           );
@@ -424,6 +429,146 @@ export function useChat(
               };
             } else {
               interruptValue = (rawValue || {}) as InterruptData;
+=======
+          const interruptTasks = state.tasks.filter((task: any) => task.interrupts && task.interrupts.length > 0);
+
+          for (const task of interruptTasks) {
+            for (const interrupt of task.interrupts) {
+              const rawValue = interrupt.value as any;
+
+              let interruptValue: InterruptData;
+              if (rawValue?.type === 'preflight_conversation' && rawValue?.message) {
+                // Preflight conversation interrupt — supervisor asks clarifying questions
+                interruptValue = {
+                  type: 'approval',
+                  agent: 'supervisor' as AgentType,
+                  question: 'Clarifying questions before planning',
+                  content: rawValue.message,
+                  full_content: rawValue.message,
+                  context: { preflight_conversation: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: 'Answer the questions so the supervisor can build a plan.',
+                };
+              } else if (rawValue?.type === 'plan_confirmation') {
+                // Plan confirmation interrupt — user reviews proposed plan
+                const agents = rawValue.agents_to_run || [];
+                const agentList = agents.map((a: any) => typeof a === 'string' ? a : a.agent).join(' → ');
+                const filesList = (rawValue.files_to_create || []).join(', ');
+                const summary = `Stack: ${rawValue.tech_stack || 'TBD'}\nScope: ${rawValue.scope || 'TBD'}\nNFR: ${rawValue.nfr || 'none'}\n\nAgents: ${agentList}\nFiles: ${filesList}`;
+                interruptValue = {
+                  type: 'approval',
+                  agent: 'supervisor' as AgentType,
+                  question: 'Review the proposed plan',
+                  content: summary,
+                  full_content: summary,
+                  context: { plan_confirmation: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: 'Review the plan and approve or provide additional constraints.',
+                };
+              } else if (rawValue?.type === 'file_review' && rawValue?.file_path) {
+                // Extended file review interrupt with type discriminator
+                const filePath = rawValue.file_path;
+                const toolName = rawValue.tool_name || '';
+                const agentName = rawValue.agent_name || 'engineer';
+                const reviewTarget = rawValue.review_target || 'code';
+                const title = `Review ${reviewTarget}: ${filePath}`;
+                const description = rawValue.file_content || '';
+                
+                interruptValue = {
+                  type: 'approval',
+                  agent: agentName as AgentType,
+                  question: title,
+                  content: description,
+                  full_content: description,
+                  context: { file_review: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: `Review the ${reviewTarget} modifications to ${filePath} and decide to approve/reject.`,
+                };
+              } else if (rawValue?.action_requests && Array.isArray(rawValue.action_requests)) {
+                const actions = rawValue.action_requests as Array<{ name: string; args: Record<string, any>; description?: string }>;
+                const toolNames = actions.map((a) => a.name).join(', ');
+                const description = actions
+                  .map((a) => a.description || `Tool: ${a.name}\nArgs: ${JSON.stringify(a.args)}`)
+                  .join('\n\n');
+                interruptValue = {
+                  type: 'approval',
+                  agent: 'engineer' as AgentType,
+                  question: `Approve ${toolNames}?`,
+                  content: description,
+                  full_content: description,
+                  context: { hitl_request: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: `The agent wants to execute: ${toolNames}. Review the details and decide approve/edit/reject/escalate.`,
+                };
+              } else if (rawValue?.file_path && rawValue?.tool_name && !rawValue?.type) {
+                // Legacy file review interrupt (missing type field)
+                const filePath = rawValue.file_path;
+                const toolName = rawValue.tool_name;
+                const fileText = rawValue.file_content || rawValue.file_text || '';
+                const title = `Review file modifications for: ${filePath}`;
+                const description = `The agent modified ${filePath} using ${toolName}.\n\nModifications:\n${fileText}`;
+                
+                interruptValue = {
+                  type: 'approval',
+                  agent: 'engineer' as AgentType,
+                  question: title,
+                  content: description,
+                  full_content: description,
+                  context: { file_review: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: `Review the modifications to ${filePath} and decide to approve/reject.`,
+                };
+              } else {
+                interruptValue = (rawValue || {}) as InterruptData;
+              }
+
+              const normalizedInterrupt: Interrupt = {
+                id: interrupt.id || `interrupt-${Date.now()}-${Math.random()}`,
+                value: interruptValue,
+                resumable: interrupt.resumable ?? true,
+                ns: interrupt.ns,
+              };
+              queuedInterrupts.push(normalizedInterrupt);
+
+              if (interruptValue?.type === 'approval') {
+                const checkpoint: ApprovalCheckpoint = {
+                  id: normalizedInterrupt.id,
+                  agentName: interruptValue.agent || 'engineer',
+                  agentOutput: interruptValue.full_content || interruptValue.content || 'No content',
+                  timestamp: new Date(),
+                  status: "pending",
+                  interruptId: normalizedInterrupt.id,
+                  hitlRequest: rawValue?.action_requests ? rawValue : undefined,
+                  fileReview: rawValue?.type === 'file_review' ? rawValue : undefined,
+                  preflightConversation: rawValue?.type === 'preflight_conversation' ? {
+                    type: 'preflight_conversation' as const,
+                    message: rawValue.message || '',
+                    missingFields: rawValue.missing_fields || [],
+                  } : undefined,
+                  planConfirmation: rawValue?.type === 'plan_confirmation' ? {
+                    type: 'plan_confirmation' as const,
+                    agentsToRun: (rawValue.agents_to_run || []).map((a: any): AgentPlanItem =>
+                      typeof a === 'string'
+                        ? { agent: a as AgentPlanItem['agent'], output: '', status: 'queued' as const }
+                        : { agent: a.agent, output: a.output ?? '', status: a.status ?? 'queued' }
+                    ),
+                    filesToCreate: rawValue.files_to_create || [],
+                    techStack: rawValue.tech_stack || '',
+                    scope: rawValue.scope || '',
+                    nfr: rawValue.nfr || '',
+                    uiStyle: rawValue.ui_style,
+                    supervisorDefaultsApplied: rawValue.supervisor_defaults_applied || [],
+                  } : undefined,
+                };
+
+                setApprovalCheckpoints(prev => {
+                  if (prev.some(cp => cp.id === checkpoint.id)) {
+                    return prev;
+                  }
+                  return [...prev, { ...checkpoint, queueIndex: prev.length }];
+                });
+              }
+>>>>>>> Stashed changes
             }
             
             setPendingInterrupt({
@@ -611,10 +756,28 @@ export function useChat(
         //               { decisions: [{ type: "reject", message?: "..." }] }
         // One decision per action_request in the original HITLRequest.
         let finalResumeValue: any;
+<<<<<<< Updated upstream
         const isHitlInterrupt = pendingInterrupt.value?.context?.hitl_request;
+=======
+        const isHitlInterrupt = activeInterrupt.value?.context?.hitl_request;
+        const isFileReviewInterrupt = activeInterrupt.value?.context?.file_review;
+        const isPreflightInterrupt = activeInterrupt.value?.context?.preflight_conversation;
+        const isPlanInterrupt = activeInterrupt.value?.context?.plan_confirmation;
+>>>>>>> Stashed changes
         
-        if (isHitlInterrupt) {
+        if (isPreflightInterrupt) {
+          // Preflight: pass through raw text (handled by dedicated resumePreflight)
+          finalResumeValue = typeof resumeValue === 'string' ? resumeValue : (typeof resumeValue === 'object' ? resumeValue : '');
+        } else if (isPlanInterrupt) {
+          // Plan confirmation: { confirmed: bool, additional_constraints?: string }
+          if (typeof resumeValue === 'object' && resumeValue !== null && 'confirmed' in resumeValue) {
+            finalResumeValue = resumeValue;
+          } else {
+            finalResumeValue = { confirmed: true, additional_constraints: feedback || '' };
+          }
+        } else if (isHitlInterrupt) {
           const actionCount = isHitlInterrupt.action_requests?.length || 1;
+<<<<<<< Updated upstream
           const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
           
           if (approved) {
@@ -625,6 +788,33 @@ export function useChat(
             const decisions = Array.from({ length: actionCount }, () => ({ type: "reject" as const, message }));
             finalResumeValue = { decisions };
           }
+=======
+          const normalizedDecision: "approve" | "edit" | "reject" | "escalate" | "request_changes" =
+            decisionType || (typeof resumeValue === 'boolean' ? (resumeValue ? "approve" : "reject") : "approve");
+
+          const decisions = Array.from({ length: actionCount }, (_, idx) => {
+            if (normalizedDecision === "edit" && editedAction) {
+              return { type: "edit" as const, edited_action: editedAction };
+            }
+            if (normalizedDecision === "reject") {
+              return { type: "reject" as const, message: feedback || "User rejected the operation." };
+            }
+            if (normalizedDecision === "request_changes") {
+              return { type: "request_changes" as const, message: feedback || "Requesting safer parameters before execution." };
+            }
+            if (normalizedDecision === "escalate") {
+              return { type: "escalate" as const, message: feedback || "Escalated by user for manual review." };
+            }
+            return { type: "approve" as const };
+          });
+          finalResumeValue = { decisions };
+        } else if (isFileReviewInterrupt) {
+          const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
+          finalResumeValue = {
+            approved: approved,
+            message: feedback || (approved ? "Approved" : "Rejected")
+          };
+>>>>>>> Stashed changes
         } else {
           // Legacy/generic interrupt format
           finalResumeValue = resumeValue;
@@ -676,8 +866,101 @@ export function useChat(
    * Reject the current pending interrupt
    */
   const rejectInterrupt = useCallback(
+<<<<<<< Updated upstream
     (feedback?: string) => {
       return resumeFromInterrupt(false, feedback);
+=======
+    (checkpointId?: string, feedback?: string, target?: string) => {
+      return resumeFromInterrupt(
+        target ? { approved: false, message: feedback || "Rejected", target } : false,
+        feedback,
+        checkpointId,
+        "reject",
+      );
+    },
+    [resumeFromInterrupt],
+  );
+
+  const escalateInterrupt = useCallback(
+    (checkpointId?: string, feedback?: string) => {
+      return resumeFromInterrupt(false, feedback, checkpointId, "escalate");
+>>>>>>> Stashed changes
+    },
+    [resumeFromInterrupt],
+  );
+
+  /**
+   * Resume from a preflight conversation interrupt with user's raw text reply.
+   * Sends the reply as both a message and a resume value.
+   */
+  const resumePreflight = useCallback(
+    (userReply: string, checkpointId?: string) => {
+      if (!enabled || !threadId) return;
+      
+      setChatError(null);
+      clearStoppedMarker(threadId);
+      setReconnectBlockedByStop(false);
+      setIsStopped(false);
+
+      // Update checkpoint status optimistically
+      if (checkpointId) {
+        setApprovalCheckpoints(prev =>
+          prev.map(cp =>
+            cp.id === checkpointId || cp.interruptId === checkpointId
+              ? { ...cp, status: "approved" as const }
+              : cp
+          )
+        );
+      }
+
+      stream.submit(
+        { messages: [{ type: "human", content: userReply, id: uuidv4() }] },
+        {
+          command: { resume: userReply },
+          config: {
+            recursion_limit: 100,
+            configurable: { project_id: projectId },
+          },
+          streamSubgraphs: true,
+        }
+      );
+
+      // Clear pending interrupts
+      const remaining = pendingInterrupts.filter((i) => i.id !== (checkpointId || pendingInterrupt?.id));
+      setPendingInterrupts(remaining);
+      setPendingInterrupt(remaining[0] ?? null);
+      setIsWaitingApproval(remaining.length > 0);
+    },
+    [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
+  );
+
+  /**
+   * Resume from a plan confirmation interrupt.
+   * Always confirms — user can optionally add constraints.
+   */
+  const resumePlanConfirmation = useCallback(
+    (additionalConstraints?: string, checkpointId?: string) => {
+      return resumeFromInterrupt(
+        { confirmed: true, additional_constraints: additionalConstraints ?? "" },
+        undefined,
+        checkpointId,
+        "approve",
+      );
+    },
+    [resumeFromInterrupt],
+  );
+
+  /**
+   * Resume from an extended file review interrupt.
+   */
+  const resumeFileReview = useCallback(
+    (approved: boolean, message: string, target?: string, checkpointId?: string) => {
+      return resumeFromInterrupt(
+        { approved, message, ...(target ? { target } : {}) },
+        message,
+        checkpointId,
+        approved ? "approve" : "reject",
+      );
     },
     [resumeFromInterrupt],
   );
@@ -823,6 +1106,9 @@ export function useChat(
     approveInterrupt,
     rejectInterrupt,
     resumeFromInterrupt,
+    resumePreflight,
+    resumePlanConfirmation,
+    resumeFileReview,
     getPendingCheckpoint,
     
     // Agent state
