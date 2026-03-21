@@ -76,18 +76,12 @@ interface ChatMessageAreaProps {
   authError?: string | null
 
   // Approval
-<<<<<<< Updated upstream
-  pendingCheckpoint: ApprovalCheckpoint | null
-  onApproveCheckpoint: (checkpointId: string, feedback?: string) => void
-  onRejectCheckpoint: (checkpointId: string, feedback: string) => void
-=======
   pendingCheckpoints: ApprovalCheckpoint[]
   onApproveCheckpoint: (checkpointId: string, feedback?: string, editedAction?: Record<string, any>) => void
   onRejectCheckpoint: (checkpointId: string, feedback: string, target?: string) => void
   onEscalateCheckpoint?: (checkpointId: string, feedback?: string) => void
   onResumePreflight?: (reply: string, checkpointId: string) => void
   onResumePlanConfirmation?: (additionalConstraints: string | undefined, checkpointId: string) => void
->>>>>>> Stashed changes
 
   // Interaction
   selectedSubAgent: SubAgent | null
@@ -267,15 +261,12 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   isWaitingApproval,
   chatError,
   authError,
-  pendingCheckpoint,
+  pendingCheckpoints,
   onApproveCheckpoint,
   onRejectCheckpoint,
-<<<<<<< Updated upstream
-=======
   onEscalateCheckpoint,
   onResumePreflight,
   onResumePlanConfirmation,
->>>>>>> Stashed changes
   selectedSubAgent,
   onSelectSubAgent,
   onNewThread,
@@ -614,7 +605,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
     orderedMessagesForRender.length,
     isStopped,
     isWaitingApproval,
-    Boolean(pendingCheckpoint),
+    pendingCheckpoints.length > 0,
     scrollMessagesToBottom,
   ])
 
@@ -770,16 +761,6 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             </>
           )}
 
-<<<<<<< Updated upstream
-          {/* Pending Approval Checkpoint */}
-          {pendingCheckpoint && (
-            <div className="mb-4">
-              <ApprovalCheckpointCard
-                checkpoint={pendingCheckpoint}
-                onApprove={onApproveCheckpoint}
-                onReject={onRejectCheckpoint}
-              />
-=======
           {/* Pending Approval Checkpoints */}
           {pendingCheckpoints.map((checkpoint) => (
             <div key={checkpoint.id} className="mb-4">
@@ -815,12 +796,12 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
                   onEscalate={onEscalateCheckpoint}
                 />
               )}
->>>>>>> Stashed changes
             </div>
-          )}
+          ))
+          }
 
           {/* Waiting for Approval Indicator */}
-          {isWaitingApproval && !pendingCheckpoint && (
+          {isWaitingApproval && pendingCheckpoints.length === 0 && (
             <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
               <PauseCircle className="h-5 w-5" />
               <span className="text-sm font-medium">

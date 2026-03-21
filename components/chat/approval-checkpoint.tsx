@@ -1,15 +1,12 @@
 "use client"
 
-import React, { useState } from "react"
+import React, { useState, useMemo } from "react"
 import { motion } from "framer-motion"
-<<<<<<< Updated upstream
-import { CheckCircle2, XCircle, MessageSquare, ChevronDown, ChevronUp, Clock } from "lucide-react"
-=======
 import { CheckCircle2, XCircle, MessageSquare, ChevronDown, ChevronUp, Clock, ShieldAlert, Shield, ShieldCheck, AlertTriangle, FileText, Code2, LayoutDashboard } from "lucide-react"
->>>>>>> Stashed changes
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Card } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { MarkdownContent } from "./markdown-content"
 import type { AgentType, ApprovalCheckpoint } from "@/lib/types/agent-state"
@@ -26,12 +23,6 @@ const agentDisplayNames: Record<AgentType, string> = {
   diagram: "Diagram",
 }
 
-<<<<<<< Updated upstream
-interface ApprovalCheckpointCardProps {
-  checkpoint: ApprovalCheckpoint
-  onApprove: (checkpointId: string, feedback?: string) => void | Promise<void>
-  onReject: (checkpointId: string, feedback: string) => void | Promise<void>
-=======
 const RiskBadge = ({ level }: { level: string }) => {
   switch (level) {
     case 'CRITICAL': return <Badge variant="destructive" className="bg-red-700 h-5 px-1.5"><ShieldAlert className="w-3 h-3 mr-1" /> CRITICAL</Badge>;
@@ -119,7 +110,6 @@ interface ApprovalCheckpointCardProps {
   onApprove: (checkpointId: string, feedback?: string, editedAction?: Record<string, any>) => void | Promise<void>
   onReject: (checkpointId: string, feedback: string, target?: string) => void | Promise<void>
   onEscalate?: (checkpointId: string, feedback?: string) => void | Promise<void>
->>>>>>> Stashed changes
   className?: string
 }
 
@@ -127,14 +117,10 @@ export function ApprovalCheckpointCard({
   checkpoint,
   onApprove,
   onReject,
+  onEscalate,
   className
 }: ApprovalCheckpointCardProps) {
   const [feedback, setFeedback] = useState("")
-<<<<<<< Updated upstream
-  const [isExpanded, setIsExpanded] = useState(checkpoint.status === "pending")
-  const [isSubmitting, setIsSubmitting] = useState(false)
-
-=======
   const [editedActionJson, setEditedActionJson] = useState("")
   const [reviewTarget, setReviewTarget] = useState<string>("both")
   const [isExpanded, setIsExpanded] = useState(checkpoint.status === "pending")
@@ -155,7 +141,6 @@ export function ApprovalCheckpointCard({
     return null;
   }, [checkpoint])
 
->>>>>>> Stashed changes
   const handleApprove = async () => {
     setIsSubmitting(true)
     try {
@@ -176,6 +161,16 @@ export function ApprovalCheckpointCard({
     try {
       const target = fileReviewData ? reviewTarget : undefined
       await onReject(checkpoint.id, feedback, target)
+      setFeedback("")
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleEscalate = async () => {
+    setIsSubmitting(true)
+    try {
+      await onEscalate?.(checkpoint.id, feedback || undefined)
       setFeedback("")
     } finally {
       setIsSubmitting(false)
@@ -243,16 +238,6 @@ export function ApprovalCheckpointCard({
           transition={{ duration: 0.2 }}
           className="border-t border-border"
         >
-<<<<<<< Updated upstream
-          {/* Agent Output */}
-          <div className="p-3 bg-muted/20">
-            <h4 className="text-[10px] font-medium text-muted-foreground mb-2 uppercase tracking-wide">
-              Agent Output
-            </h4>
-            <div className="bg-card border border-border p-2.5 rounded-sm text-xs">
-              <MarkdownContent content={checkpoint.agentOutput} />
-            </div>
-=======
           {/* Action Requests */}
           <div className="p-3 bg-muted/10">
             <h4 className="text-[10px] font-bold text-muted-foreground mb-3 uppercase tracking-wider">
@@ -319,7 +304,6 @@ export function ApprovalCheckpointCard({
                 <MarkdownContent content={checkpoint.agentOutput} />
               </div>
             )}
->>>>>>> Stashed changes
           </div>
 
           {/* Existing Feedback (if any) */}
@@ -337,40 +321,6 @@ export function ApprovalCheckpointCard({
           {/* Action Area (only for pending) */}
           {isPending && (
             <div className="p-3 bg-card border-t border-border space-y-3">
-<<<<<<< Updated upstream
-              <div>
-                <label className="text-[10px] font-medium text-muted-foreground mb-2 block uppercase tracking-wide">
-                  Feedback (Optional)
-                </label>
-                <Textarea
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                  placeholder="Add feedback or comments (required for rejection)"
-                  className="min-h-[72px] resize-none text-xs"
-                  disabled={isSubmitting}
-                />
-              </div>
-
-              <div className="flex gap-2">
-                <Button
-                  onClick={handleApprove}
-                  disabled={isSubmitting}
-                  className="flex-1 h-8 text-xs bg-green-700 hover:bg-green-600 text-white"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
-                  Approve & Continue
-                </Button>
-                <Button
-                  onClick={handleReject}
-                  disabled={isSubmitting || !feedback.trim()}
-                  variant="destructive"
-                  className="flex-1 h-8 text-xs"
-                >
-                  <XCircle className="h-3.5 w-3.5 mr-1.5" />
-                  Reject & Retry
-                </Button>
-              </div>
-=======
               {/* Architecture target selector — Gate 3 special case */}
               {fileReviewData && fileReviewData.review_target === "document" && fileReviewData.agent_name === "architect" && (
                 <div>
@@ -389,7 +339,6 @@ export function ApprovalCheckpointCard({
                   </select>
                 </div>
               )}
->>>>>>> Stashed changes
 
               {fileReviewData ? (
                 <>
@@ -500,14 +449,9 @@ export function ApprovalCheckpointCard({
 // Container for multiple checkpoints
 interface ApprovalCheckpointsListProps {
   checkpoints: ApprovalCheckpoint[]
-<<<<<<< Updated upstream
-  onApprove: (checkpointId: string, feedback?: string) => void
-  onReject: (checkpointId: string, feedback: string) => void
-=======
   onApprove: (checkpointId: string, feedback?: string, editedAction?: Record<string, any>) => void
   onReject: (checkpointId: string, feedback: string, target?: string) => void
   onEscalate?: (checkpointId: string, feedback?: string) => void
->>>>>>> Stashed changes
   className?: string
 }
 

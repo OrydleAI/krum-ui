@@ -85,6 +85,28 @@ export interface FileReviewRequest {
   created_at?: string;
 }
 
+/** HITL request payload from CorporateHITLMiddleware */
+export interface ActionRequest {
+  name: string;
+  args: Record<string, any>;
+  description?: string;
+  risk_level: string;
+  action_class?: string;
+  blast_radius?: string;
+  policy_reason?: string;
+  requires_second_approval?: boolean;
+  constraints?: string[];
+}
+
+export interface HITLRequest {
+  action_requests: ActionRequest[];
+  review_configs: Array<{ action_name: string; allowed_decisions: string[]; args_schema?: Record<string, any> }>;
+  policy_version: string;
+  policy_scope: string;
+  fail_closed: boolean;
+  created_at: string;
+}
+
 /** Union of all Krum interrupt shapes coming from the backend */
 export type KrumInterrupt =
   | PreflightInterrupt
@@ -275,15 +297,12 @@ export interface ApprovalCheckpoint {
   status: "pending" | "approved" | "rejected";
   feedback?: string;
   interruptId?: string;
-<<<<<<< Updated upstream
-=======
   hitlRequest?: HITLRequest;
   fileReview?: FileReviewRequest;
   preflightConversation?: PreflightInterrupt;
   planConfirmation?: PlanConfirmationInterrupt;
   queueIndex?: number;
   escalationSuggested?: boolean;
->>>>>>> Stashed changes
 }
 
 // Stream state info for detecting interrupts

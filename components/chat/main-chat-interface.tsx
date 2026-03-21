@@ -130,12 +130,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     messages, processedMessages, allToolCalls, isLoading, sendMessage, stopStream,
     resumeWorkflow, isStopped, chatError, lastMessage, retryConnection, isRetrying,
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
-<<<<<<< Updated upstream
-    rejectInterrupt, currentAgent: chatCurrentAgent, streamState,
-=======
     rejectInterrupt, escalateInterrupt, resumePreflight, resumePlanConfirmation,
     resumeFileReview, currentAgent: chatCurrentAgent, streamState,
->>>>>>> Stashed changes
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
     isOffline, staleTimeRemaining,
   } = useChat(
@@ -180,13 +176,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     catch { toast.error("Error", { description: "Failed to approve. Please try again." }) }
   }, [approveInterrupt])
 
-<<<<<<< Updated upstream
-  const handleRejectCheckpoint = useCallback(async (_: string, feedback: string) => {
-    try { await rejectInterrupt(feedback); toast.success("Rejected", { description: "Agent will retry with your feedback." }) }
-    catch { toast.error("Error", { description: "Failed to reject. Please try again." }) }
-  }, [rejectInterrupt])
-
-=======
   const handleRejectCheckpoint = useCallback(async (checkpointId: string, feedback: string, target?: string) => {
     try { await rejectInterrupt(checkpointId, feedback, target); toast.success("Rejected", { description: "Agent will retry with your feedback." }) }
     catch { toast.error("Error", { description: "Failed to reject. Please try again." }) }
@@ -209,7 +198,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     } catch { toast.error("Error", { description: "Failed to confirm plan. Please try again." }) }
   }, [resumePlanConfirmation])
 
->>>>>>> Stashed changes
   /* ── Initial dispatch logic ──────────────────────────────────── */
 
   const clearInitialDispatchTimer = useCallback(() => {
@@ -822,12 +810,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   chatError={chatError} authError={authError}
                   pendingCheckpoint={pendingCheckpoint}
                   onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
-<<<<<<< Updated upstream
-=======
                   onEscalateCheckpoint={handleEscalateCheckpoint}
                   onResumePreflight={handleResumePreflight}
                   onResumePlanConfirmation={handleResumePlanConfirmation}
->>>>>>> Stashed changes
                   selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
                   onNewThread={handleNewThread} onRetry={handleRetry}
                   hasPendingInitialForThread={hasPendingInitialForThread}
