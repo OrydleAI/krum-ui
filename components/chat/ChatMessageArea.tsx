@@ -9,6 +9,8 @@ import { TodoPanel } from "./todo-panel"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
 import { PreflightChat } from "@/components/hitl/PreflightChat"
+import { MCQClarificationCard } from "@/components/hitl/MCQClarificationCard"
+import { MCQCard } from "@/components/hitl/MCQCard"
 import { PlanConfirmationCard } from "@/components/hitl/PlanConfirmationCard"
 import { DocumentReviewCard } from "@/components/hitl/DocumentReviewCard"
 import { CodeDiffCard } from "@/components/hitl/CodeDiffCard"
@@ -81,6 +83,8 @@ interface ChatMessageAreaProps {
   onRejectCheckpoint: (checkpointId: string, feedback: string, target?: string) => void
   onEscalateCheckpoint?: (checkpointId: string, feedback?: string) => void
   onResumePreflight?: (reply: string, checkpointId: string) => void
+  onResumeMCQ?: (selections: Record<string, string[]>, checkpointId: string) => void | Promise<void>
+  onResumeMCQAnswers?: (answers: import("@/lib/types/agent-state").MCQAnswer[], checkpointId: string) => void | Promise<void>
   onResumePlanConfirmation?: (additionalConstraints: string | undefined, checkpointId: string) => void
 
   // Interaction
@@ -266,6 +270,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   onRejectCheckpoint,
   onEscalateCheckpoint,
   onResumePreflight,
+  onResumeMCQAnswers,
   onResumePlanConfirmation,
   selectedSubAgent,
   onSelectSubAgent,
@@ -764,7 +769,19 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
           {/* Pending Approval Checkpoints */}
           {pendingCheckpoints.map((checkpoint) => (
             <div key={checkpoint.id} className="mb-4">
-              {checkpoint.preflightConversation && onResumePreflight ? (
+              {checkpoint.mcqClarification && onResumeMCQAnswers ? (
+                <MCQCard
+                  interrupt={checkpoint.mcqClarification}
+                  checkpointId={checkpoint.id}
+                  onSubmit={onResumeMCQAnswers}
+                />
+              ) : checkpoint.preflightConversation && checkpoint.preflightConversation.questions && onResumeMCQ ? (
+                <MCQClarificationCard
+                  interrupt={checkpoint.preflightConversation}
+                  checkpointId={checkpoint.id}
+                  onSubmit={onResumeMCQ}
+                />
+              ) : checkpoint.preflightConversation && onResumePreflight ? (
                 <PreflightChat
                   interrupt={checkpoint.preflightConversation}
                   checkpointId={checkpoint.id}

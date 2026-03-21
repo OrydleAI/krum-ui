@@ -1,4 +1,6 @@
 export { PreflightChat } from "./PreflightChat"
+export { MCQClarificationCard } from "./MCQClarificationCard"
+export { MCQCard } from "./MCQCard"
 export { PlanConfirmationCard } from "./PlanConfirmationCard"
 export { DocumentReviewCard } from "./DocumentReviewCard"
 export { CodeDiffCard } from "./CodeDiffCard"

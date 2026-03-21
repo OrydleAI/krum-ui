@@ -131,7 +131,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     resumeWorkflow, isStopped, chatError, lastMessage, retryConnection, isRetrying,
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
     rejectInterrupt, escalateInterrupt, resumePreflight, resumePlanConfirmation,
-    resumeFileReview, currentAgent: chatCurrentAgent, streamState,
+    resumeFileReview, resumeMCQAnswers, currentAgent: chatCurrentAgent, streamState,
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
     isOffline, staleTimeRemaining,
   } = useChat(
@@ -197,6 +197,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
       toast.success("Plan confirmed", { description: "Starting agent pipeline..." })
     } catch { toast.error("Error", { description: "Failed to confirm plan. Please try again." }) }
   }, [resumePlanConfirmation])
+
+  const handleResumeMCQAnswers = useCallback(async (answers: import("@/lib/types/agent-state").MCQAnswer[], checkpointId: string) => {
+    try {
+      await resumeMCQAnswers(answers, checkpointId)
+      toast.success("Answers submitted", { description: "Continuing workflow..." })
+    } catch { toast.error("Error", { description: "Failed to submit answers. Please try again." }) }
+  }, [resumeMCQAnswers])
 
   /* ── Initial dispatch logic ──────────────────────────────────── */
 
@@ -808,10 +815,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   isRuntimeDisabled={isRuntimeDisabled} isLoading={isLoading}
                   isRetrying={isRetrying} isStopped={isStopped} isWaitingApproval={isWaitingApproval}
                   chatError={chatError} authError={authError}
-                  pendingCheckpoint={pendingCheckpoint}
+                  pendingCheckpoints={pendingCheckpoint ? [pendingCheckpoint] : []}
                   onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
                   onEscalateCheckpoint={handleEscalateCheckpoint}
                   onResumePreflight={handleResumePreflight}
+                  onResumeMCQAnswers={handleResumeMCQAnswers}
                   onResumePlanConfirmation={handleResumePlanConfirmation}
                   selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
                   onNewThread={handleNewThread} onRetry={handleRetry}

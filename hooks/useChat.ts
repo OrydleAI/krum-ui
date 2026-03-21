@@ -17,6 +17,8 @@ import type {
   PreflightInterrupt,
   PlanConfirmationInterrupt,
   FileReviewRequest,
+  MCQClarificationInterrupt,
+  MCQAnswer,
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
@@ -452,6 +454,18 @@ export function useChat(
                   timestamp: new Date().toISOString(),
                   instructions: `Review the ${reviewTarget} modifications to ${filePath} and decide to approve/reject.`,
                 };
+              } else if (rawValue?.type === 'mcq_clarification' && Array.isArray(rawValue?.questions)) {
+                // MCQ clarification interrupt — structured multiple-choice questions
+                interruptValue = {
+                  type: 'approval',
+                  agent: 'supervisor' as AgentType,
+                  question: 'Clarification needed',
+                  content: rawValue.message || 'Please answer the following questions.',
+                  full_content: rawValue.message || '',
+                  context: { mcq_clarification: rawValue },
+                  timestamp: new Date().toISOString(),
+                  instructions: 'Select your answers for each question.',
+                };
               } else if (rawValue?.action_requests && Array.isArray(rawValue.action_requests)) {
                 const actions = rawValue.action_requests as Array<{ name: string; args: Record<string, any>; description?: string }>;
                 const toolNames = actions.map((a) => a.name).join(', ');
@@ -512,6 +526,34 @@ export function useChat(
                     type: 'preflight_conversation' as const,
                     message: rawValue.message || '',
                     missingFields: rawValue.missing_fields || [],
+                    questions: Array.isArray(rawValue.questions)
+                      ? rawValue.questions.map((q: any) => ({
+                          field: q.field,
+                          title: q.title,
+                          options: q.options || [],
+                          allowMultiple: q.allow_multiple ?? false,
+                          required: q.required ?? true,
+                        }))
+                      : undefined,
+                  } : undefined,
+                  mcqClarification: rawValue?.type === 'mcq_clarification' ? {
+                    type: 'mcq_clarification' as const,
+                    trigger: rawValue.trigger || 'conversational',
+                    message: rawValue.message || '',
+                    questions: Array.isArray(rawValue.questions)
+                      ? rawValue.questions.map((q: any) => ({
+                          field: q.field,
+                          title: q.title,
+                          options: (q.options || []).map((o: any) => ({
+                            id: o.id,
+                            label: o.label,
+                            description: o.description || '',
+                          })),
+                          allowMultiple: q.allow_multiple ?? false,
+                          allowCustom: q.allow_custom ?? true,
+                          required: q.required ?? false,
+                        }))
+                      : [],
                   } : undefined,
                   planConfirmation: rawValue?.type === 'plan_confirmation' ? {
                     type: 'plan_confirmation' as const,
@@ -872,6 +914,104 @@ export function useChat(
   );
 
   /**
+   * Resume from a preflight MCQ clarification interrupt.
+   * Sends structured selections {field: [optionIds]} as the resume value.
+   */
+  const resumeMCQ = useCallback(
+    (selections: Record<string, string[]>, checkpointId?: string) => {
+      if (!enabled || !threadId) return;
+
+      setChatError(null);
+      clearStoppedMarker(threadId);
+      setReconnectBlockedByStop(false);
+      setIsStopped(false);
+
+      // Build a human-readable summary for the chat history
+      const summary = Object.entries(selections)
+        .map(([field, ids]) => `${field}: ${ids.join(", ")}`)
+        .join("\n");
+
+      if (checkpointId) {
+        setApprovalCheckpoints(prev =>
+          prev.map(cp =>
+            cp.id === checkpointId || cp.interruptId === checkpointId
+              ? { ...cp, status: "approved" as const }
+              : cp
+          )
+        );
+      }
+
+      stream.submit(
+        { messages: [{ type: "human", content: summary, id: uuidv4() }] },
+        {
+          command: { resume: { selections } },
+          config: {
+            recursion_limit: 100,
+            configurable: { project_id: projectId },
+          },
+          streamSubgraphs: true,
+        }
+      );
+
+      const remaining = pendingInterrupts.filter((i) => i.id !== (checkpointId || pendingInterrupt?.id));
+      setPendingInterrupts(remaining);
+      setPendingInterrupt(remaining[0] ?? null);
+      setIsWaitingApproval(remaining.length > 0);
+    },
+    [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
+  );
+
+  /**
+   * Resume from a standalone MCQ clarification interrupt.
+   * Sends structured MCQAnswer[] as the resume value.
+   */
+  const resumeMCQAnswers = useCallback(
+    (answers: MCQAnswer[], checkpointId?: string) => {
+      if (!enabled || !threadId) return;
+
+      setChatError(null);
+      clearStoppedMarker(threadId);
+      setReconnectBlockedByStop(false);
+      setIsStopped(false);
+
+      const summary = answers
+        .map((a) => {
+          const parts = a.selected.join(', ');
+          return a.customValue ? `${a.field}: ${parts} (${a.customValue})` : `${a.field}: ${parts}`;
+        })
+        .join('\n');
+
+      if (checkpointId) {
+        setApprovalCheckpoints(prev =>
+          prev.map(cp =>
+            cp.id === checkpointId || cp.interruptId === checkpointId
+              ? { ...cp, status: "approved" as const }
+              : cp
+          )
+        );
+      }
+
+      stream.submit(
+        { messages: [{ type: "human", content: summary, id: uuidv4() }] },
+        {
+          command: { resume: { answers: answers.map(a => ({ field: a.field, selected: a.selected, custom_value: a.customValue })) } },
+          config: {
+            recursion_limit: 100,
+            configurable: { project_id: projectId },
+          },
+          streamSubgraphs: true,
+        }
+      );
+
+      const remaining = pendingInterrupts.filter((i) => i.id !== (checkpointId || pendingInterrupt?.id));
+      setPendingInterrupts(remaining);
+      setPendingInterrupt(remaining[0] ?? null);
+      setIsWaitingApproval(remaining.length > 0);
+    },
+    [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
+  );
+
+  /**
    * Resume from a plan confirmation interrupt.
    * Always confirms — user can optionally add constraints.
    */
@@ -1046,6 +1186,8 @@ export function useChat(
     escalateInterrupt,
     resumeFromInterrupt,
     resumePreflight,
+    resumeMCQ,
+    resumeMCQAnswers,
     resumePlanConfirmation,
     resumeFileReview,
     getPendingCheckpoint,

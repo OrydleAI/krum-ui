@@ -46,11 +46,61 @@ export interface InterruptData {
 // HITL interrupt types — preflight, plan, file_review
 // ==========================================
 
+// ── MCQ Clarification Types ──────────────────────────────────
+
+/** A single selectable option within an MCQ question */
+export interface MCQOption {
+  id: string;
+  label: string;
+  description: string;
+}
+
+/** A structured multiple-choice question for project clarification */
+export interface MCQQuestion {
+  field: string;
+  title: string;
+  options: MCQOption[];
+  allowMultiple: boolean;
+  allowCustom: boolean;
+  required: boolean;
+}
+
 /** Preflight conversation interrupt — supervisor asks clarifying questions before planning */
 export interface PreflightInterrupt {
   type: "preflight_conversation";
   message: string;
   missingFields: ("tech_stack" | "scope" | "nfr" | "ui_style")[];
+  /** When present, the frontend renders an MCQ card instead of free-text inputs. */
+  questions?: MCQQuestion[];
+}
+
+/** MCQ trigger context — why the interrupt was raised */
+export type MCQTrigger =
+  | "preflight"
+  | "conversational"
+  | "pm_open_questions"
+  | "blocked"
+  | "error";
+
+/** Standalone MCQ clarification interrupt (non-preflight triggers) */
+export interface MCQClarificationInterrupt {
+  type: "mcq_clarification";
+  trigger: MCQTrigger;
+  message: string;
+  questions: MCQQuestion[];
+}
+
+/** A single answered question inside a resume payload */
+export interface MCQAnswer {
+  field: string;
+  selected: string[];
+  customValue: string;
+}
+
+/** Resume payload the frontend sends back for an MCQ interrupt */
+export interface MCQClarificationResume {
+  trigger: MCQTrigger;
+  answers: MCQAnswer[];
 }
 
 /** Plan confirmation interrupt — presents the generated plan for user approval */
@@ -110,6 +160,7 @@ export interface HITLRequest {
 /** Union of all Krum interrupt shapes coming from the backend */
 export type KrumInterrupt =
   | PreflightInterrupt
+  | MCQClarificationInterrupt
   | PlanConfirmationInterrupt
   | FileReviewRequest
   | HITLRequest;
@@ -300,6 +351,7 @@ export interface ApprovalCheckpoint {
   hitlRequest?: HITLRequest;
   fileReview?: FileReviewRequest;
   preflightConversation?: PreflightInterrupt;
+  mcqClarification?: MCQClarificationInterrupt;
   planConfirmation?: PlanConfirmationInterrupt;
   queueIndex?: number;
   escalationSuggested?: boolean;
