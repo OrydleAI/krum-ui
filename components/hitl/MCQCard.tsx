@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useCallback, useMemo } from "react"
+import { useState, useCallback } from "react"
 import type {
   MCQClarificationInterrupt,
   MCQQuestion,
   MCQAnswer,
+  MCQContext,
 } from "@/lib/types/agent-state"
 
 /* ── Props ──────────────────────────────────────────────────── */
@@ -15,131 +16,124 @@ interface MCQCardProps {
   onSubmit: (answers: MCQAnswer[], checkpointId: string) => void | Promise<void>
 }
 
-/* ── Trigger label / icon ───────────────────────────────────── */
+/* ── Trigger label — derived from trigger name ───────────────── */
 
-const TRIGGER_META: Record<string, { icon: string; label: string }> = {
-  preflight:        { icon: "🚀", label: "Before we begin" },
-  conversational:   { icon: "💬", label: "Quick clarification" },
-  pm_open_questions:{ icon: "📋", label: "Open questions" },
-  blocked:          { icon: "🚧", label: "Action needed" },
-  error:            { icon: "⚠️", label: "Something went wrong" },
+function triggerMeta(trigger: string): { label: string } {
+  const label = trigger
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+  return { label }
 }
 
-const FIELD_ICONS: Record<string, string> = {
-  tech_stack: "⚙️",
-  scope:      "🎯",
-  nfr:        "🛡️",
-  ui_style:   "🎨",
-}
-
-/* ── Main component ─────────────────────────────────────────── */
+/* ── Main component (slideshow) ─────────────────────────────── */
 
 export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
-  const { questions, trigger, message } = interrupt
-  const meta = TRIGGER_META[trigger] ?? { icon: "❓", label: "Clarification" }
+  const { questions, trigger, message, context } = interrupt
+  const meta = triggerMeta(trigger)
+  const total = questions.length
 
-  // Per-question state: selected option ids
-  const [selected, setSelected] = useState<Record<string, string[]>>({})
-  // Per-question custom text input
-  const [customText, setCustomText] = useState<Record<string, string>>({})
-  // Skipped questions
-  const [skipped, setSkipped] = useState<Set<string>>(new Set())
+  // Current slide index
+  const [step, setStep] = useState(0)
+  // Per-question answers stored as we go
+  const [answers, setAnswers] = useState<Record<string, { selected: string[]; custom: string }>>({})
+  // Current slide selection state
+  const [curSelected, setCurSelected] = useState<string[]>([])
+  const [curCustom, setCurCustom] = useState("")
 
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
 
-  /* ── selection helpers ────────────────────────────────────── */
+  const currentQ = questions[step] as MCQQuestion | undefined
+
+  /* ── save current answer and advance ──────────────────────── */
+
+  const commitCurrent = useCallback(() => {
+    if (!currentQ) return
+    setAnswers((prev) => ({
+      ...prev,
+      [currentQ.field]: { selected: curSelected, custom: curCustom },
+    }))
+  }, [currentQ, curSelected, curCustom])
+
+  const loadSlide = useCallback((idx: number) => {
+    const q = questions[idx]
+    if (!q) return
+    const saved = answers[q.field]
+    setCurSelected(saved?.selected ?? [])
+    setCurCustom(saved?.custom ?? "")
+  }, [questions, answers])
+
+  const goNext = useCallback(() => {
+    commitCurrent()
+    if (step < total - 1) {
+      const next = step + 1
+      setStep(next)
+      // Load saved answer for next slide
+      const q = questions[next]
+      const saved = answers[q.field]
+      setCurSelected(saved?.selected ?? [])
+      setCurCustom(saved?.custom ?? "")
+    }
+  }, [commitCurrent, step, total, questions, answers])
+
+  const goBack = useCallback(() => {
+    commitCurrent()
+    if (step > 0) {
+      const prev = step - 1
+      setStep(prev)
+      const q = questions[prev]
+      const saved = answers[q.field]
+      setCurSelected(saved?.selected ?? [])
+      setCurCustom(saved?.custom ?? "")
+    }
+  }, [commitCurrent, step, questions, answers])
+
+  /* ── option toggle for current slide ──────────────────────── */
 
   const toggleOption = useCallback(
-    (field: string, optionId: string, allowMultiple: boolean) => {
-      // Un-skip when user picks an option
-      setSkipped((prev) => {
-        if (!prev.has(field)) return prev
-        const next = new Set(prev)
-        next.delete(field)
-        return next
-      })
-
-      setSelected((prev) => {
-        const current = prev[field] ?? []
-
-        if (allowMultiple) {
-          if (optionId === "agent_pick" || optionId === "none") {
-            return { ...prev, [field]: [optionId] }
-          }
-          const filtered = current.filter((id) => id !== "agent_pick" && id !== "none")
-          const next = filtered.includes(optionId)
+    (optionId: string) => {
+      if (!currentQ) return
+      setCurSelected((prev) => {
+        if (currentQ.allowMultiple) {
+          if (optionId === "agent_pick" || optionId === "none") return [optionId]
+          const filtered = prev.filter((id) => id !== "agent_pick" && id !== "none")
+          return filtered.includes(optionId)
             ? filtered.filter((id) => id !== optionId)
             : [...filtered, optionId]
-          return { ...prev, [field]: next }
         }
-
-        // Single select — toggle
-        return { ...prev, [field]: current[0] === optionId ? [] : [optionId] }
+        return prev[0] === optionId ? [] : [optionId]
       })
     },
-    [],
+    [currentQ],
   )
 
-  const handleCustomChange = useCallback((field: string, value: string) => {
-    setCustomText((prev) => ({ ...prev, [field]: value }))
-    // Un-skip
-    setSkipped((prev) => {
-      if (!prev.has(field)) return prev
-      const next = new Set(prev)
-      next.delete(field)
-      return next
-    })
-  }, [])
+  /* ── has answer for current slide ─────────────────────────── */
 
-  const handleSkip = useCallback((field: string) => {
-    setSkipped((prev) => {
-      const next = new Set(prev)
-      if (next.has(field)) {
-        next.delete(field)
-      } else {
-        next.add(field)
-      }
-      return next
-    })
-    // Clear selections for skipped question
-    setSelected((prev) => ({ ...prev, [field]: [] }))
-    setCustomText((prev) => ({ ...prev, [field]: "" }))
-  }, [])
+  const currentHasAnswer = curSelected.length > 0 || curCustom.trim().length > 0
+  const isLastSlide = step === total - 1
 
-  /* ── build answers ────────────────────────────────────────── */
-
-  const buildAnswers = useCallback((): MCQAnswer[] => {
-    return questions.map((q) => ({
-      field: q.field,
-      selected: skipped.has(q.field) ? ["agent_pick"] : (selected[q.field] ?? []),
-      customValue: skipped.has(q.field) ? "" : (customText[q.field] ?? ""),
-    }))
-  }, [questions, selected, customText, skipped])
-
-  /* ── validation ───────────────────────────────────────────── */
-
-  const isValid = useMemo(() => {
-    return questions.every((q) => {
-      if (!q.required || skipped.has(q.field)) return true
-      const sel = selected[q.field] ?? []
-      const custom = (customText[q.field] ?? "").trim()
-      return sel.length > 0 || custom.length > 0
-    })
-  }, [questions, selected, customText, skipped])
-
-  /* ── submit ───────────────────────────────────────────────── */
+  /* ── submit all answers ───────────────────────────────────── */
 
   const handleSubmit = useCallback(async () => {
-    if (submitting || !isValid) return
+    if (submitting) return
+    // Merge current slide before submitting
+    const finalAnswers: Record<string, { selected: string[]; custom: string }> = {
+      ...answers,
+      ...(currentQ ? { [currentQ.field]: { selected: curSelected, custom: curCustom } } : {}),
+    }
+    const payload: MCQAnswer[] = questions.map((q) => ({
+      field: q.field,
+      selected: finalAnswers[q.field]?.selected ?? [],
+      customValue: finalAnswers[q.field]?.custom ?? "",
+    }))
     setSubmitting(true)
     try {
-      await onSubmit(buildAnswers(), checkpointId)
+      await onSubmit(payload, checkpointId)
       setSubmitted(true)
     } finally {
       setSubmitting(false)
     }
-  }, [submitting, isValid, buildAnswers, onSubmit, checkpointId])
+  }, [submitting, answers, currentQ, curSelected, curCustom, questions, onSubmit, checkpointId])
 
   const handleSurpriseMe = useCallback(async () => {
     if (submitting) return
@@ -189,225 +183,387 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
         maxWidth: 560,
       }}
     >
-      {/* Trigger badge + message */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          marginBottom: 4,
-          fontSize: 11,
-          color: "#6c5fff",
-          fontWeight: 600,
-          textTransform: "uppercase",
-          letterSpacing: 0.5,
-        }}
-      >
-        <span>{meta.icon}</span>
-        <span>{meta.label}</span>
-      </div>
-      <p
-        style={{
-          fontSize: 13,
-          color: "#888888",
-          lineHeight: 1.65,
-          margin: 0,
-          marginBottom: 16,
-          whiteSpace: "pre-line",
-        }}
-      >
-        {message}
-      </p>
-
-      {/* Questions */}
-      {questions.map((q) => (
-        <QuestionBlock
-          key={q.field}
-          question={q}
-          selected={selected[q.field] ?? []}
-          customValue={customText[q.field] ?? ""}
-          isSkipped={skipped.has(q.field)}
-          onToggle={(id) => toggleOption(q.field, id, q.allowMultiple)}
-          onCustomChange={(v) => handleCustomChange(q.field, v)}
-          onSkip={() => handleSkip(q.field)}
-        />
-      ))}
-
-      {/* Divider + surprise-me */}
-      <div style={{ height: 1, background: "#252525", margin: "14px 0" }} />
-      <div style={{ fontSize: 11, color: "#555555" }}>
-        Not sure?{" "}
-        <button
-          onClick={handleSurpriseMe}
-          disabled={submitting}
-          style={{
-            background: "none",
-            border: "none",
-            color: "#6c5fff",
-            fontSize: 11,
-            cursor: submitting ? "wait" : "pointer",
-            textDecoration: "underline",
-            padding: 0,
-            fontFamily: "inherit",
-          }}
-        >
-          Surprise me
-        </button>
-        {" "}&mdash; the agent picks sensible defaults.
-      </div>
-
-      {/* Submit */}
-      <button
-        onClick={handleSubmit}
-        disabled={submitting || !isValid}
-        style={{
-          width: "100%",
-          marginTop: 12,
-          padding: 12,
-          background: isValid ? "#6c5fff" : "#3a3a3a",
-          border: "none",
-          borderRadius: 8,
-          fontSize: 14,
-          fontWeight: 500,
-          color: isValid ? "white" : "#666666",
-          cursor: submitting || !isValid ? "not-allowed" : "pointer",
-          fontFamily: "inherit",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 8,
-          opacity: submitting ? 0.7 : 1,
-          transition: "background 0.15s ease",
-        }}
-      >
-        Continue &rarr;
-      </button>
-    </div>
-  )
-}
-
-/* ── Question Block ─────────────────────────────────────────── */
-
-function QuestionBlock({
-  question,
-  selected,
-  customValue,
-  isSkipped,
-  onToggle,
-  onCustomChange,
-  onSkip,
-}: {
-  question: MCQQuestion
-  selected: string[]
-  customValue: string
-  isSkipped: boolean
-  onToggle: (optionId: string) => void
-  onCustomChange: (value: string) => void
-  onSkip: () => void
-}) {
-  const icon = FIELD_ICONS[question.field] ?? "❓"
-
-  return (
-    <div style={{ marginBottom: 16, opacity: isSkipped ? 0.45 : 1, transition: "opacity 0.15s ease" }}>
-      {/* Title row */}
+      {/* Header: trigger badge + progress */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          marginBottom: 8,
+          marginBottom: 4,
         }}
       >
-        <div
+        <span
           style={{
-            fontSize: 12,
+            fontSize: 11,
+            color: "#6c5fff",
             fontWeight: 600,
-            color: "#e8e8e8",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
+            textTransform: "uppercase",
+            letterSpacing: 0.5,
           }}
         >
-          <span>{icon}</span>
-          <span>{question.title}</span>
-          {question.allowMultiple && (
-            <span style={{ fontSize: 10, color: "#555555", fontWeight: 400 }}>
-              (select multiple)
-            </span>
-          )}
-        </div>
-        {!question.required && (
-          <button
-            onClick={onSkip}
-            style={{
-              background: "none",
-              border: "none",
-              fontSize: 10,
-              color: isSkipped ? "#6c5fff" : "#555555",
-              cursor: "pointer",
-              padding: "2px 6px",
-              fontFamily: "inherit",
-              textDecoration: isSkipped ? "underline" : "none",
-            }}
-          >
-            {isSkipped ? "unskip" : "skip"}
-          </button>
+          {meta.label}
+        </span>
+        {total > 1 && (
+          <span style={{ fontSize: 11, color: "#555", fontWeight: 500 }}>
+            {step + 1} / {total}
+          </span>
         )}
       </div>
 
-      {/* Option chips */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {question.options.map((opt) => {
-          const isSelected = selected.includes(opt.id)
-          const isSpecial = opt.id === "agent_pick" || opt.id === "none"
-          return (
-            <button
-              key={opt.id}
-              onClick={() => onToggle(opt.id)}
-              disabled={isSkipped}
-              title={opt.description}
+      {/* Progress bar */}
+      {total > 1 && (
+        <div
+          style={{
+            height: 3,
+            background: "#2e2e2e",
+            borderRadius: 2,
+            marginBottom: 14,
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              height: "100%",
+              width: `${((step + 1) / total) * 100}%`,
+              background: "#6c5fff",
+              borderRadius: 2,
+              transition: "width 0.25s ease",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Message — show only on first slide */}
+      {step === 0 && message && (
+        <p
+          style={{
+            fontSize: 13,
+            color: "#888888",
+            lineHeight: 1.65,
+            margin: 0,
+            marginBottom: 14,
+            whiteSpace: "pre-line",
+          }}
+        >
+          {message}
+        </p>
+      )}
+
+      {/* Context panel — show only on first slide */}
+      {step === 0 && context && <ContextPanel context={context} />}
+
+      {/* Current question */}
+      {currentQ && (
+        <div key={currentQ.field} style={{ minHeight: 100 }}>
+          {/* Question title */}
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              color: "#e8e8e8",
+              marginBottom: 10,
+              lineHeight: 1.5,
+            }}
+          >
+            {currentQ.title}
+            {currentQ.allowMultiple && (
+              <span style={{ fontSize: 10, color: "#555555", fontWeight: 400, marginLeft: 6 }}>
+                (select multiple)
+              </span>
+            )}
+          </div>
+
+          {/* Option chips */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {currentQ.options.map((opt) => {
+              const isSelected = curSelected.includes(opt.id)
+              const isSpecial = opt.id === "agent_pick" || opt.id === "none"
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => toggleOption(opt.id)}
+                  title={opt.description}
+                  style={{
+                    padding: "8px 16px",
+                    borderRadius: 6,
+                    fontSize: 12,
+                    fontWeight: isSelected ? 600 : 400,
+                    cursor: "pointer",
+                    fontFamily: "inherit",
+                    border: isSelected ? "1px solid #6c5fff" : "1px solid #2e2e2e",
+                    background: isSelected ? "#6c5fff18" : "transparent",
+                    color: isSelected ? "#6c5fff" : isSpecial ? "#666666" : "#cccccc",
+                    fontStyle: isSpecial ? "italic" : "normal",
+                    transition: "all 0.12s ease",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Custom input */}
+          {currentQ.allowCustom && (
+            <input
+              type="text"
+              value={curCustom}
+              onChange={(e) => setCurCustom(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && currentHasAnswer) {
+                  isLastSlide ? handleSubmit() : goNext()
+                }
+              }}
+              placeholder="Or type your own…"
               style={{
-                padding: "7px 14px",
+                marginTop: 10,
+                width: "100%",
+                padding: "8px 12px",
+                background: "#181818",
+                border: curCustom ? "1px solid #6c5fff55" : "1px solid #2e2e2e",
                 borderRadius: 6,
                 fontSize: 12,
-                fontWeight: isSelected ? 600 : 400,
-                cursor: isSkipped ? "default" : "pointer",
+                color: "#d0d0d0",
                 fontFamily: "inherit",
-                border: isSelected ? "1px solid #6c5fff" : "1px solid #2e2e2e",
-                background: isSelected ? "#6c5fff18" : "transparent",
-                color: isSelected ? "#6c5fff" : isSpecial ? "#666666" : "#cccccc",
-                fontStyle: isSpecial ? "italic" : "normal",
-                transition: "all 0.12s ease",
+                outline: "none",
+                boxSizing: "border-box",
+                transition: "border-color 0.15s ease",
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Navigation */}
+      <div style={{ height: 1, background: "#252525", margin: "14px 0" }} />
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        {/* Left: back + surprise me */}
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {step > 0 && (
+            <button
+              onClick={goBack}
+              style={{
+                background: "none",
+                border: "none",
+                color: "#888",
+                fontSize: 12,
+                cursor: "pointer",
+                padding: 0,
+                fontFamily: "inherit",
               }}
             >
-              {opt.label}
+              &larr; Back
             </button>
-          )
-        })}
-      </div>
+          )}
+          <button
+            onClick={handleSurpriseMe}
+            disabled={submitting}
+            style={{
+              background: "none",
+              border: "none",
+              color: "#6c5fff",
+              fontSize: 11,
+              cursor: submitting ? "wait" : "pointer",
+              textDecoration: "underline",
+              padding: 0,
+              fontFamily: "inherit",
+            }}
+          >
+            Skip all &mdash; agent decides
+          </button>
+        </div>
 
-      {/* Custom input */}
-      {question.allowCustom && !isSkipped && (
-        <input
-          type="text"
-          value={customValue}
-          onChange={(e) => onCustomChange(e.target.value)}
-          placeholder="Or type your own…"
+        {/* Right: next / submit */}
+        <button
+          onClick={isLastSlide ? handleSubmit : goNext}
+          disabled={submitting}
+          style={{
+            padding: "8px 24px",
+            background: currentHasAnswer ? "#6c5fff" : "#3a3a3a",
+            border: "none",
+            borderRadius: 6,
+            fontSize: 13,
+            fontWeight: 500,
+            color: currentHasAnswer ? "white" : "#666",
+            cursor: submitting ? "wait" : "pointer",
+            fontFamily: "inherit",
+            opacity: submitting ? 0.7 : 1,
+            transition: "background 0.15s ease",
+          }}
+        >
+          {isLastSlide ? "Submit" : "Next"} &rarr;
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/* ── Context Panel ──────────────────────────────────────────── */
+
+const AGENT_COLORS: Record<string, string> = {
+  pm:        "#5090c8",
+  architect: "#8060c8",
+  diagram:   "#3a9e6a",
+  engineer:  "#c4882a",
+}
+
+function ContextPanel({ context }: { context: MCQContext }) {
+  const [expanded, setExpanded] = useState(false)
+
+  const hasDetail =
+    context.file_contents || context.diffs || context.error_message
+
+  return (
+    <div
+      style={{
+        background: "#1a1a1a",
+        border: "1px solid #2e2e2e",
+        borderRadius: 6,
+        padding: 12,
+        marginBottom: 14,
+        fontSize: 12,
+      }}
+    >
+      {/* Summary */}
+      {context.summary && (
+        <p style={{ color: "#cccccc", margin: 0, lineHeight: 1.6 }}>
+          {context.summary}
+        </p>
+      )}
+
+      {/* Agent tags */}
+      {context.agents && context.agents.length > 0 && (
+        <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+          {context.agents.map((a) => (
+            <span
+              key={a}
+              style={{
+                padding: "2px 8px",
+                borderRadius: 4,
+                fontSize: 11,
+                fontWeight: 600,
+                background: `${AGENT_COLORS[a] ?? "#555"}20`,
+                color: AGENT_COLORS[a] ?? "#888",
+              }}
+            >
+              {a}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* File list */}
+      {context.files && context.files.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <span style={{ color: "#888888", fontSize: 11 }}>Files:</span>
+          <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: 4 }}>
+            {context.files.map((f) => (
+              <code
+                key={f}
+                style={{
+                  padding: "2px 6px",
+                  borderRadius: 3,
+                  fontSize: 11,
+                  background: "#252525",
+                  color: "#aaaaaa",
+                }}
+              >
+                {f}
+              </code>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Error message */}
+      {context.error_message && (
+        <div
           style={{
             marginTop: 8,
-            width: "100%",
-            padding: "8px 12px",
-            background: "#181818",
-            border: customValue ? "1px solid #6c5fff55" : "1px solid #2e2e2e",
-            borderRadius: 6,
-            fontSize: 12,
-            color: "#d0d0d0",
-            fontFamily: "inherit",
-            outline: "none",
-            boxSizing: "border-box",
-            transition: "border-color 0.15s ease",
+            padding: 8,
+            background: "#2a1515",
+            borderRadius: 4,
+            border: "1px solid #c94f4f33",
           }}
-        />
+        >
+          <span style={{ color: "#c94f4f", fontSize: 11, fontWeight: 600 }}>Error: </span>
+          <span style={{ color: "#cccccc", fontSize: 11 }}>{context.error_message}</span>
+          {context.failing_agent && (
+            <span style={{ color: "#888888", fontSize: 11 }}> ({context.failing_agent})</span>
+          )}
+        </div>
+      )}
+
+      {/* Expandable diffs / file contents */}
+      {hasDetail && (
+        <button
+          onClick={() => setExpanded(!expanded)}
+          style={{
+            marginTop: 8,
+            background: "none",
+            border: "none",
+            color: "#6c5fff",
+            fontSize: 11,
+            cursor: "pointer",
+            padding: 0,
+            fontFamily: "inherit",
+          }}
+        >
+          {expanded ? "▾ Hide details" : "▸ Show details"}
+        </button>
+      )}
+
+      {expanded && context.diffs && (
+        <div style={{ marginTop: 8 }}>
+          {Object.entries(context.diffs).map(([path, diff]) => (
+            <div key={path} style={{ marginBottom: 8 }}>
+              <code style={{ fontSize: 11, color: "#888888" }}>{path}</code>
+              <pre
+                style={{
+                  marginTop: 4,
+                  padding: 8,
+                  background: "#0d0d0d",
+                  borderRadius: 4,
+                  fontSize: 11,
+                  color: "#cccccc",
+                  overflow: "auto",
+                  maxHeight: 200,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-all",
+                }}
+              >
+                {diff}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {expanded && context.file_contents && !context.diffs && (
+        <div style={{ marginTop: 8 }}>
+          {Object.entries(context.file_contents).map(([path, content]) => (
+            <div key={path} style={{ marginBottom: 8 }}>
+              <code style={{ fontSize: 11, color: "#888888" }}>{path}</code>
+              <pre
+                style={{
+                  marginTop: 4,
+                  padding: 8,
+                  background: "#0d0d0d",
+                  borderRadius: 4,
+                  fontSize: 11,
+                  color: "#cccccc",
+                  overflow: "auto",
+                  maxHeight: 200,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-all",
+                }}
+              >
+                {content}
+              </pre>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   )

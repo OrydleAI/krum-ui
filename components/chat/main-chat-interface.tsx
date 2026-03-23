@@ -130,8 +130,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     messages, processedMessages, allToolCalls, isLoading, sendMessage, stopStream,
     resumeWorkflow, isStopped, chatError, lastMessage, retryConnection, isRetrying,
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
-    rejectInterrupt, escalateInterrupt, resumePreflight, resumePlanConfirmation,
-    resumeFileReview, resumeMCQAnswers, currentAgent: chatCurrentAgent, streamState,
+    rejectInterrupt, escalateInterrupt, resumeMCQAnswers, currentAgent: chatCurrentAgent, streamState,
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
     isOffline, staleTimeRemaining,
   } = useChat(
@@ -185,18 +184,6 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     try { await escalateInterrupt(checkpointId, feedback); toast.success("Escalated", { description: "Request escalated for manual review." }) }
     catch { toast.error("Error", { description: "Failed to escalate. Please try again." }) }
   }, [escalateInterrupt])
-
-  const handleResumePreflight = useCallback(async (reply: string, checkpointId: string) => {
-    try { await resumePreflight(reply, checkpointId); toast.success("Reply sent", { description: "Supervisor is building the plan..." }) }
-    catch { toast.error("Error", { description: "Failed to submit reply. Please try again." }) }
-  }, [resumePreflight])
-
-  const handleResumePlanConfirmation = useCallback(async (additionalConstraints: string | undefined, checkpointId: string) => {
-    try {
-      await resumePlanConfirmation(additionalConstraints, checkpointId)
-      toast.success("Plan confirmed", { description: "Starting agent pipeline..." })
-    } catch { toast.error("Error", { description: "Failed to confirm plan. Please try again." }) }
-  }, [resumePlanConfirmation])
 
   const handleResumeMCQAnswers = useCallback(async (answers: import("@/lib/types/agent-state").MCQAnswer[], checkpointId: string) => {
     try {
@@ -818,9 +805,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   pendingCheckpoints={pendingCheckpoint ? [pendingCheckpoint] : []}
                   onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
                   onEscalateCheckpoint={handleEscalateCheckpoint}
-                  onResumePreflight={handleResumePreflight}
                   onResumeMCQAnswers={handleResumeMCQAnswers}
-                  onResumePlanConfirmation={handleResumePlanConfirmation}
                   selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
                   onNewThread={handleNewThread} onRetry={handleRetry}
                   hasPendingInitialForThread={hasPendingInitialForThread}

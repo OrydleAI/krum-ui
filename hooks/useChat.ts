@@ -10,12 +10,9 @@ import type {
   InterruptData,
   ApprovalCheckpoint, 
   AgentType, 
-  AgentPlanItem,
   WorkflowStatus,
   PendingToolCall,
   ToolCall,
-  PreflightInterrupt,
-  PlanConfirmationInterrupt,
   FileReviewRequest,
   MCQClarificationInterrupt,
   MCQAnswer,
@@ -318,7 +315,7 @@ export function useChat(
   const lastMessageCountRef = useRef(0);
 
   useEffect(() => {
-    // Cleanup helpers
+    // Cleanup helpers — no setState here to avoid render loops
     const clearTimers = () => {
       if (staleStreamTimerRef.current) {
         clearTimeout(staleStreamTimerRef.current);
@@ -329,13 +326,13 @@ export function useChat(
         staleCountdownRef.current = null;
       }
       staleDeadlineRef.current = null;
-      setStaleTimeRemaining(null);
     };
 
     clearTimers();
 
     if (!stream.isLoading) {
       lastMessageCountRef.current = stream.messages?.length ?? 0;
+      setStaleTimeRemaining(null);
       return;
     }
 
@@ -349,8 +346,8 @@ export function useChat(
     // Set deadline and start countdown
     const deadline = Date.now() + STALE_TIMEOUT_SECS * 1000;
     staleDeadlineRef.current = deadline;
-    setStaleTimeRemaining(STALE_TIMEOUT_SECS);
 
+    // Only start the interval — it will set staleTimeRemaining
     staleCountdownRef.current = setInterval(() => {
       if (!staleDeadlineRef.current) return;
       const remaining = Math.max(0, Math.ceil((staleDeadlineRef.current - Date.now()) / 1000));
@@ -370,9 +367,13 @@ export function useChat(
         setChatError("Stream appears stale — no activity for 5 minutes. Click retry to reconnect.");
       }
       clearTimers();
+      setStaleTimeRemaining(null);
     }, STALE_TIMEOUT_SECS * 1000);
 
-    return clearTimers;
+    return () => {
+      clearTimers();
+      setStaleTimeRemaining(null);
+    };
   }, [stream.isLoading, stream.messages?.length]);
 
   // Check for interrupts in stream state
@@ -408,54 +409,8 @@ export function useChat(
               const rawValue = interrupt.value as any;
 
               let interruptValue: InterruptData;
-              if (rawValue?.type === 'preflight_conversation' && rawValue?.message) {
-                // Preflight conversation interrupt — supervisor asks clarifying questions
-                interruptValue = {
-                  type: 'approval',
-                  agent: 'supervisor' as AgentType,
-                  question: 'Clarifying questions before planning',
-                  content: rawValue.message,
-                  full_content: rawValue.message,
-                  context: { preflight_conversation: rawValue },
-                  timestamp: new Date().toISOString(),
-                  instructions: 'Answer the questions so the supervisor can build a plan.',
-                };
-              } else if (rawValue?.type === 'plan_confirmation') {
-                // Plan confirmation interrupt — user reviews proposed plan
-                const agents = rawValue.agents_to_run || [];
-                const agentList = agents.map((a: any) => typeof a === 'string' ? a : a.agent).join(' → ');
-                const filesList = (rawValue.files_to_create || []).join(', ');
-                const summary = `Stack: ${rawValue.tech_stack || 'TBD'}\nScope: ${rawValue.scope || 'TBD'}\nNFR: ${rawValue.nfr || 'none'}\n\nAgents: ${agentList}\nFiles: ${filesList}`;
-                interruptValue = {
-                  type: 'approval',
-                  agent: 'supervisor' as AgentType,
-                  question: 'Review the proposed plan',
-                  content: summary,
-                  full_content: summary,
-                  context: { plan_confirmation: rawValue },
-                  timestamp: new Date().toISOString(),
-                  instructions: 'Review the plan and approve or provide additional constraints.',
-                };
-              } else if (rawValue?.type === 'file_review' && rawValue?.file_path) {
-                // Extended file review interrupt with type discriminator
-                const filePath = rawValue.file_path;
-                const agentName = rawValue.agent_name || 'engineer';
-                const reviewTarget = rawValue.review_target || 'code';
-                const title = `Review ${reviewTarget}: ${filePath}`;
-                const description = rawValue.file_content || '';
-                
-                interruptValue = {
-                  type: 'approval',
-                  agent: agentName as AgentType,
-                  question: title,
-                  content: description,
-                  full_content: description,
-                  context: { file_review: rawValue },
-                  timestamp: new Date().toISOString(),
-                  instructions: `Review the ${reviewTarget} modifications to ${filePath} and decide to approve/reject.`,
-                };
-              } else if (rawValue?.type === 'mcq_clarification' && Array.isArray(rawValue?.questions)) {
-                // MCQ clarification interrupt — structured multiple-choice questions
+              if (rawValue?.type === 'mcq_clarification' && Array.isArray(rawValue?.questions)) {
+                // Unified MCQ clarification interrupt — all HITL checkpoints
                 interruptValue = {
                   type: 'approval',
                   agent: 'supervisor' as AgentType,
@@ -482,8 +437,8 @@ export function useChat(
                   timestamp: new Date().toISOString(),
                   instructions: `The agent wants to execute: ${toolNames}. Review the details and decide approve/edit/reject/escalate.`,
                 };
-              } else if (rawValue?.file_path && rawValue?.tool_name && !rawValue?.type) {
-                // Legacy file review interrupt (missing type field)
+              } else if (rawValue?.type === 'file_review' || (rawValue?.file_path && rawValue?.tool_name && !rawValue?.type)) {
+                // File review interrupt (typed or legacy without type field)
                 const filePath = rawValue.file_path;
                 const toolName = rawValue.tool_name;
                 const fileText = rawValue.file_content || rawValue.file_text || '';
@@ -522,23 +477,9 @@ export function useChat(
                   interruptId: normalizedInterrupt.id,
                   hitlRequest: rawValue?.action_requests ? rawValue : undefined,
                   fileReview: rawValue?.type === 'file_review' ? rawValue : undefined,
-                  preflightConversation: rawValue?.type === 'preflight_conversation' ? {
-                    type: 'preflight_conversation' as const,
-                    message: rawValue.message || '',
-                    missingFields: rawValue.missing_fields || [],
-                    questions: Array.isArray(rawValue.questions)
-                      ? rawValue.questions.map((q: any) => ({
-                          field: q.field,
-                          title: q.title,
-                          options: q.options || [],
-                          allowMultiple: q.allow_multiple ?? false,
-                          required: q.required ?? true,
-                        }))
-                      : undefined,
-                  } : undefined,
                   mcqClarification: rawValue?.type === 'mcq_clarification' ? {
                     type: 'mcq_clarification' as const,
-                    trigger: rawValue.trigger || 'conversational',
+                    trigger: rawValue.trigger || 'clarification',
                     message: rawValue.message || '',
                     questions: Array.isArray(rawValue.questions)
                       ? rawValue.questions.map((q: any) => ({
@@ -554,20 +495,16 @@ export function useChat(
                           required: q.required ?? false,
                         }))
                       : [],
-                  } : undefined,
-                  planConfirmation: rawValue?.type === 'plan_confirmation' ? {
-                    type: 'plan_confirmation' as const,
-                    agentsToRun: (rawValue.agents_to_run || []).map((a: any): AgentPlanItem =>
-                      typeof a === 'string'
-                        ? { agent: a as AgentPlanItem['agent'], output: '', status: 'queued' as const }
-                        : { agent: a.agent, output: a.output ?? '', status: a.status ?? 'queued' }
-                    ),
-                    filesToCreate: rawValue.files_to_create || [],
-                    techStack: rawValue.tech_stack || '',
-                    scope: rawValue.scope || '',
-                    nfr: rawValue.nfr || '',
-                    uiStyle: rawValue.ui_style,
-                    supervisorDefaultsApplied: rawValue.supervisor_defaults_applied || [],
+                    context: rawValue.context ? {
+                      context_type: rawValue.context.context_type || 'text',
+                      agents: rawValue.context.agents,
+                      files: rawValue.context.files,
+                      summary: rawValue.context.summary,
+                      file_contents: rawValue.context.file_contents,
+                      diffs: rawValue.context.diffs,
+                      error_message: rawValue.context.error_message,
+                      failing_agent: rawValue.context.failing_agent,
+                    } : undefined,
                   } : undefined,
                 };
 
@@ -755,20 +692,11 @@ export function useChat(
         // One decision per action_request in the original HITLRequest.
         let finalResumeValue: any;
         const isHitlInterrupt = activeInterrupt.value?.context?.hitl_request;
-        const isFileReviewInterrupt = activeInterrupt.value?.context?.file_review;
-        const isPreflightInterrupt = activeInterrupt.value?.context?.preflight_conversation;
-        const isPlanInterrupt = activeInterrupt.value?.context?.plan_confirmation;
+        const isMcqInterrupt = activeInterrupt.value?.context?.mcq_clarification;
         
-        if (isPreflightInterrupt) {
-          // Preflight: pass through raw text (handled by dedicated resumePreflight)
-          finalResumeValue = typeof resumeValue === 'string' ? resumeValue : (typeof resumeValue === 'object' ? resumeValue : '');
-        } else if (isPlanInterrupt) {
-          // Plan confirmation: { confirmed: bool, additional_constraints?: string }
-          if (typeof resumeValue === 'object' && resumeValue !== null && 'confirmed' in resumeValue) {
-            finalResumeValue = resumeValue;
-          } else {
-            finalResumeValue = { confirmed: true, additional_constraints: feedback || '' };
-          }
+        if (isMcqInterrupt) {
+          // MCQ clarification: pass through structured answers
+          finalResumeValue = typeof resumeValue === 'object' ? resumeValue : { answers: [] };
         } else if (isHitlInterrupt) {
           const actionCount = isHitlInterrupt.action_requests?.length || 1;
           const normalizedDecision: "approve" | "edit" | "reject" | "escalate" | "request_changes" =
@@ -790,12 +718,6 @@ export function useChat(
             return { type: "approve" as const };
           });
           finalResumeValue = { decisions };
-        } else if (isFileReviewInterrupt) {
-          const approved = typeof resumeValue === 'boolean' ? resumeValue : true;
-          finalResumeValue = {
-            approved: approved,
-            message: feedback || (approved ? "Approved" : "Rejected")
-          };
         } else {
           // Legacy/generic interrupt format
           finalResumeValue = resumeValue;
@@ -864,105 +786,9 @@ export function useChat(
     },
     [resumeFromInterrupt],
   );
-    },
-    [resumeFromInterrupt],
-  );
 
   /**
-   * Resume from a preflight conversation interrupt with user's raw text reply.
-   * Sends the reply as both a message and a resume value.
-   */
-  const resumePreflight = useCallback(
-    (userReply: string, checkpointId?: string) => {
-      if (!enabled || !threadId) return;
-      
-      setChatError(null);
-      clearStoppedMarker(threadId);
-      setReconnectBlockedByStop(false);
-      setIsStopped(false);
-
-      // Update checkpoint status optimistically
-      if (checkpointId) {
-        setApprovalCheckpoints(prev =>
-          prev.map(cp =>
-            cp.id === checkpointId || cp.interruptId === checkpointId
-              ? { ...cp, status: "approved" as const }
-              : cp
-          )
-        );
-      }
-
-      stream.submit(
-        { messages: [{ type: "human", content: userReply, id: uuidv4() }] },
-        {
-          command: { resume: userReply },
-          config: {
-            recursion_limit: 100,
-            configurable: { project_id: projectId },
-          },
-          streamSubgraphs: true,
-        }
-      );
-
-      // Clear pending interrupts
-      const remaining = pendingInterrupts.filter((i) => i.id !== (checkpointId || pendingInterrupt?.id));
-      setPendingInterrupts(remaining);
-      setPendingInterrupt(remaining[0] ?? null);
-      setIsWaitingApproval(remaining.length > 0);
-    },
-    [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
-  );
-
-  /**
-   * Resume from a preflight MCQ clarification interrupt.
-   * Sends structured selections {field: [optionIds]} as the resume value.
-   */
-  const resumeMCQ = useCallback(
-    (selections: Record<string, string[]>, checkpointId?: string) => {
-      if (!enabled || !threadId) return;
-
-      setChatError(null);
-      clearStoppedMarker(threadId);
-      setReconnectBlockedByStop(false);
-      setIsStopped(false);
-
-      // Build a human-readable summary for the chat history
-      const summary = Object.entries(selections)
-        .map(([field, ids]) => `${field}: ${ids.join(", ")}`)
-        .join("\n");
-
-      if (checkpointId) {
-        setApprovalCheckpoints(prev =>
-          prev.map(cp =>
-            cp.id === checkpointId || cp.interruptId === checkpointId
-              ? { ...cp, status: "approved" as const }
-              : cp
-          )
-        );
-      }
-
-      stream.submit(
-        { messages: [{ type: "human", content: summary, id: uuidv4() }] },
-        {
-          command: { resume: { selections } },
-          config: {
-            recursion_limit: 100,
-            configurable: { project_id: projectId },
-          },
-          streamSubgraphs: true,
-        }
-      );
-
-      const remaining = pendingInterrupts.filter((i) => i.id !== (checkpointId || pendingInterrupt?.id));
-      setPendingInterrupts(remaining);
-      setPendingInterrupt(remaining[0] ?? null);
-      setIsWaitingApproval(remaining.length > 0);
-    },
-    [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
-  );
-
-  /**
-   * Resume from a standalone MCQ clarification interrupt.
+   * Resume from any MCQ clarification interrupt.
    * Sends structured MCQAnswer[] as the resume value.
    */
   const resumeMCQAnswers = useCallback(
@@ -974,13 +800,6 @@ export function useChat(
       setReconnectBlockedByStop(false);
       setIsStopped(false);
 
-      const summary = answers
-        .map((a) => {
-          const parts = a.selected.join(', ');
-          return a.customValue ? `${a.field}: ${parts} (${a.customValue})` : `${a.field}: ${parts}`;
-        })
-        .join('\n');
-
       if (checkpointId) {
         setApprovalCheckpoints(prev =>
           prev.map(cp =>
@@ -992,7 +811,7 @@ export function useChat(
       }
 
       stream.submit(
-        { messages: [{ type: "human", content: summary, id: uuidv4() }] },
+        null,  // No input — resume only, answers travel via command.resume
         {
           command: { resume: { answers: answers.map(a => ({ field: a.field, selected: a.selected, custom_value: a.customValue })) } },
           config: {
@@ -1000,6 +819,7 @@ export function useChat(
             configurable: { project_id: projectId },
           },
           streamSubgraphs: true,
+          streamResumable: true,
         }
       );
 
@@ -1009,37 +829,6 @@ export function useChat(
       setIsWaitingApproval(remaining.length > 0);
     },
     [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
-  );
-
-  /**
-   * Resume from a plan confirmation interrupt.
-   * Always confirms — user can optionally add constraints.
-   */
-  const resumePlanConfirmation = useCallback(
-    (additionalConstraints?: string, checkpointId?: string) => {
-      return resumeFromInterrupt(
-        { confirmed: true, additional_constraints: additionalConstraints ?? "" },
-        undefined,
-        checkpointId,
-        "approve",
-      );
-    },
-    [resumeFromInterrupt],
-  );
-
-  /**
-   * Resume from an extended file review interrupt.
-   */
-  const resumeFileReview = useCallback(
-    (approved: boolean, message: string, target?: string, checkpointId?: string) => {
-      return resumeFromInterrupt(
-        { approved, message, ...(target ? { target } : {}) },
-        message,
-        checkpointId,
-        approved ? "approve" : "reject",
-      );
-    },
-    [resumeFromInterrupt],
   );
 
   const stopStream = useCallback(() => {
@@ -1185,11 +974,7 @@ export function useChat(
     rejectInterrupt,
     escalateInterrupt,
     resumeFromInterrupt,
-    resumePreflight,
-    resumeMCQ,
     resumeMCQAnswers,
-    resumePlanConfirmation,
-    resumeFileReview,
     getPendingCheckpoint,
     
     // Agent state

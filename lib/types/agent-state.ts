@@ -65,29 +65,35 @@ export interface MCQQuestion {
   required: boolean;
 }
 
-/** Preflight conversation interrupt — supervisor asks clarifying questions before planning */
-export interface PreflightInterrupt {
-  type: "preflight_conversation";
-  message: string;
-  missingFields: ("tech_stack" | "scope" | "nfr" | "ui_style")[];
-  /** When present, the frontend renders an MCQ card instead of free-text inputs. */
-  questions?: MCQQuestion[];
+/** MCQ trigger — why the interrupt was raised */
+export type MCQTrigger =
+  | "plan_review"
+  | "doc_review"
+  | "code_review"
+  | "clarification"
+  | "blocked"
+  | "error"
+  | "risky_op";
+
+/** Rich context attached to an MCQ interrupt */
+export interface MCQContext {
+  context_type: "plan" | "files" | "diff" | "error" | "text";
+  agents?: string[];
+  files?: string[];
+  summary?: string;
+  file_contents?: Record<string, string>;
+  diffs?: Record<string, string>;
+  error_message?: string;
+  failing_agent?: string;
 }
 
-/** MCQ trigger context — why the interrupt was raised */
-export type MCQTrigger =
-  | "preflight"
-  | "conversational"
-  | "pm_open_questions"
-  | "blocked"
-  | "error";
-
-/** Standalone MCQ clarification interrupt (non-preflight triggers) */
+/** Unified MCQ clarification interrupt — all HITL checkpoints use this shape */
 export interface MCQClarificationInterrupt {
   type: "mcq_clarification";
   trigger: MCQTrigger;
   message: string;
   questions: MCQQuestion[];
+  context?: MCQContext;
 }
 
 /** A single answered question inside a resume payload */
@@ -101,24 +107,6 @@ export interface MCQAnswer {
 export interface MCQClarificationResume {
   trigger: MCQTrigger;
   answers: MCQAnswer[];
-}
-
-/** Plan confirmation interrupt — presents the generated plan for user approval */
-export interface AgentPlanItem {
-  agent: 'pm' | 'architect' | 'diagram' | 'engineer';
-  output: string;
-  status: 'up_next' | 'queued';
-}
-
-export interface PlanConfirmationInterrupt {
-  type: "plan_confirmation";
-  agentsToRun: AgentPlanItem[];
-  filesToCreate: string[];
-  techStack: string;
-  scope: string;
-  nfr: string;
-  uiStyle?: string;
-  supervisorDefaultsApplied: string[];
 }
 
 /** Extended file review request with type discriminator, agent source, and review target */
@@ -159,9 +147,7 @@ export interface HITLRequest {
 
 /** Union of all Krum interrupt shapes coming from the backend */
 export type KrumInterrupt =
-  | PreflightInterrupt
   | MCQClarificationInterrupt
-  | PlanConfirmationInterrupt
   | FileReviewRequest
   | HITLRequest;
 
@@ -350,9 +336,7 @@ export interface ApprovalCheckpoint {
   interruptId?: string;
   hitlRequest?: HITLRequest;
   fileReview?: FileReviewRequest;
-  preflightConversation?: PreflightInterrupt;
   mcqClarification?: MCQClarificationInterrupt;
-  planConfirmation?: PlanConfirmationInterrupt;
   queueIndex?: number;
   escalationSuggested?: boolean;
 }

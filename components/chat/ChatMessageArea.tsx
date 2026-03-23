@@ -8,12 +8,7 @@ import { ChatMessage } from "./chat-messages"
 import { TodoPanel } from "./todo-panel"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
-import { PreflightChat } from "@/components/hitl/PreflightChat"
-import { MCQClarificationCard } from "@/components/hitl/MCQClarificationCard"
 import { MCQCard } from "@/components/hitl/MCQCard"
-import { PlanConfirmationCard } from "@/components/hitl/PlanConfirmationCard"
-import { DocumentReviewCard } from "@/components/hitl/DocumentReviewCard"
-import { CodeDiffCard } from "@/components/hitl/CodeDiffCard"
 import { ChatInlineError, ChatInitialDispatchError } from "./ChatErrorBanner"
 import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext } from "@/lib/types/agent-state"
 import type { ProcessedMessage } from "@/lib/utils/tool-calls"
@@ -82,10 +77,7 @@ interface ChatMessageAreaProps {
   onApproveCheckpoint: (checkpointId: string, feedback?: string, editedAction?: Record<string, any>) => void
   onRejectCheckpoint: (checkpointId: string, feedback: string, target?: string) => void
   onEscalateCheckpoint?: (checkpointId: string, feedback?: string) => void
-  onResumePreflight?: (reply: string, checkpointId: string) => void
-  onResumeMCQ?: (selections: Record<string, string[]>, checkpointId: string) => void | Promise<void>
   onResumeMCQAnswers?: (answers: import("@/lib/types/agent-state").MCQAnswer[], checkpointId: string) => void | Promise<void>
-  onResumePlanConfirmation?: (additionalConstraints: string | undefined, checkpointId: string) => void
 
   // Interaction
   selectedSubAgent: SubAgent | null
@@ -195,53 +187,6 @@ const agentLabels: Record<string, string> = {
   engineer: "Engineer",
 }
 
-/* ── CodeDiff bridge: manages file-tracking state for CodeDiffCard ── */
-
-function CodeDiffWrapper({
-  checkpoint,
-  onApprove,
-  onReject,
-}: {
-  checkpoint: ApprovalCheckpoint
-  onApprove: (checkpointId: string, feedback?: string) => void
-  onReject: (checkpointId: string, feedback: string) => void
-}) {
-  const fr = checkpoint.fileReview!
-  const basename = fr.file_path.split("/").pop() || fr.file_path
-
-  const [allFiles, setAllFiles] = useState<
-    Array<{ filename: string; shortname: string; approved: boolean }>
-  >(() => [{ filename: fr.file_path, shortname: basename, approved: false }])
-  const [currentIndex, setCurrentIndex] = useState(0)
-
-  const handleApproveFile = useCallback(() => {
-    setAllFiles((prev) => prev.map((f, i) => (i === currentIndex ? { ...f, approved: true } : f)))
-    onApprove(checkpoint.id)
-  }, [checkpoint.id, currentIndex, onApprove])
-
-  const handleApproveAll = useCallback(() => {
-    setAllFiles((prev) => prev.map((f) => ({ ...f, approved: true })))
-    onApprove(checkpoint.id)
-  }, [checkpoint.id, onApprove])
-
-  const handleRequestChanges = useCallback(
-    (feedback: string) => onReject(checkpoint.id, feedback),
-    [checkpoint.id, onReject],
-  )
-
-  return (
-    <CodeDiffCard
-      interrupt={fr}
-      allFiles={allFiles}
-      currentIndex={currentIndex}
-      onApproveFile={handleApproveFile}
-      onApproveAll={handleApproveAll}
-      onRequestChanges={handleRequestChanges}
-      onNavigate={setCurrentIndex}
-    />
-  )
-}
-
 /* ── Component ─────────────────────────────────────────────────── */
 
 export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMessageArea({
@@ -269,9 +214,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   onApproveCheckpoint,
   onRejectCheckpoint,
   onEscalateCheckpoint,
-  onResumePreflight,
   onResumeMCQAnswers,
-  onResumePlanConfirmation,
   selectedSubAgent,
   onSelectSubAgent,
   onNewThread,
@@ -774,36 +717,6 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
                   interrupt={checkpoint.mcqClarification}
                   checkpointId={checkpoint.id}
                   onSubmit={onResumeMCQAnswers}
-                />
-              ) : checkpoint.preflightConversation && checkpoint.preflightConversation.questions && onResumeMCQ ? (
-                <MCQClarificationCard
-                  interrupt={checkpoint.preflightConversation}
-                  checkpointId={checkpoint.id}
-                  onSubmit={onResumeMCQ}
-                />
-              ) : checkpoint.preflightConversation && onResumePreflight ? (
-                <PreflightChat
-                  interrupt={checkpoint.preflightConversation}
-                  checkpointId={checkpoint.id}
-                  onSubmit={onResumePreflight}
-                />
-              ) : checkpoint.planConfirmation && onResumePlanConfirmation ? (
-                <PlanConfirmationCard
-                  interrupt={checkpoint.planConfirmation}
-                  checkpointId={checkpoint.id}
-                  onConfirm={(constraints, id) => onResumePlanConfirmation(constraints, id)}
-                />
-              ) : checkpoint.fileReview && checkpoint.fileReview.review_target === "code" ? (
-                <CodeDiffWrapper
-                  checkpoint={checkpoint}
-                  onApprove={onApproveCheckpoint}
-                  onReject={onRejectCheckpoint}
-                />
-              ) : checkpoint.fileReview && (checkpoint.fileReview.review_target === "document" || checkpoint.fileReview.review_target === "diagram") ? (
-                <DocumentReviewCard
-                  interrupt={checkpoint.fileReview}
-                  onApprove={(note) => onApproveCheckpoint(checkpoint.id, note)}
-                  onRequestChanges={(feedback, target) => onRejectCheckpoint(checkpoint.id, feedback, target)}
                 />
               ) : (
                 <ApprovalCheckpointCard
