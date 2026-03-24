@@ -18,6 +18,9 @@ import type {
   MCQAnswer,
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
+import { useArtifactPanelStore } from "@/lib/stores/artifact-panel-store";
+import { triggerLabel } from "@/lib/utils/artifact-utils";
+import type { MCQTrigger } from "../lib/types/agent-state";
 import { useAuthContext } from "@/providers/langgraph-auth";
 import {
   buildResumeRunStorageKey,
@@ -410,6 +413,74 @@ export function useChat(
 
               let interruptValue: InterruptData;
               if (rawValue?.type === 'mcq_clarification' && Array.isArray(rawValue?.questions)) {
+                // Check if this is a code_review or doc_review trigger → route to artifact panel
+                const ARTIFACT_REVIEW_TRIGGERS = ["code_review", "doc_review"] as const satisfies readonly MCQTrigger[];
+                const trigger = rawValue.trigger as MCQTrigger | undefined;
+                if (trigger && (ARTIFACT_REVIEW_TRIGGERS as readonly string[]).includes(trigger)) {
+                  const ctx = rawValue.context as Record<string, any> | undefined;
+
+                  const interruptId = interrupt.id || `interrupt-${Date.now()}-${Math.random()}`;
+
+                  // Open artifact panel instead of creating a checkpoint
+                  useArtifactPanelStore.getState().open(
+                    {
+                      type: 'mcq_clarification' as const,
+                      trigger: rawValue.trigger,
+                      message: rawValue.message || '',
+                      questions: Array.isArray(rawValue.questions)
+                        ? rawValue.questions.map((q: any) => ({
+                            field: q.field,
+                            title: q.title,
+                            options: (q.options || []).map((o: any) => ({
+                              id: o.id,
+                              label: o.label,
+                              description: o.description || '',
+                            })),
+                            allowMultiple: q.allow_multiple ?? false,
+                            allowCustom: q.allow_custom ?? true,
+                            required: q.required ?? false,
+                          }))
+                        : [],
+                      context: ctx ? {
+                        context_type: ctx.context_type || 'diff',
+                        agents: ctx.agents,
+                        files: ctx.files,
+                        summary: ctx.summary,
+                        file_contents: ctx.file_contents,
+                        diffs: ctx.diffs,
+                        error_message: ctx.error_message,
+                        failing_agent: ctx.failing_agent,
+                      } : undefined,
+                    },
+                    interruptId,
+                  );
+
+                  // Derive display text purely from the trigger
+                  const reviewLabel = triggerLabel(trigger);
+                  const questionText = (rawValue.message as string)?.trim()
+                    || `Provide feedback for this ${reviewLabel.toLowerCase()}.`;
+
+                  // Still track as a pending interrupt so resume works
+                  const artifactInterruptValue: InterruptData = {
+                    type: 'approval',
+                    agent: 'engineer' as AgentType,
+                    question: reviewLabel,
+                    content: questionText,
+                    full_content: rawValue.message || '',
+                    context: { mcq_clarification: rawValue },
+                    timestamp: new Date().toISOString(),
+                    instructions: `${reviewLabel} via artifact panel.`,
+                  };
+                  const artifactInterrupt: Interrupt = {
+                    id: interruptId,
+                    value: artifactInterruptValue,
+                    resumable: interrupt.resumable ?? true,
+                    ns: interrupt.ns,
+                  };
+                  queuedInterrupts.push(artifactInterrupt);
+                  continue;
+                }
+
                 // Unified MCQ clarification interrupt — all HITL checkpoints
                 interruptValue = {
                   type: 'approval',
@@ -831,6 +902,18 @@ export function useChat(
     [stream, enabled, threadId, projectId, pendingInterrupts, pendingInterrupt],
   );
 
+  /**
+   * Submit a review decision from the artifact panel.
+   * Maps the MCQAnswer[] produced by ArtifactPanel and resumes the interrupt.
+   */
+  const submitArtifactDecision = useCallback(
+    async (answers: MCQAnswer[], checkpointId: string) => {
+      await resumeMCQAnswers(answers, checkpointId);
+      useArtifactPanelStore.getState().reset();
+    },
+    [resumeMCQAnswers],
+  );
+
   const stopStream = useCallback(() => {
     if (!enabled) return;
     stream.stop();
@@ -975,6 +1058,7 @@ export function useChat(
     escalateInterrupt,
     resumeFromInterrupt,
     resumeMCQAnswers,
+    submitArtifactDecision,
     getPendingCheckpoint,
     
     // Agent state

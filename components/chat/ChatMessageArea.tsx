@@ -4,12 +4,15 @@ import React, { useRef, useEffect, useMemo, useCallback, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { Plus, AlertTriangle, PauseCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { ChatMessage } from "./chat-messages"
 import { TodoPanel } from "./todo-panel"
 import { CurrentAgentIndicator } from "./current-agent-indicator"
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
 import { MCQCard } from "@/components/hitl/MCQCard"
 import { ChatInlineError, ChatInitialDispatchError } from "./ChatErrorBanner"
+import { useArtifactPanelStore } from "@/lib/stores/artifact-panel-store"
+import { triggerLabel } from "@/lib/utils/artifact-utils"
 import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext } from "@/lib/types/agent-state"
 import type { ProcessedMessage } from "@/lib/utils/tool-calls"
 import { isTaskToolCall, normalizeNodeName } from "@/lib/utils/subagent-events"
@@ -97,6 +100,9 @@ interface ChatMessageAreaProps {
 
   // Project
   currentProjectName?: string
+
+  // Styling
+  className?: string
 }
 
 /* ── Helper: merge tool-call lists ─────────────────────────────── */
@@ -226,6 +232,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   onRetryInitialDispatch,
   isCreatingThread,
   currentProjectName,
+  className,
 }) {
   /* ── Refs for auto-scroll ─────────────────────────────────────── */
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -235,6 +242,9 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   const taskHistoryRef = useRef<Map<string, NestedMessage[]>>(new Map())
 
   const currentAgentLabel = chatCurrentAgent ? agentLabels[chatCurrentAgent] : null
+
+  const artifactPanelOpen = useArtifactPanelStore((s) => s.isOpen)
+  const artifactInterrupt = useArtifactPanelStore((s) => s.interrupt)
 
   /* ── Scroll helpers ───────────────────────────────────────────── */
 
@@ -560,7 +570,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   /* ── Render ───────────────────────────────────────────────────── */
 
   return (
-    <div className="flex flex-col flex-1 overflow-hidden min-h-0">
+    <div className={cn("flex flex-col flex-1 overflow-hidden min-h-0 min-w-0", className)}>
       {isRuntimeDisabled && (
         <div className="border-b border-amber-500/40 bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
           <div className="flex items-center gap-2 text-sm">
@@ -730,12 +740,22 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
           ))
           }
 
-          {/* Waiting for Approval Indicator */}
-          {isWaitingApproval && pendingCheckpoints.length === 0 && (
+          {/* Waiting for Approval Indicator — hidden when artifact panel handles the review */}
+          {isWaitingApproval && pendingCheckpoints.length === 0 && !artifactPanelOpen && (
             <div className="flex items-center gap-2 text-yellow-600 bg-yellow-50 dark:bg-yellow-950/20 p-3 rounded-lg border border-yellow-200 dark:border-yellow-800">
               <PauseCircle className="h-5 w-5" />
               <span className="text-sm font-medium">
                 Workflow paused - awaiting your approval
+              </span>
+            </div>
+          )}
+
+          {/* Artifact review in-progress indicator */}
+          {isWaitingApproval && pendingCheckpoints.length === 0 && artifactPanelOpen && artifactInterrupt && (
+            <div className="flex items-center gap-2 text-blue-600 bg-blue-50 dark:bg-blue-950/20 p-3 rounded-lg border border-blue-200 dark:border-blue-800">
+              <PauseCircle className="h-5 w-5" />
+              <span className="text-sm font-medium">
+                {triggerLabel(artifactInterrupt.trigger)} in progress — review in the side panel
               </span>
             </div>
           )}

@@ -26,6 +26,7 @@ import {
 import { ChatMessageArea } from "./ChatMessageArea"
 import { ChatInputBar } from "./ChatInputBar"
 import { ChatConnectionError, ChatOfflineBanner } from "./ChatErrorBanner"
+import { ArtifactPanel } from "@/components/artifact/ArtifactPanel"
 import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
 import { PreviewTab } from "./preview-tab"
 import { useProjectStore, useUIStore } from "@/lib/stores/app-store"
@@ -130,7 +131,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     messages, processedMessages, allToolCalls, isLoading, sendMessage, stopStream,
     resumeWorkflow, isStopped, chatError, lastMessage, retryConnection, isRetrying,
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
-    rejectInterrupt, escalateInterrupt, resumeMCQAnswers, currentAgent: chatCurrentAgent, streamState,
+    rejectInterrupt, escalateInterrupt, resumeMCQAnswers, submitArtifactDecision, currentAgent: chatCurrentAgent, streamState,
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
     isOffline, staleTimeRemaining,
   } = useChat(
@@ -790,7 +791,9 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   isRetrying={isRetrying}
                 />
 
+                <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
                 <ChatMessageArea
+                  className="transition-all duration-300"
                   processedMessages={processedMessages} messages={messages}
                   messageExecutionContexts={messageExecutionContexts}
                   getMessagesMetadata={getMessagesMetadata} todos={todos}
@@ -815,6 +818,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   onRetryInitialDispatch={handleRetryInitialDispatch}
                   currentProjectName={currentProject?.name}
                 />
+                <ArtifactPanel onSubmitReview={submitArtifactDecision} />
+                </div>
 
                 <ChatInputBar
                   ref={sidebarTextareaRef}
