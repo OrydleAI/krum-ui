@@ -25,14 +25,16 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ChatMessageArea } from "./ChatMessageArea"
 import { ChatInputBar } from "./ChatInputBar"
+import { ArtifactsBar } from "./ArtifactsBar"
 import { ChatConnectionError, ChatOfflineBanner } from "./ChatErrorBanner"
-import { ArtifactPanel } from "@/components/artifact/ArtifactPanel"
 import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
 import { PreviewTab } from "./preview-tab"
 import { useProjectStore, useUIStore } from "@/lib/stores/app-store"
 import { useFileSystemStore } from "@/lib/stores/file-system-store"
 import { useTerminalStore } from "@/lib/stores/terminal-store"
-import type { TodoItem, SubAgent } from "@/lib/types/agent-state"
+import { useArtifactPanelStore } from "@/lib/stores/artifact-panel-store"
+import { triggerLabel as artifactTriggerLabel } from "@/lib/utils/artifact-utils"
+import type { TodoItem, SubAgent, MCQAnswer } from "@/lib/types/agent-state"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { useChat } from "../../hooks/useChat"
@@ -144,6 +146,14 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
 
   const agentState = useAgentState(streamState, isLoading, pendingInterrupt)
 
+  // Dynamic review hint for ChatInputBar when artifact review is active
+  const artifactIsOpen = useArtifactPanelStore((s) => s.isOpen)
+  const artifactInterrupt = useArtifactPanelStore((s) => s.interrupt)
+  const reviewHint = useMemo(() => {
+    if (!artifactIsOpen || !artifactInterrupt) return null
+    return `Type suggestions for this ${artifactTriggerLabel(artifactInterrupt.trigger).toLowerCase()}, or use the buttons above…`
+  }, [artifactIsOpen, artifactInterrupt])
+
   // Detect [PREVIEW_PORT:XXXX] marker from agent messages for auto-preview
   const detectedPreviewPort = useMemo(() => {
     if (!messages?.length) return null
@@ -234,12 +244,15 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     }, 12000)
   }, [agentRuntimeEnabled, claimInitialDispatch, checkInitialMessagePersisted, clearInitialDispatchTimer, markInitialDispatchSent, onInitialDispatchFailure, pendingInitialPayload, sendMessage, setInitialDispatchState, threadId])
 
+  const dispatchRef = React.useRef(dispatchPendingInitialMessage)
+  React.useEffect(() => { dispatchRef.current = dispatchPendingInitialMessage }, [dispatchPendingInitialMessage])
+
   useEffect(() => {
     if (!pendingInitialPayload || !threadId || threadId !== pendingInitialPayload.threadId) {
       setInitialDispatchError(null); initialDispatchAttemptedHashRef.current = null; clearInitialDispatchTimer(); return
     }
-    if (initialDispatchStatus === "idle") void dispatchPendingInitialMessage()
-  }, [clearInitialDispatchTimer, dispatchPendingInitialMessage, initialDispatchStatus, pendingInitialPayload, threadId])
+    if (initialDispatchStatus === "idle") void dispatchRef.current()
+  }, [clearInitialDispatchTimer, initialDispatchStatus, pendingInitialPayload, threadId])
 
   useEffect(() => {
     if (!pendingInitialPayload || !threadId || initialDispatchStatus !== "dispatching") return
@@ -278,11 +291,30 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
     if (isRuntimeDisabled || !threadId) return
     const text = input.trim()
     if (!text || isLoading) return
+
+    // When an artifact review is active, route text as review feedback
+    const artifactState = useArtifactPanelStore.getState()
+    if (artifactState.isOpen && artifactState.interrupt && artifactState.checkpointId) {
+      const question = artifactState.interrupt.questions[0]
+      if (question) {
+        const answers: MCQAnswer[] = [{
+          field: question.field,
+          selected: [],
+          customValue: text,
+        }]
+        submitArtifactDecision(answers, artifactState.checkpointId)
+        setInput("")
+        if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = "auto"
+        if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = "auto"
+        return
+      }
+    }
+
     sendMessage(text)
     setInput("")
     if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = "auto"
     if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = "auto"
-  }, [input, isLoading, sendMessage, isRuntimeDisabled, threadId])
+  }, [input, isLoading, sendMessage, isRuntimeDisabled, threadId, submitArtifactDecision])
 
   const handleSubmit = useCallback((e: FormEvent) => {
     e.preventDefault()
@@ -563,6 +595,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                           <SandboxFileExplorer
                             sandboxId={currentProject.sandbox_id}
                             className="h-full"
+                            onSubmitArtifactDecision={submitArtifactDecision}
                           />
                         </ResizablePanel>
                         {terminalIsOpen && currentProject?.id && (
@@ -663,7 +696,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                     }
                   }}
                   placeholder={
-                    !threadId ? "Select a thread first..." : isLoading ? "Agent is responding..." : "Ask Krum..."
+                    !threadId ? "Select a thread first..." : reviewHint ? reviewHint : isLoading ? "Agent is responding..." : "Ask Krum..."
                   }
                   disabled={isLoading || isRuntimeDisabled || !threadId}
                   className="flex-1 bg-transparent font-mono text-[13px] text-foreground caret-primary placeholder:text-muted-foreground outline-none border-none resize-none overflow-hidden leading-5 py-0.5"
@@ -791,9 +824,8 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   isRetrying={isRetrying}
                 />
 
-                <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
+                <div className="flex flex-1 min-h-0 overflow-hidden">
                 <ChatMessageArea
-                  className="transition-all duration-300"
                   processedMessages={processedMessages} messages={messages}
                   messageExecutionContexts={messageExecutionContexts}
                   getMessagesMetadata={getMessagesMetadata} todos={todos}
@@ -809,6 +841,7 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   onApproveCheckpoint={handleApproveCheckpoint} onRejectCheckpoint={handleRejectCheckpoint}
                   onEscalateCheckpoint={handleEscalateCheckpoint}
                   onResumeMCQAnswers={handleResumeMCQAnswers}
+                  onSubmitArtifactDecision={submitArtifactDecision}
                   selectedSubAgent={selectedSubAgent} onSelectSubAgent={handleSelectSubAgent}
                   onNewThread={handleNewThread} onRetry={handleRetry}
                   hasPendingInitialForThread={hasPendingInitialForThread}
@@ -818,13 +851,15 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   onRetryInitialDispatch={handleRetryInitialDispatch}
                   currentProjectName={currentProject?.name}
                 />
-                <ArtifactPanel onSubmitReview={submitArtifactDecision} />
                 </div>
+
+                <ArtifactsBar />
 
                 <ChatInputBar
                   ref={sidebarTextareaRef}
                   input={input} isLoading={isLoading} isRuntimeDisabled={isRuntimeDisabled}
                   threadId={threadId} isStopped={isStopped}
+                  reviewHint={reviewHint}
                   onInputChange={handleInputChange}
                   onSubmit={handleSubmit}
                   onStopStream={handleStopStream}

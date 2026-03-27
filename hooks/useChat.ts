@@ -19,6 +19,7 @@ import type {
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useArtifactPanelStore } from "@/lib/stores/artifact-panel-store";
+import { useUIStore } from "@/lib/stores/app-store";
 import { triggerLabel } from "@/lib/utils/artifact-utils";
 import type { MCQTrigger } from "../lib/types/agent-state";
 import { useAuthContext } from "@/providers/langgraph-auth";
@@ -36,6 +37,9 @@ import { updateThreadActivity } from "@/lib/actions/threads";
 
 const RUNTIME_DISABLED_MESSAGE =
   "Agent runtime is disabled in this environment.";
+
+// satisfies constraint: TS errors if these values leave MCQTrigger
+const ARTIFACT_REVIEW_TRIGGERS = ["code_review", "doc_review"] as const satisfies readonly MCQTrigger[];
 
 type CreatedRun = {
   runId: string;
@@ -414,7 +418,6 @@ export function useChat(
               let interruptValue: InterruptData;
               if (rawValue?.type === 'mcq_clarification' && Array.isArray(rawValue?.questions)) {
                 // Check if this is a code_review or doc_review trigger → route to artifact panel
-                const ARTIFACT_REVIEW_TRIGGERS = ["code_review", "doc_review"] as const satisfies readonly MCQTrigger[];
                 const trigger = rawValue.trigger as MCQTrigger | undefined;
                 if (trigger && (ARTIFACT_REVIEW_TRIGGERS as readonly string[]).includes(trigger)) {
                   const ctx = rawValue.context as Record<string, any> | undefined;
@@ -454,6 +457,9 @@ export function useChat(
                     },
                     interruptId,
                   );
+
+                  // Auto-switch to Files tab so the inline review is visible
+                  useUIStore.getState().setActiveTab('files');
 
                   // Derive display text purely from the trigger
                   const reviewLabel = triggerLabel(trigger);

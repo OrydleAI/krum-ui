@@ -16,6 +16,8 @@ export interface ArtifactPanelState {
   checkpointId: string | null;
   /** Index of the currently displayed file */
   activeFileIndex: number;
+  /** File path auto-opened in the file viewer for review (null when no review) */
+  autoOpenedFilePath: string | null;
 }
 
 export interface ArtifactPanelActions {
@@ -39,15 +41,36 @@ export const useArtifactPanelStore = create<
   interrupt: null,
   checkpointId: null,
   activeFileIndex: 0,
+  autoOpenedFilePath: null,
 
   // Actions
-  open: (interrupt, checkpointId) =>
+  open: (interrupt, checkpointId) => {
+    // Derive auto-open file path from interrupt context
+    const ctx = interrupt.context;
+    const files = ctx?.files ?? Object.keys(ctx?.diffs ?? {});
+    // file_contents keys starting with _unnamed_ are synthetic fallbacks — skip them
+    const contentKeys = Object.keys(ctx?.file_contents ?? {}).filter(
+      (k) => !k.startsWith("_unnamed_"),
+    );
+    const rawPath = files.length > 0
+      ? files[0]
+      : (contentKeys[0] ?? null);
+    // Strip known sandbox root prefixes so the path matches the file tree
+    const SANDBOX_ROOTS = ["/home/krum/", "/home/daytona/"];
+    const autoPath = rawPath
+      ? SANDBOX_ROOTS.reduce(
+          (p, root) => (p.startsWith(root) ? p.slice(root.length) : p),
+          rawPath,
+        )
+      : null;
     set({
       isOpen: true,
       interrupt,
       checkpointId,
       activeFileIndex: 0,
-    }),
+      autoOpenedFilePath: autoPath,
+    });
+  },
 
   closePanel: () =>
     set({ isOpen: false }),
@@ -58,6 +81,7 @@ export const useArtifactPanelStore = create<
       interrupt: null,
       checkpointId: null,
       activeFileIndex: 0,
+      autoOpenedFilePath: null,
     }),
 
   setActiveFileIndex: (index) => set({ activeFileIndex: index }),

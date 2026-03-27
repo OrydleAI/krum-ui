@@ -10,6 +10,8 @@ interface ChatInputBarProps {
   isRuntimeDisabled: boolean
   threadId: string | null
   isStopped: boolean
+  /** Dynamic hint shown when an artifact review is active */
+  reviewHint?: string | null
   onInputChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
   onSubmit: (e: FormEvent) => void
   onStopStream: () => void
@@ -25,6 +27,7 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
       isRuntimeDisabled,
       threadId,
       isStopped,
+      reviewHint,
       onInputChange,
       onSubmit,
       onStopStream,
@@ -67,9 +70,11 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
                   ? "Agent runtime disabled in this environment"
                   : !threadId
                     ? "Select or create a thread to start chatting"
-                    : isLoading
-                      ? "Agent is responding..."
-                      : "Type your message..."
+                    : reviewHint
+                      ? reviewHint
+                      : isLoading
+                        ? "Agent is responding..."
+                        : "Type your message..."
               }
               disabled={isLoading || isRuntimeDisabled || !threadId}
               className="w-full bg-background border border-border rounded-md px-3 py-2 pr-20 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary resize-none overflow-hidden leading-5 transition-colors"

@@ -12,15 +12,21 @@
  * - Multi-tab file viewing with closeable tabs
  */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileTree, useFileContent } from '@/hooks/use-file-tree';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
 import { useFileTreeSync } from '@/hooks/use-file-tree-sync';
 import { FileTreeNode, FileTreeSkeleton, EmptyFileTree, FileTreeError } from '@/components/file-system/file-tree-node';
 import { FileSearch } from '@/components/file-system/file-search';
+import { PersistentFilesSection } from '@/components/file-system/PersistentFilesSection';
+import { TemporaryFilesSection } from '@/components/file-system/TemporaryFilesSection';
 import { MarkdownContent } from '@/components/chat/markdown-content';
 import { CodeViewer } from '@/components/file-system/code-viewer';
+import { FileReviewActionBar } from '@/components/file-system/FileReviewActionBar';
+import { FileReviewDiffViewer } from '@/components/file-system/FileReviewDiffViewer';
+import { useArtifactPanelStore } from '@/lib/stores/artifact-panel-store';
+import type { MCQAnswer } from '@/lib/types/agent-state';
 import { Button } from '@/components/ui/button';
 import { 
   ChevronLeft, 
@@ -44,6 +50,7 @@ const SIDEBAR_DEFAULT = 260;
 interface SandboxFileExplorerProps {
   sandboxId: string;
   className?: string;
+  onSubmitArtifactDecision?: (answers: MCQAnswer[], checkpointId: string) => void;
 }
 
 /** Get a small icon component for a file tab based on extension */
@@ -62,6 +69,7 @@ function TabFileIcon({ fileName }: { fileName: string }) {
 export function SandboxFileExplorer({
   sandboxId,
   className = '',
+  onSubmitArtifactDecision,
 }: SandboxFileExplorerProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isSearchVisible, setIsSearchVisible] = useState(false);
@@ -87,6 +95,10 @@ export function SandboxFileExplorer({
     closeFile,
     pendingFileOperations,
   } = useFileSystemStore();
+
+  // Review state from artifact panel store
+  const reviewIsOpen = useArtifactPanelStore((s) => s.isOpen);
+  const autoOpenedFilePath = useArtifactPanelStore((s) => s.autoOpenedFilePath);
 
   // Fetch file tree (start from /home/daytona directory)
   const { tree, isLoading: isLoadingTree, error: treeError, refetch: refetchTree, silentRefetch } = useFileTree({
@@ -184,6 +196,17 @@ export function SandboxFileExplorer({
     }
   }, [selectFile]);
 
+  // Auto-open the file for review when the artifact panel sets autoOpenedFilePath
+  useEffect(() => {
+    if (!autoOpenedFilePath) return;
+    selectFile(autoOpenedFilePath);
+    setActiveTabPath(autoOpenedFilePath);
+    setOpenTabs(prev => {
+      if (prev.includes(autoOpenedFilePath)) return prev;
+      return [...prev, autoOpenedFilePath];
+    });
+  }, [autoOpenedFilePath, selectFile]);
+
   // Close a tab — do NOT call closeFile inside the setOpenTabs updater (setState-in-render)
   const handleCloseTab = useCallback((path: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -273,6 +296,24 @@ export function SandboxFileExplorer({
 
   const isMarkdown = fileType === 'markdown';
 
+  // Review mode: active when artifact panel is open and the review file is displayed
+  const isReviewActive = reviewIsOpen && !!autoOpenedFilePath && activeTabPath === autoOpenedFilePath;
+
+  // Partition tree children into persistent and temporary
+  const { persistentNodes, temporaryNodes } = useMemo(() => {
+    const children = tree?.children ?? [];
+    const persistent: FileNode[] = [];
+    const temporary: FileNode[] = [];
+    for (const node of children) {
+      if (node.fileType === 'temporary') {
+        temporary.push(node);
+      } else {
+        persistent.push(node);
+      }
+    }
+    return { persistentNodes: persistent, temporaryNodes: temporary };
+  }, [tree]);
+
   /** Strip /home/krum/ prefix from a sandbox path for display */
   const stripKrumPrefix = (p: string) =>
     p.replace(/^\/?home\/krum\//, '').replace(/^krum\//, '');
@@ -360,17 +401,32 @@ export function SandboxFileExplorer({
                     
                     {/* Show tree even while background refresh is happening */}
                     {!treeError && tree && tree.children && (
-                      <>
-                        {tree.children.map((childNode) => (
-                          <FileTreeNode
-                            key={childNode.path}
-                            node={childNode}
+                      temporaryNodes.length > 0 ? (
+                        <>
+                          <PersistentFilesSection
+                            nodes={persistentNodes}
                             sandboxId={sandboxId}
-                            depth={0}
                             onFileSelect={handleFileSelect}
                           />
-                        ))}
-                      </>
+                          <TemporaryFilesSection
+                            nodes={temporaryNodes}
+                            sandboxId={sandboxId}
+                            onFileSelect={handleFileSelect}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          {tree.children.map((childNode) => (
+                            <FileTreeNode
+                              key={childNode.path}
+                              node={childNode}
+                              sandboxId={sandboxId}
+                              depth={0}
+                              onFileSelect={handleFileSelect}
+                            />
+                          ))}
+                        </>
+                      )
                     )}
                   </div>
                 </div>
@@ -439,7 +495,10 @@ export function SandboxFileExplorer({
               {/* Content Area */}
               <div className="flex-1 overflow-hidden">
                 <div className="h-full max-h-full overflow-y-auto">
-                  {isLoadingFile ? (
+                  {isReviewActive ? (
+                    /* Review mode — show diff/content from artifact interrupt */
+                    <FileReviewDiffViewer className="h-full" />
+                  ) : isLoadingFile ? (
                     <div className="flex items-center justify-center h-full">
                       <div className="text-center">
                         <RefreshCw className="w-8 h-8 mx-auto mb-3 animate-spin text-muted-foreground" />
@@ -488,13 +547,15 @@ export function SandboxFileExplorer({
                 </div>
               </div>
 
-              {/* Content Footer */}
-              {content && !isLoadingFile && (
+              {/* Footer: action bar during review, normal stats otherwise */}
+              {isReviewActive && onSubmitArtifactDecision ? (
+                <FileReviewActionBar onSubmitDecision={onSubmitArtifactDecision} />
+              ) : content && !isLoadingFile ? (
                 <div className="flex items-center justify-between text-xs text-muted-foreground p-2 border-t border-border bg-panel font-mono shrink-0">
                   <span>{content.split('\n').length} lines</span>
                   <span>{content.length} chars</span>
                 </div>
-              )}
+              ) : null}
             </>
           ) : (
             <div className="flex items-center justify-center h-full text-muted-foreground">

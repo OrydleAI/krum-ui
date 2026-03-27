@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { enableMapSet } from 'immer';
-import { FileNode, FileContent } from '@/lib/types/sandbox';
+import { FileNode, FileContent, FileType } from '@/lib/types/sandbox';
 
 // Enable Immer MapSet plugin for Map and Set support
 enableMapSet();
@@ -46,6 +46,7 @@ interface FileSystemState {
   // UI state
   expandedFolders: Set<string>; // Set of expanded folder paths
   emptyFolders: Set<string>; // Set of folder paths known to be empty
+  promotingPaths: Set<string>; // Set of file paths currently being promoted
   searchQuery: string;
   searchResults: FileNode[];
 
@@ -82,6 +83,11 @@ interface FileSystemState {
   setSearchResults: (results: FileNode[]) => void;
   clearSearch: () => void;
 
+  // Promotion actions
+  promoteFileOptimistic: (sandboxId: string, filePath: string) => void;
+  confirmPromotion: (filePath: string) => void;
+  revertPromotion: (sandboxId: string, filePath: string) => void;
+
   clearSandbox: (sandboxId: string) => void;
   clearAll: () => void;
 }
@@ -103,6 +109,7 @@ export const useFileSystemStore = create<FileSystemState>()(
 
     expandedFolders: new Set(),
     emptyFolders: new Set(),
+    promotingPaths: new Set(),
     searchQuery: '',
     searchResults: [],
 
@@ -296,6 +303,48 @@ export const useFileSystemStore = create<FileSystemState>()(
         state.searchResults = [];
       }),
 
+    // Promotion actions
+    promoteFileOptimistic: (sandboxId, filePath) =>
+      set((state) => {
+        state.promotingPaths.add(filePath);
+        // Optimistically update the node's fileType in the tree
+        const tree = state.fileTrees.get(sandboxId);
+        if (!tree) return;
+        const updateNode = (node: FileNode): FileNode => {
+          if (node.path === filePath) {
+            return { ...node, fileType: 'persistent' as FileType };
+          }
+          if (node.children) {
+            return { ...node, children: node.children.map(updateNode) };
+          }
+          return node;
+        };
+        state.fileTrees.set(sandboxId, updateNode(tree));
+      }),
+
+    confirmPromotion: (filePath) =>
+      set((state) => {
+        state.promotingPaths.delete(filePath);
+      }),
+
+    revertPromotion: (sandboxId, filePath) =>
+      set((state) => {
+        state.promotingPaths.delete(filePath);
+        // Revert the node's fileType back to temporary
+        const tree = state.fileTrees.get(sandboxId);
+        if (!tree) return;
+        const updateNode = (node: FileNode): FileNode => {
+          if (node.path === filePath) {
+            return { ...node, fileType: 'temporary' as FileType };
+          }
+          if (node.children) {
+            return { ...node, children: node.children.map(updateNode) };
+          }
+          return node;
+        };
+        state.fileTrees.set(sandboxId, updateNode(tree));
+      }),
+
     // Cleanup actions
     clearSandbox: (sandboxId) =>
       set((state) => {
@@ -308,6 +357,7 @@ export const useFileSystemStore = create<FileSystemState>()(
         state.openFiles.clear();
         state.selectedFilePath = null;
         state.expandedFolders.clear();
+        state.promotingPaths.clear();
         state.inFlightByPath.clear();
         state.searchQuery = '';
         state.searchResults = [];

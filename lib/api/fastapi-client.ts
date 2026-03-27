@@ -434,6 +434,10 @@ export const sandboxApi = {
   getPreviewLink: (projectId: number, port: number) =>
     fastapiGet<PreviewLinkResponse>(`/sandboxes/${projectId}/preview/${port}`),
 
+  // File metadata
+  promoteFile: (projectId: number, path: string) =>
+    fastapiPatch(`/sandboxes/${projectId}/files/promote`, { path }),
+
   // Full file tree (single-shot find via tools endpoint)
   fullFileTree: (projectId: number) =>
     fastapi<FullFileTreeResponse>(`/tools/${projectId}/files/tree/full`, { skipAuth: true })

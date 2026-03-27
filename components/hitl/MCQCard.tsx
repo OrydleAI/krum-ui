@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, useCallback } from "react"
+import { ChevronLeft, ChevronRight, ArrowRight, Pencil, X } from "lucide-react"
+import { cn } from "@/lib/utils"
 import type {
   MCQClarificationInterrupt,
   MCQQuestion,
@@ -42,6 +44,7 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
 
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [showCustom, setShowCustom] = useState(false)
 
   const currentQ = questions[step] as MCQQuestion | undefined
 
@@ -73,6 +76,7 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
       const saved = answers[q.field]
       setCurSelected(saved?.selected ?? [])
       setCurCustom(saved?.custom ?? "")
+      setShowCustom(false)
     }
   }, [commitCurrent, step, total, questions, answers])
 
@@ -85,6 +89,7 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
       const saved = answers[q.field]
       setCurSelected(saved?.selected ?? [])
       setCurCustom(saved?.custom ?? "")
+      setShowCustom(false)
     }
   }, [commitCurrent, step, questions, answers])
 
@@ -111,6 +116,7 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
 
   const currentHasAnswer = curSelected.length > 0 || curCustom.trim().length > 0
   const isLastSlide = step === total - 1
+  const shouldShowCustomInput = showCustom || curCustom.trim().length > 0
 
   /* ── submit all answers ───────────────────────────────────── */
 
@@ -155,16 +161,8 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
 
   if (submitted) {
     return (
-      <div
-        style={{
-          background: "#1a2e20",
-          borderRadius: 8,
-          borderBottomLeftRadius: 2,
-          padding: 14,
-          opacity: 0.7,
-        }}
-      >
-        <span style={{ fontSize: 13, color: "#3a9e6a", fontWeight: 500 }}>
+      <div className="bg-green-950/30 rounded-lg rounded-bl-sm px-4 py-3 opacity-70">
+        <span className="text-[13px] text-green-500 font-medium">
           ✓ Answers submitted — continuing…
         </span>
       </div>
@@ -174,77 +172,60 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
   /* ── render ───────────────────────────────────────────────── */
 
   return (
-    <div
-      style={{
-        background: "#212121",
-        borderRadius: 8,
-        borderBottomLeftRadius: 2,
-        padding: 16,
-        maxWidth: 560,
-      }}
-    >
-      {/* Header: trigger badge + progress */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: 4,
-        }}
-      >
-        <span
-          style={{
-            fontSize: 11,
-            color: "#6c5fff",
-            fontWeight: 600,
-            textTransform: "uppercase",
-            letterSpacing: 0.5,
-          }}
-        >
-          {meta.label}
-        </span>
-        {total > 1 && (
-          <span style={{ fontSize: 11, color: "#555", fontWeight: 500 }}>
-            {step + 1} / {total}
-          </span>
-        )}
-      </div>
-
-      {/* Progress bar */}
-      {total > 1 && (
-        <div
-          style={{
-            height: 3,
-            background: "#2e2e2e",
-            borderRadius: 2,
-            marginBottom: 14,
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              height: "100%",
-              width: `${((step + 1) / total) * 100}%`,
-              background: "#6c5fff",
-              borderRadius: 2,
-              transition: "width 0.25s ease",
-            }}
-          />
+    <div className="bg-[#161616] border border-[#2a2a2a] rounded-xl rounded-bl-sm p-5 max-w-[480px]">
+      {/* Header: trigger badge + question title + navigation + close */}
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div className="flex-1 min-w-0">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6c5fff] mb-1.5">
+            {meta.label}
+          </div>
+          {currentQ && (
+            <h3 className="text-[15px] font-medium text-[#e5e5e5] leading-snug m-0">
+              {currentQ.title}
+              {currentQ.allowMultiple && (
+                <span className="text-[11px] text-[#555] font-normal ml-2">
+                  (select multiple)
+                </span>
+              )}
+            </h3>
+          )}
         </div>
-      )}
+        <div className="flex items-center gap-1 shrink-0 mt-0.5">
+        {total > 1 && (
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={goBack}
+              disabled={step === 0}
+              className="w-6 h-6 flex items-center justify-center rounded hover:bg-[#252525] text-[#666] disabled:opacity-30 disabled:cursor-default transition-colors"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-[11px] text-[#666] font-medium tabular-nums min-w-[3.5rem] text-center select-none">
+              {step + 1} of {total}
+            </span>
+            <button
+              onClick={goNext}
+              disabled={isLastSlide}
+              className="w-6 h-6 flex items-center justify-center rounded hover:bg-[#252525] text-[#666] disabled:opacity-30 disabled:cursor-default transition-colors"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+          <button
+            onClick={handleSurpriseMe}
+            disabled={submitting}
+            className="w-6 h-6 flex items-center justify-center rounded hover:bg-[#252525] text-[#555] hover:text-[#999] transition-colors disabled:cursor-wait"
+            title="Dismiss — agent decides"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
 
       {/* Message — show only on first slide */}
       {step === 0 && message && (
-        <p
-          style={{
-            fontSize: 13,
-            color: "#888888",
-            lineHeight: 1.65,
-            margin: 0,
-            marginBottom: 14,
-            whiteSpace: "pre-line",
-          }}
-        >
+        <p className="text-[13px] text-[#888] leading-relaxed m-0 mb-3.5 whitespace-pre-line">
           {message}
         </p>
       )}
@@ -252,148 +233,124 @@ export function MCQCard({ interrupt, checkpointId, onSubmit }: MCQCardProps) {
       {/* Context panel — show only on first slide */}
       {step === 0 && context && <ContextPanel context={context} />}
 
-      {/* Current question */}
+      {/* Current question — numbered option rows */}
       {currentQ && (
-        <div key={currentQ.field} style={{ minHeight: 100 }}>
-          {/* Question title */}
-          <div
-            style={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: "#e8e8e8",
-              marginBottom: 10,
-              lineHeight: 1.5,
-            }}
-          >
-            {currentQ.title}
-            {currentQ.allowMultiple && (
-              <span style={{ fontSize: 10, color: "#555555", fontWeight: 400, marginLeft: 6 }}>
-                (select multiple)
-              </span>
-            )}
-          </div>
-
-          {/* Option chips */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {currentQ.options.map((opt) => {
-              const isSelected = curSelected.includes(opt.id)
-              const isSpecial = opt.id === "agent_pick" || opt.id === "none"
-              return (
-                <button
-                  key={opt.id}
-                  onClick={() => toggleOption(opt.id)}
-                  title={opt.description}
-                  style={{
-                    padding: "8px 16px",
-                    borderRadius: 6,
-                    fontSize: 12,
-                    fontWeight: isSelected ? 600 : 400,
-                    cursor: "pointer",
-                    fontFamily: "inherit",
-                    border: isSelected ? "1px solid #6c5fff" : "1px solid #2e2e2e",
-                    background: isSelected ? "#6c5fff18" : "transparent",
-                    color: isSelected ? "#6c5fff" : isSpecial ? "#666666" : "#cccccc",
-                    fontStyle: isSpecial ? "italic" : "normal",
-                    transition: "all 0.12s ease",
-                  }}
+        <div key={currentQ.field} className="flex flex-col gap-1.5 min-h-[100px]">
+          {currentQ.options.map((opt, idx) => {
+            const isSelected = curSelected.includes(opt.id)
+            return (
+              <button
+                key={opt.id}
+                onClick={() => toggleOption(opt.id)}
+                title={opt.description}
+                className={cn(
+                  "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-[13px] font-normal cursor-pointer border transition-all text-left",
+                  isSelected
+                    ? "bg-[#252525] border-[#444] text-white"
+                    : "bg-transparent border-[#2a2a2a] text-[#999] hover:bg-[#1e1e1e] hover:border-[#333] hover:text-[#ccc]",
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-5 h-5 rounded-full text-[11px] font-medium flex items-center justify-center shrink-0",
+                    isSelected ? "bg-[#6c5fff] text-white" : "bg-[#2a2a2a] text-[#888]",
+                  )}
                 >
-                  {opt.label}
-                </button>
-              )
-            })}
-          </div>
+                  {idx + 1}
+                </span>
+                <span className="flex-1 truncate">{opt.label}</span>
+                {isSelected && <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[#888]" />}
+              </button>
+            )
+          })}
 
-          {/* Custom input */}
+          {/* "Something else" row — only when allowCustom */}
           {currentQ.allowCustom && (
-            <input
-              type="text"
-              value={curCustom}
-              onChange={(e) => setCurCustom(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && currentHasAnswer) {
-                  isLastSlide ? handleSubmit() : goNext()
-                }
-              }}
-              placeholder="Or type your own…"
-              style={{
-                marginTop: 10,
-                width: "100%",
-                padding: "8px 12px",
-                background: "#181818",
-                border: curCustom ? "1px solid #6c5fff55" : "1px solid #2e2e2e",
-                borderRadius: 6,
-                fontSize: 12,
-                color: "#d0d0d0",
-                fontFamily: "inherit",
-                outline: "none",
-                boxSizing: "border-box",
-                transition: "border-color 0.15s ease",
-              }}
-            />
+            <>
+              <button
+                onClick={() => setShowCustom(!showCustom)}
+                className={cn(
+                  "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-[13px] cursor-pointer border transition-all text-left",
+                  shouldShowCustomInput
+                    ? "bg-[#252525] border-[#444] text-white"
+                    : "bg-transparent border-[#2a2a2a] text-[#666] hover:bg-[#1e1e1e] hover:border-[#333] hover:text-[#999]",
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-5 h-5 rounded-full flex items-center justify-center shrink-0",
+                    shouldShowCustomInput ? "bg-[#6c5fff] text-white" : "bg-[#2a2a2a] text-[#888]",
+                  )}
+                >
+                  <Pencil className="w-3 h-3" />
+                </span>
+                <span className="flex-1">Something else</span>
+              </button>
+              {shouldShowCustomInput && (
+                <input
+                  type="text"
+                  value={curCustom}
+                  onChange={(e) => setCurCustom(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && currentHasAnswer) {
+                      isLastSlide ? handleSubmit() : goNext()
+                    }
+                  }}
+                  placeholder="Type your own…"
+                  autoFocus
+                  className="w-full px-3.5 py-2.5 bg-[#111] border border-[#2a2a2a] focus:border-[#6c5fff55] rounded-lg text-[13px] text-[#d0d0d0] outline-none transition-colors"
+                />
+              )}
+            </>
           )}
         </div>
       )}
 
-      {/* Navigation */}
-      <div style={{ height: 1, background: "#252525", margin: "14px 0" }} />
-
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        {/* Left: back + surprise me */}
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+      {/* Footer */}
+      <div className="flex items-center justify-between mt-4 pt-3 border-t border-[#252525]">
+        {/* Left: back + skip all */}
+        <div className="flex items-center gap-3">
           {step > 0 && (
             <button
               onClick={goBack}
-              style={{
-                background: "none",
-                border: "none",
-                color: "#888",
-                fontSize: 12,
-                cursor: "pointer",
-                padding: 0,
-                fontFamily: "inherit",
-              }}
+              className="text-[12px] text-[#888] hover:text-[#ccc] cursor-pointer bg-transparent border-none p-0 transition-colors"
             >
-              &larr; Back
+              ← Back
             </button>
           )}
           <button
             onClick={handleSurpriseMe}
             disabled={submitting}
-            style={{
-              background: "none",
-              border: "none",
-              color: "#6c5fff",
-              fontSize: 11,
-              cursor: submitting ? "wait" : "pointer",
-              textDecoration: "underline",
-              padding: 0,
-              fontFamily: "inherit",
-            }}
+            className="text-[11px] text-[#6c5fff] hover:text-[#8a82ff] underline cursor-pointer bg-transparent border-none p-0 transition-colors disabled:cursor-wait"
           >
-            Skip all &mdash; agent decides
+            Skip all — agent decides
           </button>
         </div>
 
-        {/* Right: next / submit */}
-        <button
-          onClick={isLastSlide ? handleSubmit : goNext}
-          disabled={submitting}
-          style={{
-            padding: "8px 24px",
-            background: currentHasAnswer ? "#6c5fff" : "#3a3a3a",
-            border: "none",
-            borderRadius: 6,
-            fontSize: 13,
-            fontWeight: 500,
-            color: currentHasAnswer ? "white" : "#666",
-            cursor: submitting ? "wait" : "pointer",
-            fontFamily: "inherit",
-            opacity: submitting ? 0.7 : 1,
-            transition: "background 0.15s ease",
-          }}
-        >
-          {isLastSlide ? "Submit" : "Next"} &rarr;
-        </button>
+        {/* Right: skip (if optional) + next/submit */}
+        <div className="flex items-center gap-2">
+          {currentQ && !currentQ.required && (
+            <button
+              onClick={isLastSlide ? handleSubmit : goNext}
+              className="text-[12px] text-[#666] hover:text-[#999] cursor-pointer bg-transparent border-none p-0 transition-colors"
+            >
+              Skip
+            </button>
+          )}
+          <button
+            onClick={isLastSlide ? handleSubmit : goNext}
+            disabled={submitting}
+            className={cn(
+              "px-5 py-2 rounded-lg text-[13px] font-medium border-none cursor-pointer transition-all",
+              currentHasAnswer
+                ? "bg-[#6c5fff] text-white hover:bg-[#5b4ee0]"
+                : "bg-[#2a2a2a] text-[#666]",
+              submitting && "opacity-70 cursor-wait",
+            )}
+          >
+            {isLastSlide ? "Submit" : "Next"} →
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -415,34 +372,20 @@ function ContextPanel({ context }: { context: MCQContext }) {
     context.file_contents || context.diffs || context.error_message
 
   return (
-    <div
-      style={{
-        background: "#1a1a1a",
-        border: "1px solid #2e2e2e",
-        borderRadius: 6,
-        padding: 12,
-        marginBottom: 14,
-        fontSize: 12,
-      }}
-    >
+    <div className="bg-[#1a1a1a] border border-[#2a2a2a] rounded-md p-3 mb-3.5 text-[12px]">
       {/* Summary */}
       {context.summary && (
-        <p style={{ color: "#cccccc", margin: 0, lineHeight: 1.6 }}>
-          {context.summary}
-        </p>
+        <p className="text-[#ccc] m-0 leading-relaxed">{context.summary}</p>
       )}
 
       {/* Agent tags */}
       {context.agents && context.agents.length > 0 && (
-        <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+        <div className="flex gap-1.5 mt-2 flex-wrap">
           {context.agents.map((a) => (
             <span
               key={a}
+              className="px-2 py-0.5 rounded text-[11px] font-semibold"
               style={{
-                padding: "2px 8px",
-                borderRadius: 4,
-                fontSize: 11,
-                fontWeight: 600,
                 background: `${AGENT_COLORS[a] ?? "#555"}20`,
                 color: AGENT_COLORS[a] ?? "#888",
               }}
@@ -455,19 +398,13 @@ function ContextPanel({ context }: { context: MCQContext }) {
 
       {/* File list */}
       {context.files && context.files.length > 0 && (
-        <div style={{ marginTop: 8 }}>
-          <span style={{ color: "#888888", fontSize: 11 }}>Files:</span>
-          <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: 4 }}>
+        <div className="mt-2">
+          <span className="text-[#888] text-[11px]">Files:</span>
+          <div className="mt-1 flex flex-wrap gap-1">
             {context.files.map((f) => (
               <code
                 key={f}
-                style={{
-                  padding: "2px 6px",
-                  borderRadius: 3,
-                  fontSize: 11,
-                  background: "#252525",
-                  color: "#aaaaaa",
-                }}
+                className="px-1.5 py-0.5 rounded-sm text-[11px] bg-[#252525] text-[#aaa]"
               >
                 {f}
               </code>
@@ -478,19 +415,11 @@ function ContextPanel({ context }: { context: MCQContext }) {
 
       {/* Error message */}
       {context.error_message && (
-        <div
-          style={{
-            marginTop: 8,
-            padding: 8,
-            background: "#2a1515",
-            borderRadius: 4,
-            border: "1px solid #c94f4f33",
-          }}
-        >
-          <span style={{ color: "#c94f4f", fontSize: 11, fontWeight: 600 }}>Error: </span>
-          <span style={{ color: "#cccccc", fontSize: 11 }}>{context.error_message}</span>
+        <div className="mt-2 p-2 bg-[#2a1515] rounded border border-[#c94f4f33]">
+          <span className="text-[#c94f4f] text-[11px] font-semibold">Error: </span>
+          <span className="text-[#ccc] text-[11px]">{context.error_message}</span>
           {context.failing_agent && (
-            <span style={{ color: "#888888", fontSize: 11 }}> ({context.failing_agent})</span>
+            <span className="text-[#888] text-[11px]"> ({context.failing_agent})</span>
           )}
         </div>
       )}
@@ -499,40 +428,18 @@ function ContextPanel({ context }: { context: MCQContext }) {
       {hasDetail && (
         <button
           onClick={() => setExpanded(!expanded)}
-          style={{
-            marginTop: 8,
-            background: "none",
-            border: "none",
-            color: "#6c5fff",
-            fontSize: 11,
-            cursor: "pointer",
-            padding: 0,
-            fontFamily: "inherit",
-          }}
+          className="mt-2 bg-transparent border-none text-[#6c5fff] text-[11px] cursor-pointer p-0"
         >
           {expanded ? "▾ Hide details" : "▸ Show details"}
         </button>
       )}
 
       {expanded && context.diffs && (
-        <div style={{ marginTop: 8 }}>
+        <div className="mt-2">
           {Object.entries(context.diffs).map(([path, diff]) => (
-            <div key={path} style={{ marginBottom: 8 }}>
-              <code style={{ fontSize: 11, color: "#888888" }}>{path}</code>
-              <pre
-                style={{
-                  marginTop: 4,
-                  padding: 8,
-                  background: "#0d0d0d",
-                  borderRadius: 4,
-                  fontSize: 11,
-                  color: "#cccccc",
-                  overflow: "auto",
-                  maxHeight: 200,
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-all",
-                }}
-              >
+            <div key={path} className="mb-2">
+              <code className="text-[11px] text-[#888]">{path}</code>
+              <pre className="mt-1 p-2 bg-[#0d0d0d] rounded text-[11px] text-[#ccc] overflow-auto max-h-[200px] whitespace-pre-wrap break-all">
                 {diff}
               </pre>
             </div>
@@ -541,24 +448,11 @@ function ContextPanel({ context }: { context: MCQContext }) {
       )}
 
       {expanded && context.file_contents && !context.diffs && (
-        <div style={{ marginTop: 8 }}>
+        <div className="mt-2">
           {Object.entries(context.file_contents).map(([path, content]) => (
-            <div key={path} style={{ marginBottom: 8 }}>
-              <code style={{ fontSize: 11, color: "#888888" }}>{path}</code>
-              <pre
-                style={{
-                  marginTop: 4,
-                  padding: 8,
-                  background: "#0d0d0d",
-                  borderRadius: 4,
-                  fontSize: 11,
-                  color: "#cccccc",
-                  overflow: "auto",
-                  maxHeight: 200,
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-all",
-                }}
-              >
+            <div key={path} className="mb-2">
+              <code className="text-[11px] text-[#888]">{path}</code>
+              <pre className="mt-1 p-2 bg-[#0d0d0d] rounded text-[11px] text-[#ccc] overflow-auto max-h-[200px] whitespace-pre-wrap break-all">
                 {content}
               </pre>
             </div>

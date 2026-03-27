@@ -13,7 +13,7 @@ import { MCQCard } from "@/components/hitl/MCQCard"
 import { ChatInlineError, ChatInitialDispatchError } from "./ChatErrorBanner"
 import { useArtifactPanelStore } from "@/lib/stores/artifact-panel-store"
 import { triggerLabel } from "@/lib/utils/artifact-utils"
-import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext } from "@/lib/types/agent-state"
+import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext, MCQAnswer } from "@/lib/types/agent-state"
 import type { ProcessedMessage } from "@/lib/utils/tool-calls"
 import { isTaskToolCall, normalizeNodeName } from "@/lib/utils/subagent-events"
 import type { AgentName, AgentStatus } from "@/hooks/use-agent-state"
@@ -97,6 +97,9 @@ interface ChatMessageAreaProps {
 
   // Thread creation
   isCreatingThread?: boolean
+
+  // Artifact review submission
+  onSubmitArtifactDecision?: (answers: MCQAnswer[], checkpointId: string) => void | Promise<void>
 
   // Project
   currentProjectName?: string
@@ -193,6 +196,74 @@ const agentLabels: Record<string, string> = {
   engineer: "Engineer",
 }
 
+/* ── Inline Artifact Review Actions ────────────────────────────── */
+
+/**
+ * Renders action buttons dynamically from the interrupt's MCQ options.
+ * No hardcoded labels or styles — everything derived from backend data.
+ * The user can also type suggestions in the main chat input box.
+ */
+function InlineArtifactActions({
+  interrupt,
+  onSubmit,
+}: {
+  interrupt: import("@/lib/types/agent-state").MCQClarificationInterrupt
+  onSubmit?: (answers: MCQAnswer[], checkpointId: string) => void | Promise<void>
+}) {
+  const [isSubmitting, setIsSubmitting] = React.useState(false)
+  const [submittingId, setSubmittingId] = React.useState<string | null>(null)
+  const checkpointId = useArtifactPanelStore((s) => s.checkpointId)
+
+  const question = interrupt.questions[0]
+  const options = question?.options ?? []
+
+  const handleOptionClick = React.useCallback(async (option: { id: string; label: string }) => {
+    if (!onSubmit || !checkpointId || !question || isSubmitting) return
+    setIsSubmitting(true)
+    setSubmittingId(option.id)
+    try {
+      const answers: MCQAnswer[] = [{
+        field: question.field,
+        selected: [option.id],
+        customValue: "",
+      }]
+      await onSubmit(answers, checkpointId)
+    } finally {
+      setIsSubmitting(false)
+      setSubmittingId(null)
+    }
+  }, [onSubmit, checkpointId, question, isSubmitting])
+
+  if (options.length === 0) return null
+
+  return (
+    <div className="flex flex-col gap-2 p-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20">
+      <div className="flex items-center gap-2 text-sm font-medium text-blue-700 dark:text-blue-400">
+        <PauseCircle className="h-4 w-4 shrink-0" />
+        {triggerLabel(interrupt.trigger)} — review in the artifact panel
+      </div>
+      {interrupt.message && (
+        <p className="text-xs text-muted-foreground">{interrupt.message}</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {options.map((opt) => (
+          <Button
+            key={opt.id}
+            size="sm"
+            variant="outline"
+            className="text-xs"
+            disabled={isSubmitting}
+            onClick={() => handleOptionClick(opt)}
+          >
+            {submittingId === opt.id ? `${opt.label}…` : opt.label}
+          </Button>
+        ))}
+        <span className="text-xs text-muted-foreground ml-1">or type suggestions below</span>
+      </div>
+    </div>
+  )
+}
+
 /* ── Component ─────────────────────────────────────────────────── */
 
 export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMessageArea({
@@ -231,6 +302,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   showInitialDispatchLoader,
   onRetryInitialDispatch,
   isCreatingThread,
+  onSubmitArtifactDecision,
   currentProjectName,
   className,
 }) {
@@ -719,8 +791,16 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             </>
           )}
 
-          {/* Pending Approval Checkpoints */}
-          {pendingCheckpoints.map((checkpoint) => (
+          {/* Pending Approval Checkpoints — hide review-type cards when artifact panel handles them */}
+          {pendingCheckpoints
+            .filter((checkpoint) => {
+              if (artifactPanelOpen && checkpoint.mcqClarification) {
+                const trigger = checkpoint.mcqClarification.trigger;
+                if (trigger === "code_review" || trigger === "doc_review") return false;
+              }
+              return true;
+            })
+            .map((checkpoint) => (
             <div key={checkpoint.id} className="mb-4">
               {checkpoint.mcqClarification && onResumeMCQAnswers ? (
                 <MCQCard
@@ -750,14 +830,12 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             </div>
           )}
 
-          {/* Artifact review in-progress indicator */}
+          {/* Inline Approve / Reject for artifact reviews */}
           {isWaitingApproval && pendingCheckpoints.length === 0 && artifactPanelOpen && artifactInterrupt && (
-            <div className="flex items-center gap-2 text-blue-600 bg-blue-50 dark:bg-blue-950/20 p-3 rounded-lg border border-blue-200 dark:border-blue-800">
-              <PauseCircle className="h-5 w-5" />
-              <span className="text-sm font-medium">
-                {triggerLabel(artifactInterrupt.trigger)} in progress — review in the side panel
-              </span>
-            </div>
+            <InlineArtifactActions
+              interrupt={artifactInterrupt}
+              onSubmit={onSubmitArtifactDecision}
+            />
           )}
 
           <div ref={messagesEndRef} />

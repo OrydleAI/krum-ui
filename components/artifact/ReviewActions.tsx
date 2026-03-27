@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
-import { triggerLabel, findOptionLabel } from "@/lib/utils/artifact-utils"
+import { triggerLabel, findOptionLabel, deriveActions } from "@/lib/utils/artifact-utils"
 import type { MCQClarificationInterrupt } from "@/lib/types/agent-state"
 import type { ArtifactDecision } from "@/lib/stores/artifact-panel-store"
 
@@ -42,13 +42,15 @@ export function ReviewActions({
   const [comment, setComment] = useState("")
   const [showValidation, setShowValidation] = useState(false)
 
-  const labels = useMemo(() => ({
-    approve: findOptionLabel("approve", interrupt.questions),
-    request_changes: findOptionLabel("request_changes", interrupt.questions),
-    reject: findOptionLabel("reject", interrupt.questions),
-  }), [interrupt])
+  const actions = deriveActions(interrupt)
 
-  const placeholder = interrupt.message || `${triggerLabel(interrupt.trigger).toLowerCase()} comment...`
+  const labels = useMemo(() =>
+    Object.fromEntries(actions.map(d => [d, findOptionLabel(d, interrupt.questions)])) as Record<ArtifactDecision, string>,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [interrupt],
+  )
+
+  const placeholder = interrupt.message?.trim() || `${triggerLabel(interrupt.trigger).toLowerCase()} comment...`
   const validationMessage = `A comment is required when requesting changes to a ${triggerLabel(interrupt.trigger).toLowerCase()}.`
 
   const needsComment = decision === "request_changes"
@@ -73,7 +75,7 @@ export function ReviewActions({
     <div className="flex flex-col gap-3 p-3 border-t border-border bg-card/60">
       {/* Action buttons */}
       <div className="flex items-center gap-2">
-        {(Object.keys(DECISION_VARIANTS) as ArtifactDecision[]).map((d) => (
+        {actions.map((d) => (
           <Button
             key={d}
             size="sm"

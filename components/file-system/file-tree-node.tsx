@@ -9,6 +9,7 @@
 import { useState, memo } from 'react';
 import { FileNode } from '@/lib/types/sandbox';
 import { useFileSystemStore } from '@/lib/stores/file-system-store';
+import { useArtifactPanelStore } from '@/lib/stores/artifact-panel-store';
 import { isHeavyDirectory } from '@/lib/constants/file-tree';
 import { prefetchSubfolders, prefetchFileContents } from '@/lib/utils/file-tree-prefetch';
 import { 
@@ -55,7 +56,12 @@ export const FileTreeNode = memo(function FileTreeNode({
     markFolderAsEmpty,
   } = useFileSystemStore();
 
+  // Amber indicator: file is under review
+  const autoOpenedFilePath = useArtifactPanelStore((s) => s.autoOpenedFilePath);
+  const reviewIsOpen = useArtifactPanelStore((s) => s.isOpen);
+
   const isFolder = node.type === 'folder';
+  const isUnderReview = !isFolder && reviewIsOpen && autoOpenedFilePath === node.path;
   const hasChildren = isFolder && node.children && node.children.length > 0;
   const isCurrentlySelected = selectedFilePath === node.path || isSelected;
   const isExpanded = expandedFolders.has(node.path);
@@ -215,6 +221,11 @@ export const FileTreeNode = memo(function FileTreeNode({
         <span className="truncate flex-1" title={node.name}>
           {node.name}
         </span>
+
+        {/* Amber review indicator */}
+        {isUnderReview && (
+          <span className="text-amber-500 text-[10px] shrink-0 ml-1" title="Under review">◆</span>
+        )}
       </div>
 
       {/* Children — always show border-l (including topmost folder); fixed ml, not depth-based */}

@@ -1,27 +1,23 @@
 "use client"
 
-import React, { useCallback, useMemo, useState } from "react"
+import React, { useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
-import { useArtifactPanelStore, type ArtifactDecision } from "@/lib/stores/artifact-panel-store"
+import { useArtifactPanelStore } from "@/lib/stores/artifact-panel-store"
 import { ArtifactPanelHeader } from "./ArtifactPanelHeader"
 import { DiffViewer } from "./DiffViewer"
-import { ReviewActions } from "./ReviewActions"
 import {
   triggerLabel,
-  findOptionId,
   getActiveFileData,
   parseDiffStats,
   TRIGGER_RISK,
   type RiskLevel,
 } from "@/lib/utils/artifact-utils"
-import type { MCQAnswer, MCQClarificationInterrupt, MCQQuestion } from "@/lib/types/agent-state"
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
 interface ArtifactPanelProps {
-  onSubmitReview: (answers: MCQAnswer[], checkpointId: string) => Promise<void> | void
   className?: string
 }
 
@@ -36,34 +32,14 @@ function riskVariant(level: string): "destructive" | "outline" | "secondary" | "
   }
 }
 
-function buildAnswers(
-  questions: MCQQuestion[],
-  decision: ArtifactDecision,
-  comment: string,
-): MCQAnswer[] {
-  if (questions.length > 0) {
-    return questions.map((q, i) => ({
-      field: q.field,
-      selected: i === 0 ? [findOptionId(decision, questions) ?? decision] : [],
-      customValue: i === 0 ? comment : "",
-    }))
-  }
-  return [{ field: "decision", selected: [decision], customValue: comment }]
-}
-
 /* ── Component ──────────────────────────────────────────────────── */
 
-export function ArtifactPanel({ onSubmitReview, className }: ArtifactPanelProps) {
-  const {
-    isOpen,
-    interrupt,
-    checkpointId,
-    activeFileIndex,
-    setActiveFileIndex,
-    closePanel,
-  } = useArtifactPanelStore()
-
-  const [isSubmitting, setIsSubmitting] = useState(false)
+export function ArtifactPanel({ className }: ArtifactPanelProps) {
+  const isOpen = useArtifactPanelStore(s => s.isOpen)
+  const interrupt = useArtifactPanelStore(s => s.interrupt)
+  const activeFileIndex = useArtifactPanelStore(s => s.activeFileIndex)
+  const setActiveFileIndex = useArtifactPanelStore(s => s.setActiveFileIndex)
+  const closePanel = useArtifactPanelStore(s => s.closePanel)
 
   const { path: activeFilePath, diff: activeDiff, content: activeContent, files } = useMemo(
     () => interrupt ? getActiveFileData(interrupt, activeFileIndex) : { path: "", diff: "", content: "", files: [] as string[] },
@@ -71,22 +47,6 @@ export function ArtifactPanel({ onSubmitReview, className }: ArtifactPanelProps)
   )
 
   const diffStats = useMemo(() => parseDiffStats(activeDiff), [activeDiff])
-
-  const handleSubmit = useCallback(
-    async (decision: ArtifactDecision, comment: string) => {
-      if (!interrupt || !checkpointId) return
-      setIsSubmitting(true)
-
-      const answers = buildAnswers(interrupt.questions, decision, comment)
-
-      try {
-        await onSubmitReview(answers, checkpointId)
-      } finally {
-        setIsSubmitting(false)
-      }
-    },
-    [interrupt, checkpointId, onSubmitReview],
-  )
 
   const risk = interrupt ? TRIGGER_RISK[interrupt.trigger] : null
 
@@ -132,7 +92,7 @@ export function ArtifactPanel({ onSubmitReview, className }: ArtifactPanelProps)
             )}
           </div>
 
-          {/* Diff content */}
+          {/* Content */}
           <div className="flex-1 min-h-0 overflow-hidden p-2">
             {activeFilePath ? (
               <DiffViewer
@@ -142,18 +102,17 @@ export function ArtifactPanel({ onSubmitReview, className }: ArtifactPanelProps)
                 className="h-full"
               />
             ) : (
-              <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
-                {interrupt.message || triggerLabel(interrupt.trigger)}
+              <div className="flex flex-col items-center justify-center h-full gap-3 text-sm text-muted-foreground px-6 text-center">
+                {interrupt.context?.summary && (
+                  <p className="text-foreground font-medium">{interrupt.context.summary}</p>
+                )}
+                <p>{interrupt.message || triggerLabel(interrupt.trigger)}</p>
+                {files.length === 0 && (
+                  <p className="text-xs">{`No files attached to this ${triggerLabel(interrupt.trigger).toLowerCase()}.`}</p>
+                )}
               </div>
             )}
           </div>
-
-          {/* Review actions */}
-          <ReviewActions
-            interrupt={interrupt}
-            onSubmit={handleSubmit}
-            isSubmitting={isSubmitting}
-          />
         </motion.div>
       )}
     </AnimatePresence>

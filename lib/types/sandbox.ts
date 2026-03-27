@@ -2,6 +2,8 @@
  * Sandbox-related TypeScript types
  */
 
+export type FileType = 'temporary' | 'persistent';
+
 export interface SandboxMetadata {
   id: number;
   project_id: number;
@@ -29,6 +31,7 @@ export interface FileNode {
   modified?: Date;
   children?: FileNode[];
   isExpanded?: boolean;
+  fileType?: FileType;
 }
 
 export interface FileContent {

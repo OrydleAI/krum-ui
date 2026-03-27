@@ -5,7 +5,7 @@ import { X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { AGENT_STYLES, type AgentName } from "@/components/hitl/hitl-tokens"
-import { triggerLabel, defaultAgentName } from "@/lib/utils/artifact-utils"
+import { triggerLabel, defaultAgentName, getActiveFileData } from "@/lib/utils/artifact-utils"
 import type { MCQClarificationInterrupt } from "@/lib/types/agent-state"
 
 /* ── Types ──────────────────────────────────────────────────────── */
@@ -42,7 +42,7 @@ export function ArtifactPanelHeader({
 }: ArtifactPanelHeaderProps) {
   const agent = agentFromContext(interrupt)
   const style = AGENT_STYLES[agent]
-  const files = interrupt.context?.files ?? []
+  const { files } = getActiveFileData(interrupt, activeFileIndex)
 
   return (
     <div className="flex flex-col gap-0 border-b border-border bg-card/80">
