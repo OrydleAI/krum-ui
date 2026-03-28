@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import type { AgentType } from "@/lib/types/agent-state"
 
 // Re-export for backward compatibility
-export type AgentStatus = "idle" | "thinking" | "working" | "completed" | "waiting_approval" | "error"
+export type AgentStatus = "idle" | "thinking" | "working" | "completed" | "waiting_approval" | "waiting_preflight" | "waiting_plan" | "error"
 export type AgentName = AgentType
 
 interface CurrentAgentIndicatorProps {
@@ -89,6 +89,14 @@ const statusConfig: Record<AgentStatus, {
   },
   waiting_approval: {
     label: "Awaiting Approval",
+    color: "text-orange-500"
+  },
+  waiting_preflight: {
+    label: "Awaiting Preflight",
+    color: "text-orange-500"
+  },
+  waiting_plan: {
+    label: "Awaiting Plan Approval",
     color: "text-orange-500"
   },
   error: {
