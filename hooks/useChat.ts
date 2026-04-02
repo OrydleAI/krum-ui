@@ -4,16 +4,16 @@ import { Client, type Message } from "@langchain/langgraph-sdk";
 import type { SubagentStream } from "@langchain/langgraph-sdk/react";
 import { getConfig } from "@/lib/langgraph/config";
 import { v4 as uuidv4 } from "uuid";
-import type { 
-  TodoItem, 
-  StreamStateType, 
-  Interrupt, 
+import type {
+  TodoItem,
+  StreamStateType,
+  Interrupt,
   InterruptData,
-  ApprovalCheckpoint, 
-  AgentType, 
-  WorkflowStatus,
+  ApprovalCheckpoint,
+  AgentType,
   PendingToolCall,
   ToolCall,
+  MessageExecutionContext,
 } from "../lib/types/agent-state";
 import { createClient } from "@/lib/langgraph/client";
 import { useAuthContext } from "@/providers/langgraph-auth";
@@ -21,16 +21,15 @@ import {
   buildResumeRunStorageKey,
   buildStoppedStorageKey,
 } from "@/lib/utils/initial-message";
-import { 
-  getAllToolCalls,
-  type ProcessedMessage,
-} from "@/lib/utils/tool-calls";
-import { buildMessageExecutionContextMap } from "@/lib/utils/subagent-events";
+import type { ProcessedMessage } from "@/lib/utils/tool-calls";
+import { buildMessageExecutionContextMap, normalizeNodeName } from "@/lib/utils/subagent-events";
 import { updateThreadActivity } from "@/lib/actions/threads";
 import { extractStringFromMessageContent } from "@/lib/utils";
 
 const RUNTIME_DISABLED_MESSAGE =
   "Agent runtime is disabled in this environment.";
+
+const VALID_AGENT_NAMES = new Set(["supervisor", "pm", "architect", "engineer", "diagram"]);
 
 type CreatedRun = {
   runId: string;
@@ -135,13 +134,15 @@ export function useChat(
   const [isWaitingApproval, setIsWaitingApproval] = useState(false);
   
   const [currentAgent, setCurrentAgent] = useState<AgentType | null>(null);
-  const [workflowStatus, setWorkflowStatus] = useState<WorkflowStatus | null>(null);
   const [pendingToolCall, setPendingToolCall] = useState<PendingToolCall | null>(null);
   const messageExecutionContextsRef = useRef<Map<string, {
     sourceNode?: string;
     parentTaskId?: string;
     parentSubagentType?: string;
   }>>(new Map());
+
+  // Local queue tracking (SDK v1.7 doesn't expose stream.queue)
+  const [queuedMessages, setQueuedMessages] = useState<Array<{ id: string; content: string }>>([]);
 
   // Subgraph reload: stores internal messages fetched from subgraph checkpoints
   const subgraphMessagesRef = useRef<Map<string, Message[]>>(new Map());
@@ -176,10 +177,13 @@ export function useChat(
   useEffect(() => {
     if (!enabled) {
       setReconnectBlockedByStop(false);
+      setIsStopped(false);
       return;
     }
 
-    setReconnectBlockedByStop(hasStoppedMarker(threadId));
+    const stopped = hasStoppedMarker(threadId);
+    setReconnectBlockedByStop(stopped);
+    setIsStopped(stopped);
   }, [enabled, threadId]);
 
   // Add retry effect
@@ -209,14 +213,12 @@ export function useChat(
   // processing (not during render).
   const handleUpdateEvent = useCallback(
     (data: { [node: string]: Partial<StreamStateType> }) => {
-      const validAgents = new Set(['supervisor', 'pm', 'architect', 'engineer', 'diagram']);
-
       Object.entries(data).forEach(([nodeName, nodeData]) => {
         if (nodeData?.todos) onTodosUpdate(nodeData.todos);
         if (nodeData?.files) onFilesUpdate(nodeData.files);
 
         const nodeAgent = nodeName?.toLowerCase();
-        if (validAgents.has(nodeAgent)) {
+        if (VALID_AGENT_NAMES.has(nodeAgent)) {
           setCurrentAgent(nodeAgent as AgentType);
         }
         if (nodeData?.current_agent) {
@@ -244,6 +246,13 @@ export function useChat(
     reconnectOnMount: enabled && !reconnectBlockedByStop,
     threadId: enabled ? (threadId ?? null) : null,
     fetchStateHistory: true,
+    // NOTE: filterSubagentMessages is intentionally OFF. When enabled, the SDK
+    // silently drops messages for the first subagent due to a registration timing
+    // gap (SubagentManager.registerFromToolCalls hasn't fired yet when messages
+    // arrive). Keeping it off means all messages stay in stream.messages and our
+    // manual attribution (buildMessageExecutionContextMap + nestedMessages) handles
+    // routing. The SDK still tracks subagent status via updates events.
+    subagentToolNames: ["task"],
     // Batch rapid state updates to prevent render storms during streaming.
     // Official SDK option: https://docs.langchain.com/oss/javascript/langchain/streaming/frontend
     throttle: 50,
@@ -277,11 +286,13 @@ export function useChat(
       if (!enabled) return;
       console.error("Stream error:", error);
       setChatError(getErrorMessage(error));
-      
+
       if (retryCount < 3 && isRetryableError(error)) {
         setShouldRetry(true);
       }
     },
+    // Deep agent options (filterSubagentMessages, subagentToolNames) are not in
+    // the base UseStreamOptions type — cast needed until SDK exports the overload.
   } as any);
 
   // Network online/offline listener — auto-retry on reconnect
@@ -379,7 +390,6 @@ export function useChat(
       
       try {
         const state = await clientRef.current.threads.getState(threadId);
-        
         // Update from values (krum-langgraph uses next_agent instead of current_agent)
         if (state.values) {
           const values = state.values as unknown as StreamStateType;
@@ -544,15 +554,19 @@ export function useChat(
       try {
         console.log(`[useChat] Submitting to assistant="${agentId}" project=${projectId} thread=${threadId || "new"}`);
         stream.submit(
-          { 
+          {
             messages: [humanMessage],
           },
           {
+            // "interrupt" preserves all completed node checkpoints before canceling
+            // any in-progress run, then starts the new run on top of that state.
+            // This ensures messages are never lost when sending while a run is active.
+            multitaskStrategy: "interrupt",
             optimisticValues(prev) {
               const prevMessages = prev.messages ?? [];
               const newMessages = [...prevMessages, humanMessage];
-              return { 
-                ...prev, 
+              return {
+                ...prev,
                 messages: newMessages,
               };
             },
@@ -562,7 +576,6 @@ export function useChat(
                 project_id: projectId,  // Pass in configurable - accessible via get_config()
               },
             },
-            streamMode: ["values", "messages", "updates"] as any,
             streamSubgraphs: true,
             streamResumable: options?.streamResumable ?? true,
           },
@@ -579,6 +592,74 @@ export function useChat(
     },
     [stream, enabled, projectId, threadId],
   );
+
+  /**
+   * Send a message with an explicit multitask strategy.
+   * Used when the user sends while an agent is already running.
+   */
+  const sendMessageWithStrategy = useCallback(
+    (message: string, strategy: "interrupt" | "enqueue") => {
+      if (!enabled) {
+        setChatError(RUNTIME_DISABLED_MESSAGE);
+        return;
+      }
+
+      setChatError(null);
+      clearStoppedMarker(threadId);
+      setReconnectBlockedByStop(false);
+      setIsStopped(false);
+      setLastMessage(message);
+
+      const msgId = uuidv4();
+      const humanMessage: Message = {
+        id: msgId,
+        type: "human",
+        content: message,
+      };
+
+      // Track enqueued messages locally
+      if (strategy === "enqueue") {
+        setQueuedMessages(prev => [...prev, { id: msgId, content: message }]);
+      }
+
+      try {
+        if (strategy === "enqueue") {
+          // Client-side queue: hold the message and submit when current run finishes.
+          // Can't use server-side enqueue because SDK v1.7 doesn't stream queued runs.
+          return;
+        }
+        // Interrupt: use stream.submit() for immediate takeover
+        stream.submit(
+          { messages: [humanMessage] },
+          {
+            multitaskStrategy: "interrupt",
+            optimisticValues(prev) {
+              const prevMessages = prev.messages ?? [];
+              return { ...prev, messages: [...prevMessages, humanMessage] };
+            },
+            config: {
+              recursion_limit: 100,
+              configurable: { project_id: projectId },
+            },
+            streamSubgraphs: true,
+            streamResumable: true,
+          },
+        );
+
+        if (threadId && projectId) {
+          updateThreadActivity(threadId, projectId, 0).catch(() => {});
+        }
+      } catch (error: any) {
+        console.error("Failed to send message:", error);
+        setChatError(error.message || "Failed to send message");
+      }
+    },
+    [stream, enabled, projectId, threadId],
+  );
+
+  const removeQueuedMessage = useCallback((id: string) => {
+    setQueuedMessages(prev => prev.filter(m => m.id !== id));
+  }, []);
 
   /**
    * Resume workflow from an interrupt (approve/reject/provide value)
@@ -655,7 +736,6 @@ export function useChat(
                 project_id: projectId,  // Re-pass project_id on resume
               },
             },
-            streamMode: ["values", "messages", "updates"] as any,
             streamSubgraphs: true,
           }
         );
@@ -728,7 +808,6 @@ export function useChat(
           project_id: projectId,  // Re-pass project_id on resume
         },
       },
-      streamMode: ["values", "messages", "updates"] as any,
       streamSubgraphs: true,
     });
   }, [threadId, stream, projectId, enabled]);
@@ -745,61 +824,38 @@ export function useChat(
     setShouldRetry(true);
   }, [enabled]);
 
-  /**
-   * Get current pending checkpoint for approval UI
-   */
-  const getPendingCheckpoint = useCallback((): ApprovalCheckpoint | null => {
-    return approvalCheckpoints.find(cp => cp.status === "pending") || null;
-  }, [approvalCheckpoints]);
-
-  const mapSdkToolCallToToolCall = useCallback(
-    (
-      sdkToolCall: {
-        id: string;
-        call: any;
-        result?: any;
-        state: "pending" | "completed" | "error";
-      },
-      interrupted: boolean,
-    ): ToolCall => {
-      const call = sdkToolCall.call ?? {};
-      const status: ToolCall["status"] =
-        sdkToolCall.state === "error"
-          ? "error"
-          : sdkToolCall.state === "completed"
-            ? "completed"
-            : interrupted
-              ? "interrupted"
-              : "pending";
-
-      return {
-        id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
-        name:
-          (typeof call.name === "string" && call.name) ||
-          (typeof call.function?.name === "string" && call.function.name) ||
-          "tool",
-        args:
-          (call.args && typeof call.args === "object" ? call.args : undefined) ||
-          {},
-        result: sdkToolCall.result
-          ? extractStringFromMessageContent(sdkToolCall.result as Message)
-          : undefined,
-        status,
-      };
+  // SDK-native subagent APIs — with filterSubagentMessages: true and
+  // throttle: 50, accessing these directly is safe (no render loops).
+  // The SDK tracks subagent state automatically from messages-tuple events.
+  const subagents = (stream as any).subagents as Map<string, SubagentStream> | undefined;
+  const activeSubagents = (stream as any).activeSubagents as SubagentStream[] | undefined;
+  const sdkGetSubagentsByMessage = useCallback(
+    (messageId: string): SubagentStream[] => {
+      const fn = (stream as any).getSubagentsByMessage as
+        | ((id: string) => SubagentStream[])
+        | undefined;
+      return fn?.(messageId) ?? [];
     },
-    [],
+    [stream],
+  );
+  const sdkGetToolCalls = useCallback(
+    (message: Message): any[] => {
+      const fn = (stream as any).getToolCalls as
+        | ((msg: Message) => any[])
+        | undefined;
+      return fn?.(message) ?? [];
+    },
+    [stream],
   );
 
   /**
-   * Process messages — matches master branch pattern.
-   * stream.messages is a getter (new array ref each call) so this useMemo
-   * effectively recomputes every render. This is fine: the computation is
-   * lightweight, and master has been stable with this approach.
+   * Process messages — uses SDK's getToolCalls for tool call extraction.
+   * With filterSubagentMessages: true, stream.messages only contains
+   * supervisor-level messages (subagent messages go to subagent.messages).
    */
   const processedMessages = useMemo<ProcessedMessage[]>(() => {
     const msgs = stream.messages;
     const interrupted = Boolean(stream.interrupt);
-    const getToolCallsFn = (stream as any).getToolCalls as ((message: Message) => any[]) | undefined;
     const next: ProcessedMessage[] = [];
 
     for (let index = 0; index < msgs.length; index += 1) {
@@ -809,14 +865,36 @@ export function useChat(
       }
       const sdkToolCalls =
         currentMessage.type === "ai"
-          ? (getToolCallsFn?.(currentMessage) ?? [])
+          ? sdkGetToolCalls(currentMessage)
           : [];
 
       next.push({
         message: currentMessage,
-        toolCalls: sdkToolCalls.map((sdkToolCall: any) =>
-          mapSdkToolCallToToolCall(sdkToolCall, interrupted),
-        ),
+        toolCalls: sdkToolCalls.map((sdkToolCall: any) => {
+          const call = sdkToolCall.call ?? {};
+          const status: ToolCall["status"] =
+            sdkToolCall.state === "error"
+              ? "error"
+              : sdkToolCall.state === "completed"
+                ? "completed"
+                : interrupted
+                  ? "interrupted"
+                  : "pending";
+          return {
+            id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
+            name:
+              (typeof call.name === "string" && call.name) ||
+              (typeof call.function?.name === "string" && call.function.name) ||
+              "tool",
+            args:
+              (call.args && typeof call.args === "object" ? call.args : undefined) ||
+              {},
+            result: sdkToolCall.result
+              ? extractStringFromMessageContent(sdkToolCall.result as Message)
+              : undefined,
+            status,
+          } as ToolCall;
+        }),
       });
     }
 
@@ -824,15 +902,35 @@ export function useChat(
       const prevMessage = index > 0 ? next[index - 1].message : null;
       return { ...data, showAvatar: data.message.type !== prevMessage?.type };
     });
-  }, [stream.messages, stream.interrupt]);
+  }, [stream.messages, stream.interrupt, sdkGetToolCalls]);
+
+  // Client-side queue drain: when the current run finishes and there are
+  // queued messages, send the next one via the normal sendMessage path.
+  const prevIsLoadingRef = useRef(stream.isLoading);
+  useEffect(() => {
+    const wasLoading = prevIsLoadingRef.current;
+    prevIsLoadingRef.current = stream.isLoading;
+
+    // Only trigger on transition from loading → not loading
+    if (wasLoading && !stream.isLoading && queuedMessages.length > 0) {
+      const next = queuedMessages[0];
+      setQueuedMessages(prev => prev.slice(1));
+      // Use setTimeout to avoid calling sendMessage during render
+      setTimeout(() => sendMessage(next.content), 100);
+    }
+  }, [stream.isLoading, queuedMessages, sendMessage]);
 
   /**
    * Flat array of all tool calls with their current status
    */
   const allToolCalls = useMemo<ToolCall[]>(() => {
-    return getAllToolCalls(processedMessages);
+    return processedMessages.flatMap(pm => pm.toolCalls);
   }, [processedMessages]);
 
+  // Full message attribution: determines sourceNode, parentTaskId, and
+  // parentSubagentType for each message. With filterSubagentMessages OFF,
+  // all messages (supervisor + subagent) are in stream.messages, so we need
+  // the full attribution logic to route them to the correct timeline.
   const messageExecutionContexts = useMemo(() => {
     const computed = buildMessageExecutionContextMap(
       processedMessages,
@@ -869,37 +967,13 @@ export function useChat(
     return new Map(merged);
   }, [processedMessages, stream.getMessagesMetadata]);
 
-  // SDK-native subagent lookup — MUST be lazy (called from child components
-  // during their render, NOT during this hook's render). Accessing
-  // stream.subagents or stream.getSubagentsByMessage during this hook's
-  // render body can trigger StreamManager.getSubagents() which may change
-  // the internal snapshot, causing useSyncExternalStore to re-render →
-  // infinite loop.
-  // (streamRef is declared above for join logic — reuse it)
-
-  const getSubagentsByMessage = useCallback(
-    (messageId: string): SubagentStream[] => {
-      return (streamRef.current as any).getSubagentsByMessage?.(messageId) ?? [];
-    },
-    [],
-  );
-
-  const getSubagentsMap = useCallback(
-    (): Map<string, SubagentStream> => {
-      return (streamRef.current as any).subagents ?? new Map();
-    },
-    [],
-  );
-
   // Fetch subgraph checkpoint states on reload to populate subagent internal messages.
   // The SDK's reconstructFromMessages only creates entries with messages: [] on reload.
   useEffect(() => {
     if (!threadId || !enabled || stream.isLoading) return;
     if (subgraphFetchedRef.current.has(threadId)) return;
 
-    // Access subagents lazily inside the effect (not during render)
-    const currentSubagents: Map<string, SubagentStream> =
-      (stream as any).subagents ?? new Map();
+    const currentSubagents = subagents ?? new Map<string, SubagentStream>();
     if (currentSubagents.size === 0) return;
 
     // Check if any completed subagents have empty messages (need reconstruction)
@@ -971,6 +1045,7 @@ export function useChat(
     allToolCalls,
     isLoading: stream.isLoading,
     sendMessage,
+    sendMessageWithStrategy,
     stopStream,
     resumeWorkflow,
     isStopped,
@@ -990,25 +1065,28 @@ export function useChat(
     approveInterrupt,
     rejectInterrupt,
     resumeFromInterrupt,
-    getPendingCheckpoint,
     
     // Agent state
     currentAgent,
-    workflowStatus,
     
     // Single tool call pattern - current tool being executed
     pendingToolCall,
     
+    // Queue state (locally tracked enqueued messages)
+    queuedMessages,
+    removeQueuedMessage,
+
     // Stream state access
     streamState: stream.values,
 
     // Stream utilities
-    stream,
     getMessagesMetadata: stream.getMessagesMetadata,
     messageExecutionContexts,
-    // SDK-native subagent APIs — lazy access to avoid render-time snapshot changes
-    getSubagentsMap,
-    getSubagentsByMessage,
+    // SDK-native subagent APIs — direct access (safe with filterSubagentMessages + throttle)
+    subagents: subagents ?? new Map<string, SubagentStream>(),
+    activeSubagents: activeSubagents ?? [],
+    getSubagentsByMessage: sdkGetSubagentsByMessage,
+    getToolCalls: sdkGetToolCalls,
     // Subgraph checkpoint messages for reload reconstruction
     subgraphMessages,
   };

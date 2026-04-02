@@ -1,19 +1,18 @@
 "use client"
 
-import React, { useRef, useEffect, useMemo, useCallback } from "react"
-import { useVirtualizer } from "@tanstack/react-virtual"
-import { Plus, AlertTriangle, PauseCircle } from "lucide-react"
+import React, { useRef, useEffect, useMemo, useImperativeHandle } from "react"
+import { useStickToBottom } from "use-stick-to-bottom"
+import { Plus, AlertTriangle, PauseCircle, ArrowDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { ChatMessage } from "./chat-messages"
 import { TodoPanel } from "./todo-panel"
-import { CurrentAgentIndicator } from "./current-agent-indicator"
+
 import { ApprovalCheckpointCard } from "./approval-checkpoint"
 import { ChatInlineError, ChatInitialDispatchError } from "./ChatErrorBanner"
 import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext } from "@/lib/types/agent-state"
 import type { ProcessedMessage } from "@/lib/utils/tool-calls"
-import { isTaskToolCall, normalizeNodeName } from "@/lib/utils/subagent-events"
-import type { AgentName, AgentStatus } from "@/hooks/use-agent-state"
-import type { AgentType } from "@/lib/types/agent-state"
+import { isTaskToolCall, getSubagentTypeFromTaskCall, normalizeNodeName } from "@/lib/utils/subagent-events"
 import type { Message } from "@langchain/langgraph-sdk"
 import type { SubagentStream } from "@langchain/langgraph-sdk/react"
 
@@ -39,6 +38,12 @@ interface MessageForRender {
   nestedMessages: NestedMessage[]
 }
 
+/* ── Imperative handle exposed via ref ────────────────────────── */
+
+export interface ChatMessageAreaHandle {
+  scrollToBottom: () => void
+}
+
 /* ── Props ──────────────────────────────────────────────────────── */
 
 interface ChatMessageAreaProps {
@@ -48,7 +53,7 @@ interface ChatMessageAreaProps {
   messageExecutionContexts: Map<string, MessageExecutionContext>
   getMessagesMetadata?: (message: Message, index?: number) => { streamMetadata?: Record<string, unknown> } | undefined
   getSubagentsByMessage?: (messageId: string) => SubagentStream[]
-  getSubagentsMap?: () => Map<string, SubagentStream>
+  subagentsMap?: Map<string, SubagentStream>
   /** Subgraph checkpoint messages for reload reconstruction (keyed by tool call ID) */
   subgraphMessages?: Map<string, Message[]>
   todos: TodoItem[]
@@ -59,11 +64,6 @@ interface ChatMessageAreaProps {
 
   // Agent state
   chatCurrentAgent: string | null
-  agentCurrentAgent: AgentName | null
-  agentStatus: AgentStatus
-  statusMessage: string | null
-  pendingToolCall: { tool_name: string; file_path: string | null; status: string } | null
-  agentRuntimeEnabled: boolean
   isRuntimeDisabled: boolean
 
   // Stream / loading
@@ -191,23 +191,18 @@ const agentLabels: Record<string, string> = {
 
 /* ── Component ─────────────────────────────────────────────────── */
 
-export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMessageArea({
+export const ChatMessageArea = React.memo(React.forwardRef<ChatMessageAreaHandle, ChatMessageAreaProps>(function ChatMessageArea({
   processedMessages,
   messages,
   messageExecutionContexts,
   getMessagesMetadata,
   getSubagentsByMessage,
-  getSubagentsMap,
+  subagentsMap,
   subgraphMessages,
   todos,
   threadId,
   isLoadingThreadState,
   chatCurrentAgent,
-  agentCurrentAgent,
-  agentStatus,
-  statusMessage,
-  pendingToolCall,
-  agentRuntimeEnabled,
   isRuntimeDisabled,
   isLoading,
   isRetrying,
@@ -229,12 +224,15 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   onRetryInitialDispatch,
   isCreatingThread,
   currentProjectName,
-}) {
-  /* ── Refs for auto-scroll ─────────────────────────────────────── */
-  const messagesEndRef = useRef<HTMLDivElement>(null)
-  const messagesScrollRef = useRef<HTMLDivElement>(null)
-  const shouldAutoScrollRef = useRef(true)
-  const initialThreadScrollDoneRef = useRef<string | null>(null)
+}, ref) {
+  /* ── Stick-to-bottom (replaces manual scroll logic) ──────────── */
+  const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
+    resize: "smooth",
+    initial: "smooth",
+  })
+
+  useImperativeHandle(ref, () => ({ scrollToBottom: () => scrollToBottom() }), [scrollToBottom])
+
   const taskHistoryRef = useRef<Map<string, NestedMessage[]>>(new Map())
 
   const currentAgentLabel = chatCurrentAgent ? agentLabels[chatCurrentAgent] : null
@@ -243,68 +241,11 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
   const getMessagesMetadataRef = useRef(getMessagesMetadata)
   getMessagesMetadataRef.current = getMessagesMetadata
 
-  /* ── Scroll helpers ───────────────────────────────────────────── */
-
-  const scrollMessagesToBottom = useCallback(() => {
-    const scrollNode = messagesScrollRef.current
-    const endNode = messagesEndRef.current
-    if (!scrollNode) return
-    scrollNode.scrollTop = scrollNode.scrollHeight
-    if (endNode) endNode.scrollIntoView({ behavior: "auto", block: "end" })
-  }, [])
-
-  const handleMessagesScroll = useCallback(() => {
-    const node = messagesScrollRef.current
-    if (!node || !threadId) return
-    if (initialThreadScrollDoneRef.current !== threadId) return
-    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight
-    shouldAutoScrollRef.current = distanceFromBottom < 120
-  }, [threadId])
-
   /* ── Reset on thread change ───────────────────────────────────── */
 
   useEffect(() => {
     taskHistoryRef.current.clear()
-    shouldAutoScrollRef.current = true
-    initialThreadScrollDoneRef.current = null
   }, [threadId])
-
-  /* ── Initial scroll when thread loads ─────────────────────────── */
-
-  useEffect(() => {
-    if (!threadId) return
-    if (processedMessages.length === 0 && !isLoadingThreadState) return
-    if (initialThreadScrollDoneRef.current === threadId) return
-    shouldAutoScrollRef.current = true
-    let attempts = 0
-    let intervalId: number | null = null
-    const tick = () => {
-      scrollMessagesToBottom()
-      attempts += 1
-      const scrollNode = messagesScrollRef.current
-      const atBottom = scrollNode
-        ? scrollNode.scrollHeight - scrollNode.scrollTop - scrollNode.clientHeight <= 8
-        : false
-      if ((atBottom && attempts >= 3) || attempts >= 40) {
-        scrollMessagesToBottom()
-        initialThreadScrollDoneRef.current = threadId
-        if (intervalId != null) window.clearInterval(intervalId)
-      }
-    }
-    requestAnimationFrame(tick)
-    intervalId = window.setInterval(tick, 80)
-    return () => { if (intervalId != null) window.clearInterval(intervalId) }
-  }, [threadId, processedMessages.length, scrollMessagesToBottom, isLoadingThreadState])
-
-  /* ── Auto-scroll on new messages ──────────────────────────────── */
-
-  useEffect(() => {
-    if (!shouldAutoScrollRef.current || !messagesScrollRef.current) return
-    requestAnimationFrame(() => {
-      if (!shouldAutoScrollRef.current) return
-      scrollMessagesToBottom()
-    })
-  }, [processedMessages, isLoading, scrollMessagesToBottom])
 
   /* ── Build messagesForRender ──────────────────────────────────── */
 
@@ -313,20 +254,6 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
     const renderIndexByTaskId = new Map<string, number>()
     const latestTaskBySubagentType = new Map<string, string>()
     const persistedHistory = new Map(taskHistoryRef.current)
-
-    const getTaskSubagentType = (toolCall: ToolCall): string | undefined => {
-      const args =
-        toolCall.args && typeof toolCall.args === "object"
-          ? (toolCall.args as Record<string, unknown>)
-          : undefined
-      const rawSubagent =
-        (typeof args?.subagent_type === "string" && args.subagent_type) ||
-        (typeof args?.agent === "string" && args.agent) ||
-        (typeof args?.name === "string" && args.name) ||
-        undefined
-      if (!rawSubagent) return undefined
-      return normalizeNodeName(rawSubagent) || rawSubagent.toLowerCase()
-    }
 
     for (let index = 0; index < processedMessages.length; index += 1) {
       const data = processedMessages[index]
@@ -339,7 +266,7 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
         const historyMessages: NestedMessage[] = []
         for (const taskCall of taskCalls) {
           if (!persistedHistory.has(taskCall.id)) persistedHistory.set(taskCall.id, [])
-          const taskSubagentType = getTaskSubagentType(taskCall)
+          const taskSubagentType = getSubagentTypeFromTaskCall(taskCall)
           if (taskSubagentType) latestTaskBySubagentType.set(taskSubagentType, taskCall.id)
           const existingHistory = persistedHistory.get(taskCall.id) || []
           historyMessages.push(...existingHistory)
@@ -369,11 +296,35 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
         normalizeNodeName((data.message as any)?.name as string | undefined) ||
         normalizeNodeName((data.message as any)?.agent as string | undefined)
 
+      // Check if this message is from a subgraph via checkpoint_ns.
+      // Messages from subgraphs should NEVER be treated as supervisor, even if
+      // their inner node name normalizes to "supervisor" (e.g. "assistant" nodes).
+      const checkpointNs =
+        messageMetadata?.streamMetadata?.langgraph_checkpoint_ns ??
+        messageMetadata?.streamMetadata?.checkpoint_ns ??
+        (data.message as any)?.additional_kwargs?.langgraph_checkpoint_ns
+      const isFromSubgraph = typeof checkpointNs === "string" && checkpointNs.includes("tools:")
+
       // Supervisor messages should NEVER be nested inside a subagent dropdown.
       // They render at the top level even if they appear after a subagent completes.
-      const isSupervisorMessage = messageSourceNode === "supervisor" || !messageSourceNode
+      // BUT: messages from subgraphs are never supervisor.
+      const isSupervisorMessage = isFromSubgraph
+        ? false
+        : (messageSourceNode === "supervisor" || !messageSourceNode)
 
       let parentTaskId = executionContext?.parentTaskId
+
+      // Use lc_agent_name from metadata — contains the subagent type (e.g. "pm", "architect")
+      if (!parentTaskId && !isSupervisorMessage) {
+        const agentName = messageMetadata?.streamMetadata?.lc_agent_name
+        if (typeof agentName === "string") {
+          const normalized = normalizeNodeName(agentName)
+          if (normalized && normalized !== "supervisor") {
+            parentTaskId = latestTaskBySubagentType.get(normalized)
+          }
+        }
+      }
+
       if (!parentTaskId && !isSupervisorMessage) {
         if (messageSourceNode) parentTaskId = latestTaskBySubagentType.get(messageSourceNode)
       }
@@ -449,8 +400,13 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
 
     if (!isLoading) {
       const representedToolKeys = new Set<string>()
+      // Collect all tool call IDs from rendered messages (task + non-task)
+      const allRenderedToolCallIds = new Set<string>()
       for (const mfr of rendered) {
-        for (const tc of mfr.toolCalls) representedToolKeys.add(tc.metadata?.tool_call_id || tc.id)
+        for (const tc of mfr.toolCalls) {
+          representedToolKeys.add(tc.metadata?.tool_call_id || tc.id)
+          allRenderedToolCallIds.add(tc.id)
+        }
         for (const nm of mfr.nestedMessages)
           for (const tc of nm.toolCalls) representedToolKeys.add(tc.metadata?.tool_call_id || tc.id)
       }
@@ -464,6 +420,10 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             : undefined
         const syntheticKey = rawToolCallId || `${rawMessage.name || "tool"}:${rawMessage.id || rawIndex}`
         if (representedToolKeys.has(syntheticKey)) continue
+
+        // Skip tool results for supervisor-level tool calls (e.g. write_todo).
+        // These are NOT subagent internal tools — they belong at the supervisor level.
+        if (rawToolCallId && allRenderedToolCallIds.has(rawToolCallId)) continue
 
         let orphanParentTaskId: string | undefined
         const toolNode = normalizeNodeName(
@@ -553,31 +513,6 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
       .map(({ item }) => item)
   }, [messagesForRender])
 
-  /* ── Virtualizer for efficient rendering ──────────────────────── */
-
-  const virtualizer = useVirtualizer({
-    count: orderedMessagesForRender.length,
-    getScrollElement: () => messagesScrollRef.current,
-    estimateSize: () => 120,
-    overscan: 5,
-  })
-
-  /* ── Scroll on state changes ──────────────────────────────────── */
-
-  useEffect(() => {
-    if (!threadId) return
-    if (initialThreadScrollDoneRef.current === threadId) return
-    shouldAutoScrollRef.current = true
-    scrollMessagesToBottom()
-  }, [
-    threadId,
-    orderedMessagesForRender.length,
-    isStopped,
-    isWaitingApproval,
-    Boolean(pendingCheckpoint),
-    scrollMessagesToBottom,
-  ])
-
   /* ── Render ───────────────────────────────────────────────────── */
 
   return (
@@ -591,42 +526,30 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
         </div>
       )}
 
-      {/* Current Agent Indicator */}
-      {agentRuntimeEnabled && (chatCurrentAgent || isLoading) && (
-        <div className="border-b border-border p-3">
-          <CurrentAgentIndicator
-            currentAgent={(chatCurrentAgent as AgentType) || agentCurrentAgent}
-            status={isWaitingApproval ? "waiting_approval" : (isLoading ? "working" : agentStatus)}
-            statusMessage={statusMessage || undefined}
-            workingOnFile={pendingToolCall?.file_path}
-          />
-        </div>
-      )}
-
       {/* Todo Panel */}
       {todos && todos.length > 0 && <TodoPanel todos={todos} />}
 
-      {/* Chat Messages */}
+      {/* Chat Messages — stick-to-bottom scroll container */}
+      <div className="flex-1 relative min-h-0">
       <div
-        ref={messagesScrollRef}
-        onScroll={handleMessagesScroll}
-        className="flex-1 overflow-y-auto p-4 space-y-4"
+        ref={scrollRef}
+        className="h-full overflow-y-auto overflow-x-hidden overscroll-contain"
       >
-        <ChatInlineError
-          chatError={chatError}
-          authError={authError}
-          hasMessages={messages.length > 0}
-          onRetry={onRetry}
-          isRetrying={isRetrying}
-        />
+        <div ref={contentRef} className="p-4 space-y-4 flex flex-col">
+          <ChatInlineError
+            chatError={chatError}
+            authError={authError}
+            hasMessages={messages.length > 0}
+            onRetry={onRetry}
+            isRetrying={isRetrying}
+          />
 
-        <ChatInitialDispatchError
-          visible={hasPendingInitialForThread && initialDispatchStatus === "failed"}
-          error={initialDispatchError}
-          onRetry={onRetryInitialDispatch}
-        />
+          <ChatInitialDispatchError
+            visible={hasPendingInitialForThread && initialDispatchStatus === "failed"}
+            error={initialDispatchError}
+            onRetry={onRetryInitialDispatch}
+          />
 
-        <div className="space-y-4 flex flex-col">
           {showInitialDispatchLoader ? (
             <div className="text-center text-muted-foreground py-12">
               <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -681,83 +604,69 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
             </div>
           ) : (
             <>
-              <div
-                style={{ height: virtualizer.getTotalSize(), position: "relative", width: "100%" }}
-              >
-                {virtualizer.getVirtualItems().map((virtualItem) => {
-                  const data = orderedMessagesForRender[virtualItem.index]
+              {orderedMessagesForRender.map((data) => {
+                const fromMessage = getSubagentsByMessage?.(data.message.id ?? "") ?? []
+
+                if (fromMessage.length > 0) {
                   return (
-                    <div
-                      key={data.messageId}
-                      data-index={virtualItem.index}
-                      ref={virtualizer.measureElement}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        transform: `translateY(${virtualItem.start}px)`,
-                      }}
-                    >
-                      <div className="pb-4">
-                        {(() => {
-                          const fromMessage = getSubagentsByMessage?.(data.message.id ?? "") ?? []
-                          if (fromMessage.length > 0) {
-                            return (
-                              <ChatMessage
-                                message={data.message}
-                                toolCalls={data.toolCalls}
-                                nestedMessages={data.nestedMessages}
-                                sdkSubagents={fromMessage}
-                                messageMetadata={data.messageMetadata}
-                                executionContext={data.executionContext}
-                                showAvatar={data.showAvatar ?? true}
-                                onSelectSubAgent={onSelectSubAgent}
-                                selectedSubAgent={selectedSubAgent}
-                                subgraphMessages={subgraphMessages}
-                              />
-                            )
-                          }
-
-                          const taskIds = data.toolCalls
-                            .filter(isTaskToolCall)
-                            .map((call) => call.id)
-                          const fromMap = taskIds
-                            .map((taskId) => getSubagentsMap?.()?.get(taskId))
-                            .filter((subagent): subagent is SubagentStream => Boolean(subagent))
-
-                          return (
-                            <ChatMessage
-                              message={data.message}
-                              toolCalls={data.toolCalls}
-                              nestedMessages={data.nestedMessages}
-                              sdkSubagents={fromMap}
-                              messageMetadata={data.messageMetadata}
-                              executionContext={data.executionContext}
-                              showAvatar={data.showAvatar ?? true}
-                              onSelectSubAgent={onSelectSubAgent}
-                              selectedSubAgent={selectedSubAgent}
-                              subgraphMessages={subgraphMessages}
-                            />
-                          )
-                        })()}
-                      </div>
+                    <div key={data.messageId} className="pb-0">
+                      <ChatMessage
+                        message={data.message}
+                        toolCalls={data.toolCalls}
+                        nestedMessages={data.nestedMessages}
+                        sdkSubagents={fromMessage}
+                        messageMetadata={data.messageMetadata}
+                        executionContext={data.executionContext}
+                        showAvatar={data.showAvatar ?? true}
+                        onSelectSubAgent={onSelectSubAgent}
+                        selectedSubAgent={selectedSubAgent}
+                        subgraphMessages={subgraphMessages}
+                      />
                     </div>
                   )
-                })}
-              </div>
+                }
 
-              {/* Loading Indicator */}
-              {(isLoading || isRetrying) && !isWaitingApproval && (
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                  <span className="text-sm">
-                    {isRetrying
-                      ? "Reconnecting to LangGraph..."
-                      : `${currentAgentLabel || "Agent"} is thinking...`}
-                  </span>
-                </div>
-              )}
+                const taskIds = data.toolCalls
+                  .filter(isTaskToolCall)
+                  .map((call) => call.id)
+                const fromMap = taskIds
+                  .map((taskId) => subagentsMap?.get(taskId))
+                  .filter((subagent): subagent is SubagentStream => Boolean(subagent))
+
+                return (
+                  <div key={data.messageId} className="pb-0">
+                    <ChatMessage
+                      message={data.message}
+                      toolCalls={data.toolCalls}
+                      nestedMessages={data.nestedMessages}
+                      sdkSubagents={fromMap}
+                      messageMetadata={data.messageMetadata}
+                      executionContext={data.executionContext}
+                      showAvatar={data.showAvatar ?? true}
+                      onSelectSubAgent={onSelectSubAgent}
+                      selectedSubAgent={selectedSubAgent}
+                      subgraphMessages={subgraphMessages}
+                    />
+                  </div>
+                )
+              })}
+
+              {/* Loading Indicator — only before first AI response arrives */}
+              {(() => {
+                if (!(isLoading || isRetrying) || isWaitingApproval) return null
+                const lastMsg = orderedMessagesForRender[orderedMessagesForRender.length - 1]?.message
+                if (lastMsg?.type === "ai") return null
+                return (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
+                    <span className="text-sm">
+                      {isRetrying
+                        ? "Reconnecting to LangGraph..."
+                        : `${currentAgentLabel || "Agent"} is thinking...`}
+                    </span>
+                  </div>
+                )
+              })()}
             </>
           )}
 
@@ -781,10 +690,21 @@ export const ChatMessageArea = React.memo<ChatMessageAreaProps>(function ChatMes
               </span>
             </div>
           )}
-
-          <div ref={messagesEndRef} />
         </div>
+
+      </div>
+
+      {/* Floating scroll-to-bottom arrow — visible only when not stuck to bottom */}
+      {!isAtBottom && (
+        <button
+          onClick={() => scrollToBottom()}
+          className="absolute bottom-4 left-4 z-10 flex items-center justify-center h-8 w-8 rounded-sm bg-muted text-muted-foreground shadow-md border border-border hover:bg-accent hover:text-foreground transition-colors"
+          title="Scroll to bottom"
+        >
+          <ArrowDown className="h-4 w-4" />
+        </button>
+      )}
       </div>
     </div>
   )
-})
+}))
