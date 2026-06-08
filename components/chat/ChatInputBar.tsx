@@ -1,7 +1,7 @@
 "use client"
 
 import React, { FormEvent, useEffect, useState } from "react"
-import { Send, PauseCircle, RotateCcw, ListOrdered, Scissors, X, AlertTriangle } from "lucide-react"
+import { Send, PauseCircle, RotateCcw, ListOrdered, Scissors, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 interface ChatInputBarProps {
@@ -10,13 +10,11 @@ interface ChatInputBarProps {
   isRuntimeDisabled: boolean
   threadId: string | null
   isStopped: boolean
-  lastMessage: string | null
   queuedMessages: Array<{ id: string; content: string }>
   onRemoveQueuedMessage: (id: string) => void
   onInputChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
   onSubmit: (e: FormEvent) => void
   onSendWithStrategy: (message: string, strategy: "interrupt" | "enqueue") => void
-  onResendMessage: (message: string) => void
   onStopStream: () => void
   onResumeWorkflow: () => void
 }
@@ -29,29 +27,23 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
       isRuntimeDisabled,
       threadId,
       isStopped,
-      lastMessage,
       queuedMessages,
       onRemoveQueuedMessage,
       onInputChange,
       onSubmit,
       onSendWithStrategy,
-      onResendMessage,
       onStopStream,
       onResumeWorkflow,
     },
     ref
   ) {
     const [showStrategyPrompt, setShowStrategyPrompt] = useState(false);
-    const [showInterruptWarning, setShowInterruptWarning] = useState(false);
-    const [showStopWarning, setShowStopWarning] = useState(false);
     const [pendingMessage, setPendingMessage] = useState("");
 
-    // Dismiss all prompts when the run ends
+    // Dismiss prompt when the run ends
     useEffect(() => {
       if (!isLoading) {
         setShowStrategyPrompt(false);
-        setShowInterruptWarning(false);
-        setShowStopWarning(false);
         setPendingMessage("");
       }
     }, [isLoading]);
@@ -70,11 +62,6 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
     };
 
     const handleStrategyChoice = (strategy: "interrupt" | "enqueue"): void => {
-      if (strategy === "interrupt") {
-        setShowStrategyPrompt(false);
-        setShowInterruptWarning(true);
-        return;
-      }
       setShowStrategyPrompt(false);
       if (pendingMessage) {
         onSendWithStrategy(pendingMessage, strategy);
@@ -82,23 +69,8 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
       }
     };
 
-    const handleConfirmInterrupt = (): void => {
-      setShowInterruptWarning(false);
-      if (pendingMessage) {
-        onSendWithStrategy(pendingMessage, "interrupt");
-        setPendingMessage("");
-      }
-    };
-
-    const handleConfirmStop = (): void => {
-      setShowStopWarning(false);
-      onStopStream();
-    };
-
     const handleDismiss = (): void => {
       setShowStrategyPrompt(false);
-      setShowInterruptWarning(false);
-      setShowStopWarning(false);
       setPendingMessage("");
     };
 
@@ -110,20 +82,18 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
               <div className="flex items-start gap-2 text-sm text-foreground">
                 <PauseCircle className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-medium">Workflow stopped.</div>
-                  <div className="text-muted-foreground">Send a new message to continue.</div>
+                  <div className="font-medium">Workflow paused.</div>
+                  <div className="text-muted-foreground">Send a new message or resume to continue.</div>
                 </div>
               </div>
-              {lastMessage && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onResendMessage(lastMessage)}
-                >
-                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-                  Resend last message
-                </Button>
-              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onResumeWorkflow}
+              >
+                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                Resume
+              </Button>
             </div>
           </div>
         )}
@@ -150,7 +120,7 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
           </div>
         )}
 
-        {/* Strategy prompt */}
+        {/* Strategy prompt — no warnings, just pick */}
         {showStrategyPrompt && (
           <div className="px-4 py-3 border-b border-border bg-muted/40">
             <div className="text-sm font-medium text-foreground mb-2">
@@ -168,48 +138,6 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
               <Button variant="ghost" size="sm" onClick={handleDismiss}>
                 <X className="h-3.5 w-3.5 mr-1.5" />
                 Cancel
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Interrupt warning */}
-        {showInterruptWarning && (
-          <div className="px-4 py-3 border-b border-border bg-muted/40">
-            <div className="flex items-start gap-2 mb-2">
-              <AlertTriangle className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
-              <div className="text-sm text-foreground">
-                <span className="font-medium">This will stop the current run.</span>{" "}
-                The agent may lose track of changes already made to files, diagrams, and sandbox.
-              </div>
-            </div>
-            <div className="flex items-center gap-2 ml-6">
-              <Button size="sm" className="bg-red-600/80 hover:bg-red-600 text-white transition-colors" onClick={handleConfirmInterrupt}>
-                Yes, Interrupt
-              </Button>
-              <Button variant="ghost" size="sm" onClick={handleDismiss}>
-                Go Back
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Stop warning */}
-        {showStopWarning && (
-          <div className="px-4 py-3 border-b border-border bg-muted/40">
-            <div className="flex items-start gap-2 mb-2">
-              <AlertTriangle className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
-              <div className="text-sm text-foreground">
-                <span className="font-medium">This run will not be able to continue.</span>{" "}
-                The agent will forget what it did — files and diagrams already modified will remain but the agent won&apos;t know about them.
-              </div>
-            </div>
-            <div className="flex items-center gap-2 ml-6">
-              <Button size="sm" className="bg-red-600/80 hover:bg-red-600 text-white transition-colors" onClick={handleConfirmStop}>
-                Yes, Stop
-              </Button>
-              <Button variant="ghost" size="sm" onClick={handleDismiss}>
-                Go Back
               </Button>
             </div>
           </div>
@@ -246,7 +174,7 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
                 type="button"
                 size="icon"
                 variant="destructive"
-                onClick={() => setShowStopWarning(true)}
+                onClick={onStopStream}
                 disabled={isStopped}
                 title="Stop agent"
               >

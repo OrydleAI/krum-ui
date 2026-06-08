@@ -127,9 +127,6 @@ export function buildMessageExecutionContextMap(
   const activeTaskBySubagent = new Map<string, string[]>();
   const activeTaskIds: string[] = [];
   const subagentTypeByTaskId = new Map<string, string>();
-  // Track supervisor-level (non-task) tool call IDs to prevent their results
-  // from being attributed to subagents via the Priority 4 fallback.
-  const supervisorToolCallIds = new Set<string>();
   // Map LangGraph internal namespace UUIDs → actual tool call IDs (call_xxx).
   // checkpoint_ns uses internal UUIDs, not the LLM's tool call IDs.
   const nsUuidToTaskId = new Map<string, string>();
@@ -157,14 +154,7 @@ export function buildMessageExecutionContextMap(
     const message = processed.message;
     const messageId = getMessageId(message, index);
     const metadata = getMessagesMetadata?.(message, index);
-    const rawNode = metadata?.streamMetadata?.langgraph_node;
-    const messageNode =
-      ((message as any).name as string | undefined) ||
-      ((message as any).agent as string | undefined);
     const lineageNodes = getLineageNodes(metadata);
-    const sourceNode = normalizeNodeName(
-      typeof rawNode === "string" ? rawNode : messageNode,
-    );
 
     const taskCalls = processed.toolCalls.filter(isTaskToolCall);
     for (const taskCall of taskCalls) {
@@ -175,6 +165,8 @@ export function buildMessageExecutionContextMap(
     }
 
     // Check if this message comes from inside a subgraph via checkpoint namespace.
+    // This is the ONLY reliable way to distinguish supervisor vs subagent messages.
+    // langgraph_node is "model" for ALL messages (it's the LLM node name, not agent).
     const checkpointNs = metadata?.streamMetadata?.langgraph_checkpoint_ns
       ?? metadata?.streamMetadata?.checkpoint_ns
       ?? (message as any)?.additional_kwargs?.langgraph_checkpoint_ns;
@@ -193,40 +185,22 @@ export function buildMessageExecutionContextMap(
       }
     }
 
-    // Supervisor determination: a message is supervisor if it:
-    // 1. Has sourceNode "supervisor" AND is NOT from a subgraph, OR
-    // 2. Has no sourceNode AND has task calls (it's the message dispatching subagents)
-    // CRITICAL: Messages from subgraphs are NEVER supervisor — even if their inner
-    // node happens to be called "assistant" (which normalizeNodeName maps to "supervisor").
-    const isSupervisor = isFromSubgraph
-      ? false
-      : sourceNode === "supervisor"
-        || (!sourceNode && taskCalls.length > 0);
+    // Supervisor = any message NOT from a subgraph. All subagent messages
+    // come through subgraphs (checkpoint_ns contains "tools:").
+    // langgraph_node is useless for this — it's "model" everywhere.
+    const isSupervisor = !isFromSubgraph;
 
-    // Track non-task tool calls from supervisor messages (e.g. write_todo).
-    // Their results should NOT be attributed to subagents.
-    if (isSupervisor || (!isFromSubgraph && taskCalls.length > 0)) {
-      for (const tc of processed.toolCalls) {
-        if (!isTaskToolCall(tc)) {
-          supervisorToolCallIds.add(tc.id);
-        }
-      }
-    }
-
-    // Check if this message is a tool result for a supervisor-level tool call.
-    // Tool result messages have the original tool_call_id in their fields.
-    const messageToolCallId = (message as any).tool_call_id as string | undefined;
-    const isSupToolResult = typeof messageToolCallId === "string"
-      && supervisorToolCallIds.has(messageToolCallId);
-
-    // The checkpoint_ns "tools:" segment contains a LangGraph internal UUID,
-    // NOT the LLM's tool call ID (call_xxx / toolu_xxx). Build a mapping from
-    // namespace UUID → tool call ID using a secondary signal: lc_agent_name
-    // in the metadata, which contains the subagent type (e.g. "pm", "architect").
+    // Derive sourceNode: for subgraph messages, use lc_agent_name (the actual
+    // subagent identity). For supervisor messages, hardcode "supervisor".
+    // Do NOT use message.name (it's the tool name for tool results) or
+    // langgraph_node (it's "model" for everything).
     const agentNameFromMeta = metadata?.streamMetadata?.lc_agent_name;
     const normalizedAgentName = typeof agentNameFromMeta === "string"
       ? normalizeNodeName(agentNameFromMeta)
       : undefined;
+    const sourceNode: string | undefined = isSupervisor
+      ? "supervisor"
+      : normalizedAgentName || undefined;
 
     // Map namespace UUID to actual tool call ID via agent name matching
     if (isFromSubgraph && checkpointToolCallId && normalizedAgentName) {
@@ -241,39 +215,31 @@ export function buildMessageExecutionContextMap(
       ? nsUuidToTaskId.get(checkpointToolCallId)
       : undefined;
 
-    // Priority 1: checkpoint_ns → resolved tool call ID (handles parallel subagents)
+    // Supervisor messages never get a parentTaskId — they render at top level.
     let parentTaskId: string | undefined;
-    if (!isSupervisor && resolvedTaskId) {
-      parentTaskId = resolvedTaskId;
-    }
-
-    // Priority 2: lc_agent_name from metadata → agent type → latest task
-    if (!parentTaskId && !isSupervisor && normalizedAgentName) {
-      parentTaskId = getLatestTaskForSubagent(normalizedAgentName);
-    }
-
-    // Priority 3: Match source node to agent type (works when node name = agent name)
-    if (!parentTaskId && !isSupervisor) {
-      parentTaskId = getLatestTaskForSubagent(sourceNode);
-    }
-
-    // Priority 4: Check lineage path
-    if (!parentTaskId && !isSupervisor && lineageNodes.length > 0) {
-      for (let lineageIndex = lineageNodes.length - 1; lineageIndex >= 0; lineageIndex -= 1) {
-        parentTaskId = getLatestTaskForSubagent(lineageNodes[lineageIndex]);
-        if (parentTaskId) break;
+    if (!isSupervisor) {
+      // Priority 1: checkpoint_ns → resolved tool call ID (handles parallel subagents)
+      if (resolvedTaskId) {
+        parentTaskId = resolvedTaskId;
       }
-    }
 
-    // Priority 5: Single-task fallback — only when exactly one task is active
-    if (!parentTaskId && !isSupervisor && !isSupToolResult
-        && taskCalls.length === 0 && activeTaskIds.length === 1) {
-      parentTaskId = activeTaskIds[0];
-    }
+      // Priority 2: lc_agent_name (= sourceNode for subgraph messages) → latest task
+      if (!parentTaskId && sourceNode) {
+        parentTaskId = getLatestTaskForSubagent(sourceNode);
+      }
 
-    // Don't attribute supervisor-level messages (those with task tool calls) to themselves
-    if (parentTaskId && taskCalls.length > 0 && taskCalls.some(tc => tc.id === parentTaskId)) {
-      parentTaskId = undefined;
+      // Priority 3: Check lineage path
+      if (!parentTaskId && lineageNodes.length > 0) {
+        for (let lineageIndex = lineageNodes.length - 1; lineageIndex >= 0; lineageIndex -= 1) {
+          parentTaskId = getLatestTaskForSubagent(lineageNodes[lineageIndex]);
+          if (parentTaskId) break;
+        }
+      }
+
+      // Priority 4: Single-task fallback — only when exactly one task is active
+      if (!parentTaskId && taskCalls.length === 0 && activeTaskIds.length === 1) {
+        parentTaskId = activeTaskIds[0];
+      }
     }
 
     contextMap.set(messageId, {

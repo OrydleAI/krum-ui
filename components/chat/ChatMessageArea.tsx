@@ -12,7 +12,7 @@ import { ApprovalCheckpointCard } from "./approval-checkpoint"
 import { ChatInlineError, ChatInitialDispatchError } from "./ChatErrorBanner"
 import type { TodoItem, SubAgent, ApprovalCheckpoint, ToolCall, MessageExecutionContext } from "@/lib/types/agent-state"
 import type { ProcessedMessage } from "@/lib/utils/tool-calls"
-import { isTaskToolCall, getSubagentTypeFromTaskCall, normalizeNodeName } from "@/lib/utils/subagent-events"
+import { isTaskToolCall, getSubagentTypeFromTaskCall } from "@/lib/utils/subagent-events"
 import type { Message } from "@langchain/langgraph-sdk"
 import type { SubagentStream } from "@langchain/langgraph-sdk/react"
 
@@ -286,89 +286,17 @@ export const ChatMessageArea = React.memo(React.forwardRef<ChatMessageAreaHandle
         continue
       }
 
-      // Determine the source node for this message to decide if it belongs
-      // inside a subagent timeline or at the top level.
-      const messageSourceNode =
-        executionContext?.sourceNode ||
-        (typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
-          ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
-          : undefined) ||
-        normalizeNodeName((data.message as any)?.name as string | undefined) ||
-        normalizeNodeName((data.message as any)?.agent as string | undefined)
-
-      // Check if this message is from a subgraph via checkpoint_ns.
-      // Messages from subgraphs should NEVER be treated as supervisor, even if
-      // their inner node name normalizes to "supervisor" (e.g. "assistant" nodes).
-      const checkpointNs =
-        messageMetadata?.streamMetadata?.langgraph_checkpoint_ns ??
-        messageMetadata?.streamMetadata?.checkpoint_ns ??
-        (data.message as any)?.additional_kwargs?.langgraph_checkpoint_ns
-      const isFromSubgraph = typeof checkpointNs === "string" && checkpointNs.includes("tools:")
-
-      // Supervisor messages should NEVER be nested inside a subagent dropdown.
-      // They render at the top level even if they appear after a subagent completes.
-      // BUT: messages from subgraphs are never supervisor.
-      const isSupervisorMessage = isFromSubgraph
-        ? false
-        : (messageSourceNode === "supervisor" || !messageSourceNode)
-
-      let parentTaskId = executionContext?.parentTaskId
-
-      // Use lc_agent_name from metadata — contains the subagent type (e.g. "pm", "architect")
-      if (!parentTaskId && !isSupervisorMessage) {
-        const agentName = messageMetadata?.streamMetadata?.lc_agent_name
-        if (typeof agentName === "string") {
-          const normalized = normalizeNodeName(agentName)
-          if (normalized && normalized !== "supervisor") {
-            parentTaskId = latestTaskBySubagentType.get(normalized)
-          }
-        }
-      }
-
-      if (!parentTaskId && !isSupervisorMessage) {
-        if (messageSourceNode) parentTaskId = latestTaskBySubagentType.get(messageSourceNode)
-      }
-      if (!parentTaskId && !isSupervisorMessage) {
-        const metadataNode =
-          typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
-            ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
-            : undefined
-        if (metadataNode && metadataNode !== "supervisor") {
-          parentTaskId = latestTaskBySubagentType.get(metadataNode)
-        }
-      }
-      if (!parentTaskId && !isSupervisorMessage) {
-        const messageNode =
-          normalizeNodeName(
-            typeof (data.message as any)?.additional_kwargs?.langgraph_node === "string"
-              ? (data.message as any).additional_kwargs.langgraph_node
-              : undefined,
-          )
-        if (messageNode && messageNode !== "supervisor" && latestTaskBySubagentType.has(messageNode)) {
-          parentTaskId = latestTaskBySubagentType.get(messageNode)
-        }
-      }
-      if (!parentTaskId && !isSupervisorMessage) {
-        for (const toolCall of data.toolCalls) {
-          const toolNode = normalizeNodeName(toolCall.metadata?.langgraph_node)
-          if (toolNode && toolNode !== "supervisor" && latestTaskBySubagentType.has(toolNode)) {
-            parentTaskId = latestTaskBySubagentType.get(toolNode)
-            break
-          }
-        }
-      }
+      // Trust the context map for attribution — it uses checkpoint_ns (the only
+      // reliable signal) to distinguish supervisor vs subagent, and lc_agent_name
+      // for subagent identity. No duplicate heuristics needed here.
+      const parentTaskId = executionContext?.parentTaskId
 
       const parentIndex = parentTaskId != null ? renderIndexByTaskId.get(parentTaskId) : undefined
       if (data.message.type === "ai" && parentTaskId != null) {
-        const metadataNode =
-          typeof messageMetadata?.streamMetadata?.langgraph_node === "string"
-            ? normalizeNodeName(messageMetadata.streamMetadata.langgraph_node)
-            : undefined
         const nestedMessage: NestedMessage = {
           id: messageId,
           content: extractText(data.message.content),
-          sourceNode:
-            executionContext?.sourceNode || metadataNode || executionContext?.parentSubagentType,
+          sourceNode: executionContext?.sourceNode || executionContext?.parentSubagentType,
           parentTaskId,
           toolCalls: data.toolCalls,
         }
@@ -422,18 +350,22 @@ export const ChatMessageArea = React.memo(React.forwardRef<ChatMessageAreaHandle
         if (representedToolKeys.has(syntheticKey)) continue
 
         // Skip tool results for supervisor-level tool calls (e.g. write_todo).
-        // These are NOT subagent internal tools — they belong at the supervisor level.
         if (rawToolCallId && allRenderedToolCallIds.has(rawToolCallId)) continue
 
-        let orphanParentTaskId: string | undefined
-        const toolNode = normalizeNodeName(
-          typeof rawMessage.additional_kwargs?.langgraph_node === "string"
-            ? rawMessage.additional_kwargs.langgraph_node
-            : undefined,
-        )
-        if (toolNode && latestTaskBySubagentType.has(toolNode))
-          orphanParentTaskId = latestTaskBySubagentType.get(toolNode)
+        // Use checkpoint_ns to determine if this orphan is from a subgraph.
+        // Only subgraph tool results should be nested — supervisor tools stay top-level.
+        const orphanCheckpointNs = rawMessage.additional_kwargs?.langgraph_checkpoint_ns
+        const orphanIsFromSubgraph = typeof orphanCheckpointNs === "string"
+          && orphanCheckpointNs.includes("tools:")
+        if (!orphanIsFromSubgraph) continue
+
+        // Use the execution context map to find attribution
+        const orphanMessageId = rawMessage.id ?? `tool-${rawIndex}`
+        const orphanContext = messageExecutionContexts.get(orphanMessageId)
+        const orphanParentTaskId = orphanContext?.parentTaskId
         if (!orphanParentTaskId) continue
+
+        const toolNode = orphanContext?.sourceNode
 
         const rawStatus = rawMessage.status
         const isError =

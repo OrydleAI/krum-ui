@@ -22,7 +22,7 @@ import {
   buildStoppedStorageKey,
 } from "@/lib/utils/initial-message";
 import type { ProcessedMessage } from "@/lib/utils/tool-calls";
-import { buildMessageExecutionContextMap, normalizeNodeName } from "@/lib/utils/subagent-events";
+import { buildMessageExecutionContextMap } from "@/lib/utils/subagent-events";
 import { updateThreadActivity } from "@/lib/actions/threads";
 import { extractStringFromMessageContent } from "@/lib/utils";
 
@@ -144,6 +144,10 @@ export function useChat(
   // Local queue tracking (SDK v1.7 doesn't expose stream.queue)
   const [queuedMessages, setQueuedMessages] = useState<Array<{ id: string; content: string }>>([]);
 
+  // Message preservation: caches processed messages so interrupted/dropped
+  // AI messages stay visible after multitaskStrategy "interrupt" replaces the run.
+  const prevProcessedRef = useRef<Map<string, { message: Message; toolCalls: ToolCall[] }>>(new Map());
+
   // Subgraph reload: stores internal messages fetched from subgraph checkpoints
   const subgraphMessagesRef = useRef<Map<string, Message[]>>(new Map());
   const [subgraphReloadTick, setSubgraphReloadTick] = useState(0);
@@ -184,6 +188,8 @@ export function useChat(
     const stopped = hasStoppedMarker(threadId);
     setReconnectBlockedByStop(stopped);
     setIsStopped(stopped);
+    // Clear message preservation cache on thread switch
+    prevProcessedRef.current.clear();
   }, [enabled, threadId]);
 
   // Add retry effect
@@ -530,6 +536,53 @@ export function useChat(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, reconnectBlockedByStop, threadId]);
 
+  /**
+   * Check if any subagents are currently running.
+   */
+  const hasActiveSubagents = useCallback((): boolean => {
+    const currentSubagents = (stream as any).subagents as Map<string, SubagentStream> | undefined;
+    if (!currentSubagents) return false;
+    for (const [, sub] of currentSubagents) {
+      if (sub.status === "running") return true;
+    }
+    return false;
+  }, [stream]);
+
+  /**
+   * Cancel the active run and persist the in-flight AI message to the
+   * thread state via updateState.
+   *
+   * Only used for mid-generation (supervisor's model node producing tokens).
+   * For mid-task-call (subagents running), LangGraph automatically persists
+   * subgraph state — use multitaskStrategy: "interrupt" instead, which
+   * preserves all completed node checkpoints including subgraph progress.
+   *
+   * Must be awaited before submitting a new message or resuming.
+   */
+  const cancelAndPersistPartial = useCallback(async (): Promise<void> => {
+    if (!threadId || !stream.isLoading) return;
+
+    const msgs = stream.messages;
+    const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+
+    // Stop stream — this calls client.runs.cancel() on the server
+    stream.stop();
+
+    // Persist the partial AI message into the thread state so the next
+    // run sees it. asNode: "model" tells LangGraph this message came
+    // from the model node.
+    if (lastMsg?.type === "ai" && threadId) {
+      try {
+        await clientRef.current.threads.updateState(threadId, {
+          values: { messages: [lastMsg] },
+          asNode: "model",
+        });
+      } catch (error) {
+        console.warn("[useChat] Failed to persist partial AI message:", error);
+      }
+    }
+  }, [threadId, stream]);
+
   const sendMessage = useCallback(
     (message: string, options?: SendMessageOptions) => {
       if (!enabled) {
@@ -550,47 +603,44 @@ export function useChat(
         type: "human",
         content: message,
       };
-      
-      try {
-        console.log(`[useChat] Submitting to assistant="${agentId}" project=${projectId} thread=${threadId || "new"}`);
-        stream.submit(
-          {
-            messages: [humanMessage],
-          },
-          {
-            // "interrupt" preserves all completed node checkpoints before canceling
-            // any in-progress run, then starts the new run on top of that state.
-            // This ensures messages are never lost when sending while a run is active.
-            multitaskStrategy: "interrupt",
-            optimisticValues(prev) {
-              const prevMessages = prev.messages ?? [];
-              const newMessages = [...prevMessages, humanMessage];
-              return {
-                ...prev,
-                messages: newMessages,
-              };
-            },
-            config: {
-              recursion_limit: 100,
-              configurable: {
-                project_id: projectId,  // Pass in configurable - accessible via get_config()
-              },
-            },
-            streamSubgraphs: true,
-            streamResumable: options?.streamResumable ?? true,
-          },
-        );
 
-        // Fire-and-forget: update thread activity timestamp
-        if (threadId && projectId) {
-          updateThreadActivity(threadId, projectId, 0).catch(() => {});
+      const doSubmit = (): void => {
+        try {
+          console.log(`[useChat] Submitting to assistant="${agentId}" project=${projectId} thread=${threadId || "new"}`);
+          stream.submit(
+            { messages: [humanMessage] },
+            {
+              multitaskStrategy: "interrupt",
+              optimisticValues(prev) {
+                return { ...prev, messages: [...(prev.messages ?? []), humanMessage] };
+              },
+              config: {
+                recursion_limit: 100,
+                configurable: { project_id: projectId },
+              },
+              streamSubgraphs: true,
+              streamResumable: options?.streamResumable ?? true,
+            },
+          );
+
+          if (threadId && projectId) {
+            updateThreadActivity(threadId, projectId, 0).catch(() => {});
+          }
+        } catch (error: any) {
+          console.error("Failed to send message:", error);
+          setChatError(error.message || "Failed to send message");
         }
-      } catch (error: any) {
-        console.error("Failed to send message:", error);
-        setChatError(error.message || "Failed to send message");
+      };
+
+      // Mid-generation (no subagents): cancel + persist partial AI message
+      // before submitting so the agent has context of what it was generating.
+      if (stream.isLoading && !hasActiveSubagents()) {
+        cancelAndPersistPartial().then(doSubmit).catch(doSubmit);
+      } else {
+        doSubmit();
       }
     },
-    [stream, enabled, projectId, threadId],
+    [stream, enabled, projectId, threadId, cancelAndPersistPartial, hasActiveSubagents],
   );
 
   /**
@@ -617,44 +667,45 @@ export function useChat(
         content: message,
       };
 
-      // Track enqueued messages locally
       if (strategy === "enqueue") {
         setQueuedMessages(prev => [...prev, { id: msgId, content: message }]);
+        return;
       }
 
-      try {
-        if (strategy === "enqueue") {
-          // Client-side queue: hold the message and submit when current run finishes.
-          // Can't use server-side enqueue because SDK v1.7 doesn't stream queued runs.
-          return;
-        }
-        // Interrupt: use stream.submit() for immediate takeover
-        stream.submit(
-          { messages: [humanMessage] },
-          {
-            multitaskStrategy: "interrupt",
-            optimisticValues(prev) {
-              const prevMessages = prev.messages ?? [];
-              return { ...prev, messages: [...prevMessages, humanMessage] };
+      const doSubmit = (): void => {
+        try {
+          stream.submit(
+            { messages: [humanMessage] },
+            {
+              multitaskStrategy: "interrupt",
+              optimisticValues(prev) {
+                return { ...prev, messages: [...(prev.messages ?? []), humanMessage] };
+              },
+              config: {
+                recursion_limit: 100,
+                configurable: { project_id: projectId },
+              },
+              streamSubgraphs: true,
+              streamResumable: true,
             },
-            config: {
-              recursion_limit: 100,
-              configurable: { project_id: projectId },
-            },
-            streamSubgraphs: true,
-            streamResumable: true,
-          },
-        );
+          );
 
-        if (threadId && projectId) {
-          updateThreadActivity(threadId, projectId, 0).catch(() => {});
+          if (threadId && projectId) {
+            updateThreadActivity(threadId, projectId, 0).catch(() => {});
+          }
+        } catch (error: any) {
+          console.error("Failed to send message:", error);
+          setChatError(error.message || "Failed to send message");
         }
-      } catch (error: any) {
-        console.error("Failed to send message:", error);
-        setChatError(error.message || "Failed to send message");
+      };
+
+      if (stream.isLoading && !hasActiveSubagents()) {
+        cancelAndPersistPartial().then(doSubmit).catch(doSubmit);
+      } else {
+        doSubmit();
       }
     },
-    [stream, enabled, projectId, threadId],
+    [stream, enabled, projectId, threadId, cancelAndPersistPartial, hasActiveSubagents],
   );
 
   const removeQueuedMessage = useCallback((id: string) => {
@@ -774,11 +825,19 @@ export function useChat(
 
   const stopStream = useCallback(() => {
     if (!enabled) return;
-    stream.stop();
+
+    if (!hasActiveSubagents()) {
+      // Mid-generation: cancel and persist partial AI message via updateState.
+      cancelAndPersistPartial().catch(() => {});
+    } else {
+      // Mid-task-call: cancel the run. LangGraph preserves subgraph checkpoints.
+      stream.stop();
+    }
+
     setIsStopped(true);
     setStoppedMarker(threadId);
     setReconnectBlockedByStop(true);
-  }, [stream, enabled, threadId]);
+  }, [enabled, threadId, stream, cancelAndPersistPartial, hasActiveSubagents]);
 
   /**
    * Resume a stopped workflow by submitting null input
@@ -794,21 +853,25 @@ export function useChat(
       console.error("Cannot resume: no thread");
       return;
     }
-    
+
     setIsStopped(false);
     setChatError(null);
     clearStoppedMarker(threadId);
     setReconnectBlockedByStop(false);
-    
-    // Submit null to continue from last checkpoint
+
+    // Start a new run with null input — continues from the last checkpoint.
+    // Must use multitaskStrategy: "interrupt" because the server defaults
+    // to "enqueue" which queues behind the cancelled run and never executes.
     stream.submit(null, {
+      multitaskStrategy: "interrupt",
       config: {
         recursion_limit: 100,
         configurable: {
-          project_id: projectId,  // Re-pass project_id on resume
+          project_id: projectId,
         },
       },
       streamSubgraphs: true,
+      streamResumable: true,
     });
   }, [threadId, stream, projectId, enabled]);
 
@@ -838,71 +901,130 @@ export function useChat(
     },
     [stream],
   );
-  const sdkGetToolCalls = useCallback(
-    (message: Message): any[] => {
-      const fn = (stream as any).getToolCalls as
-        | ((msg: Message) => any[])
-        | undefined;
-      return fn?.(message) ?? [];
-    },
-    [stream],
-  );
+  // Use ref for getToolCalls to avoid recreating processedMessages on every stream change
+  const sdkGetToolCallsRef = useRef<(msg: Message) => any[]>(() => []);
+  sdkGetToolCallsRef.current = (message: Message): any[] => {
+    const fn = (stream as any).getToolCalls as
+      | ((msg: Message) => any[])
+      | undefined;
+    return fn?.(message) ?? [];
+  };
 
   /**
    * Process messages — uses SDK's getToolCalls for tool call extraction.
-   * With filterSubagentMessages: true, stream.messages only contains
-   * supervisor-level messages (subagent messages go to subagent.messages).
+   *
+   * Two preservation mechanisms prevent data loss:
+   *
+   * 1. Tool call merge: once a tool call appears on a message, it never
+   *    disappears — only its status/result upgrade. Prevents flickering
+   *    from SDK returning incomplete arrays during state transitions.
+   *
+   * 2. Interrupted message preservation: when multitaskStrategy "interrupt"
+   *    drops in-flight AI messages from stream.messages (because they
+   *    weren't checkpointed), we re-inject them with "interrupted" tool
+   *    call status so they remain visible and the user doesn't lose context.
    */
+  const STATUS_RANK: Record<ToolCall["status"], number> = {
+    pending: 0,
+    interrupted: 1,
+    completed: 2,
+    error: 3,
+  };
   const processedMessages = useMemo<ProcessedMessage[]>(() => {
     const msgs = stream.messages;
     const interrupted = Boolean(stream.interrupt);
     const next: ProcessedMessage[] = [];
+    const activeMsgIds = new Set<string>();
 
     for (let index = 0; index < msgs.length; index += 1) {
       const currentMessage = msgs[index] as Message;
       if (currentMessage.type !== "human" && currentMessage.type !== "ai") {
         continue;
       }
+      const messageId = currentMessage.id ?? `${currentMessage.type}-${index}`;
+      activeMsgIds.add(messageId);
+
       const sdkToolCalls =
         currentMessage.type === "ai"
-          ? sdkGetToolCalls(currentMessage)
+          ? sdkGetToolCallsRef.current(currentMessage)
           : [];
+
+      const incomingCalls: ToolCall[] = sdkToolCalls.map((sdkToolCall: any) => {
+        const call = sdkToolCall.call ?? {};
+        const status: ToolCall["status"] =
+          sdkToolCall.state === "error"
+            ? "error"
+            : sdkToolCall.state === "completed"
+              ? "completed"
+              : interrupted
+                ? "interrupted"
+                : "pending";
+        return {
+          id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
+          name:
+            (typeof call.name === "string" && call.name) ||
+            (typeof call.function?.name === "string" && call.function.name) ||
+            "tool",
+          args:
+            (call.args && typeof call.args === "object" ? call.args : undefined) ||
+            {},
+          result: sdkToolCall.result
+            ? extractStringFromMessageContent(sdkToolCall.result as Message)
+            : undefined,
+          status,
+        } as ToolCall;
+      });
+
+      // Merge with previously seen tool calls — never drop, only upgrade.
+      const previousEntry = prevProcessedRef.current.get(messageId);
+      const previous = previousEntry?.toolCalls ?? [];
+      const mergedMap = new Map<string, ToolCall>();
+      const order: string[] = [];
+
+      for (const tc of previous) {
+        mergedMap.set(tc.id, tc);
+        order.push(tc.id);
+      }
+      for (const tc of incomingCalls) {
+        const existing = mergedMap.get(tc.id);
+        if (!existing) {
+          mergedMap.set(tc.id, tc);
+          order.push(tc.id);
+        } else {
+          mergedMap.set(tc.id, {
+            ...existing,
+            name: tc.name || existing.name,
+            args: (tc.args && Object.keys(tc.args as object).length > 0)
+              ? tc.args : existing.args,
+            result: (typeof tc.result === "string" && tc.result.trim().length > 0)
+              ? tc.result : existing.result,
+            status: STATUS_RANK[tc.status] >= STATUS_RANK[existing.status]
+              ? tc.status : existing.status,
+          });
+        }
+      }
+
+      const merged = order.map(id => mergedMap.get(id)!);
+      prevProcessedRef.current.set(messageId, { message: currentMessage, toolCalls: merged });
 
       next.push({
         message: currentMessage,
-        toolCalls: sdkToolCalls.map((sdkToolCall: any) => {
-          const call = sdkToolCall.call ?? {};
-          const status: ToolCall["status"] =
-            sdkToolCall.state === "error"
-              ? "error"
-              : sdkToolCall.state === "completed"
-                ? "completed"
-                : interrupted
-                  ? "interrupted"
-                  : "pending";
-          return {
-            id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
-            name:
-              (typeof call.name === "string" && call.name) ||
-              (typeof call.function?.name === "string" && call.function.name) ||
-              "tool",
-            args:
-              (call.args && typeof call.args === "object" ? call.args : undefined) ||
-              {},
-            result: sdkToolCall.result
-              ? extractStringFromMessageContent(sdkToolCall.result as Message)
-              : undefined,
-            status,
-          } as ToolCall;
-        }),
+        toolCalls: merged,
       });
+    }
+
+    // Clean up cache for messages no longer in the stream
+    for (const cachedId of Array.from(prevProcessedRef.current.keys())) {
+      if (!activeMsgIds.has(cachedId)) {
+        prevProcessedRef.current.delete(cachedId);
+      }
     }
 
     return next.map((data, index) => {
       const prevMessage = index > 0 ? next[index - 1].message : null;
       return { ...data, showAvatar: data.message.type !== prevMessage?.type };
     });
-  }, [stream.messages, stream.interrupt, sdkGetToolCalls]);
+  }, [stream.messages, stream.interrupt]);
 
   // Client-side queue drain: when the current run finishes and there are
   // queued messages, send the next one via the normal sendMessage path.
@@ -1086,7 +1208,7 @@ export function useChat(
     subagents: subagents ?? new Map<string, SubagentStream>(),
     activeSubagents: activeSubagents ?? [],
     getSubagentsByMessage: sdkGetSubagentsByMessage,
-    getToolCalls: sdkGetToolCalls,
+    getToolCalls: sdkGetToolCallsRef.current,
     // Subgraph checkpoint messages for reload reconstruction
     subgraphMessages,
   };

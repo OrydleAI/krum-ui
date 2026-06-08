@@ -837,13 +837,11 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   ref={sidebarTextareaRef}
                   input={input} isLoading={isLoading} isRuntimeDisabled={isRuntimeDisabled}
                   threadId={threadId} isStopped={isStopped}
-                  lastMessage={lastMessage}
                   queuedMessages={queuedMessages}
                   onRemoveQueuedMessage={removeQueuedMessage}
                   onInputChange={handleInputChange}
                   onSubmit={handleSubmit}
                   onSendWithStrategy={handleSendWithStrategy}
-                  onResendMessage={sendMessage}
                   onStopStream={handleStopStream}
                   onResumeWorkflow={handleResumeWorkflow}
                 />

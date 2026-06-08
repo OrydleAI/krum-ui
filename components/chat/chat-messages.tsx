@@ -18,7 +18,6 @@ import {
   isTaskToolCall,
   isThinkToolCall,
   getThinkingContent,
-  normalizeNodeName,
   toSubAgent,
 } from "@/lib/utils/subagent-events";
 
@@ -52,17 +51,10 @@ export const ChatMessage = React.memo<ChatMessageProps>(
     const hasContent = messageContent && messageContent.trim() !== "";
     const hasToolCalls = toolCalls.length > 0;
     
-    // Detect message source from stream metadata first, then fallback to message fields
-    const streamNode = messageMetadata?.streamMetadata?.langgraph_node;
-    const rawAgentName =
-      (typeof streamNode === "string" && streamNode) ||
-      executionContext?.sourceNode ||
-      ((message as any).name as string | undefined) ||
-      ((message as any).agent as string | undefined) ||
-      "supervisor";
-    const agentType = normalizeNodeName(rawAgentName) || "supervisor";
-    const isSupervisorMessage =
-      !isUser && (agentType === "supervisor" || !executionContext?.parentTaskId);
+    // Use executionContext.sourceNode — it's derived from checkpoint_ns + lc_agent_name
+    // which are the only reliable signals. langgraph_node is "model" everywhere.
+    const agentType = executionContext?.sourceNode || "supervisor";
+    const isSupervisorMessage = !isUser && !executionContext?.parentTaskId;
 
     const taskCalls = useMemo(
       () => toolCalls.filter(isTaskToolCall),
