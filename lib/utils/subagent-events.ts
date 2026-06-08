@@ -16,6 +16,31 @@ export function isThinkToolCall(toolCall: ToolCall): boolean {
   return THINK_TOOL_NAMES.has(toolCall.name);
 }
 
+const THINKING_CONTENT_KEYS = [
+  "reflection", "thought", "thinking", "reasoning",
+  "description", "content", "raw",
+];
+
+export function getThinkingContent(toolCall: ToolCall): string {
+  const args =
+    toolCall.args && typeof toolCall.args === "object"
+      ? (toolCall.args as Record<string, unknown>)
+      : undefined;
+  if (args) {
+    for (const key of THINKING_CONTENT_KEYS) {
+      const value = args[key];
+      if (typeof value === "string" && value.trim().length > 0) return value;
+    }
+  }
+  if (typeof toolCall.result === "string" && toolCall.result.trim().length > 0) {
+    return toolCall.result;
+  }
+  if (typeof toolCall.args === "string" && toolCall.args.trim().length > 0) {
+    return toolCall.args;
+  }
+  return "Processing...";
+}
+
 export function isTaskToolCall(toolCall: ToolCall): boolean {
   return toolCall.name === "task";
 }
@@ -102,6 +127,9 @@ export function buildMessageExecutionContextMap(
   const activeTaskBySubagent = new Map<string, string[]>();
   const activeTaskIds: string[] = [];
   const subagentTypeByTaskId = new Map<string, string>();
+  // Map LangGraph internal namespace UUIDs → actual tool call IDs (call_xxx).
+  // checkpoint_ns uses internal UUIDs, not the LLM's tool call IDs.
+  const nsUuidToTaskId = new Map<string, string>();
 
   const addActiveTask = (subagentType: string, taskId: string) => {
     const existing = activeTaskBySubagent.get(subagentType) ?? [];
@@ -126,60 +154,92 @@ export function buildMessageExecutionContextMap(
     const message = processed.message;
     const messageId = getMessageId(message, index);
     const metadata = getMessagesMetadata?.(message, index);
-    const rawNode = metadata?.streamMetadata?.langgraph_node;
-    const messageNode =
-      ((message as any).name as string | undefined) ||
-      ((message as any).agent as string | undefined);
     const lineageNodes = getLineageNodes(metadata);
-    const sourceNode = normalizeNodeName(
-      typeof rawNode === "string" ? rawNode : messageNode,
-    );
 
     const taskCalls = processed.toolCalls.filter(isTaskToolCall);
     for (const taskCall of taskCalls) {
       const subagentType = getSubagentTypeFromTaskCall(taskCall);
       if (!subagentType) continue;
-      // Register ALL task calls (regardless of status) so attribution works
-      // even when the batch contains the completion result.
       addActiveTask(subagentType, taskCall.id);
       subagentTypeByTaskId.set(taskCall.id, subagentType);
     }
 
     // Check if this message comes from inside a subgraph via checkpoint namespace.
+    // This is the ONLY reliable way to distinguish supervisor vs subagent messages.
+    // langgraph_node is "model" for ALL messages (it's the LLM node name, not agent).
     const checkpointNs = metadata?.streamMetadata?.langgraph_checkpoint_ns
       ?? metadata?.streamMetadata?.checkpoint_ns
       ?? (message as any)?.additional_kwargs?.langgraph_checkpoint_ns;
     const isFromSubgraph = isSubgraphCheckpointNs(checkpointNs);
 
-    // Supervisor messages should never be attributed to a subagent
-    const isSupervisor = sourceNode === "supervisor" || (!sourceNode && taskCalls.length > 0);
-
-    // Priority 1: Match source node to agent type (works when node name = agent name)
-    let parentTaskId = isSupervisor ? undefined : getLatestTaskForSubagent(sourceNode);
-
-    // Priority 2: Check lineage path
-    if (!parentTaskId && !isSupervisor && lineageNodes.length > 0) {
-      for (let lineageIndex = lineageNodes.length - 1; lineageIndex >= 0; lineageIndex -= 1) {
-        parentTaskId = getLatestTaskForSubagent(lineageNodes[lineageIndex]);
-        if (parentTaskId) break;
+    // Extract tool call ID from checkpoint_ns early — it's the most reliable
+    // attribution signal for parallel subagents.
+    let checkpointToolCallId: string | undefined;
+    if (isFromSubgraph && typeof checkpointNs === "string") {
+      const nsSegments = checkpointNs.split("|");
+      for (const segment of nsSegments) {
+        if (segment.startsWith("tools:")) {
+          checkpointToolCallId = segment.slice(6);
+          break;
+        }
       }
     }
 
-    // Priority 3: If message is from a subgraph (checkpoint_ns has "tools:"),
-    // attribute to the most recently registered task.
-    if (!parentTaskId && !isSupervisor && isFromSubgraph && activeTaskIds.length > 0) {
-      parentTaskId = activeTaskIds[activeTaskIds.length - 1];
+    // Supervisor = any message NOT from a subgraph. All subagent messages
+    // come through subgraphs (checkpoint_ns contains "tools:").
+    // langgraph_node is useless for this — it's "model" everywhere.
+    const isSupervisor = !isFromSubgraph;
+
+    // Derive sourceNode: for subgraph messages, use lc_agent_name (the actual
+    // subagent identity). For supervisor messages, hardcode "supervisor".
+    // Do NOT use message.name (it's the tool name for tool results) or
+    // langgraph_node (it's "model" for everything).
+    const agentNameFromMeta = metadata?.streamMetadata?.lc_agent_name;
+    const normalizedAgentName = typeof agentNameFromMeta === "string"
+      ? normalizeNodeName(agentNameFromMeta)
+      : undefined;
+    const sourceNode: string | undefined = isSupervisor
+      ? "supervisor"
+      : normalizedAgentName || undefined;
+
+    // Map namespace UUID to actual tool call ID via agent name matching
+    if (isFromSubgraph && checkpointToolCallId && normalizedAgentName) {
+      const matchedTaskId = getLatestTaskForSubagent(normalizedAgentName);
+      if (matchedTaskId && !nsUuidToTaskId.has(checkpointToolCallId)) {
+        nsUuidToTaskId.set(checkpointToolCallId, matchedTaskId);
+      }
     }
 
-    // Priority 4: If exactly one active task and message is not from supervisor,
-    // attribute to it.
-    if (!parentTaskId && !isSupervisor && activeTaskIds.length === 1) {
-      parentTaskId = activeTaskIds[0];
-    }
+    // Resolve the namespace UUID to actual tool call ID
+    const resolvedTaskId = checkpointToolCallId
+      ? nsUuidToTaskId.get(checkpointToolCallId)
+      : undefined;
 
-    // Don't attribute supervisor-level messages (those with task tool calls) to themselves
-    if (parentTaskId && taskCalls.length > 0 && taskCalls.some(tc => tc.id === parentTaskId)) {
-      parentTaskId = undefined;
+    // Supervisor messages never get a parentTaskId — they render at top level.
+    let parentTaskId: string | undefined;
+    if (!isSupervisor) {
+      // Priority 1: checkpoint_ns → resolved tool call ID (handles parallel subagents)
+      if (resolvedTaskId) {
+        parentTaskId = resolvedTaskId;
+      }
+
+      // Priority 2: lc_agent_name (= sourceNode for subgraph messages) → latest task
+      if (!parentTaskId && sourceNode) {
+        parentTaskId = getLatestTaskForSubagent(sourceNode);
+      }
+
+      // Priority 3: Check lineage path
+      if (!parentTaskId && lineageNodes.length > 0) {
+        for (let lineageIndex = lineageNodes.length - 1; lineageIndex >= 0; lineageIndex -= 1) {
+          parentTaskId = getLatestTaskForSubagent(lineageNodes[lineageIndex]);
+          if (parentTaskId) break;
+        }
+      }
+
+      // Priority 4: Single-task fallback — only when exactly one task is active
+      if (!parentTaskId && taskCalls.length === 0 && activeTaskIds.length === 1) {
+        parentTaskId = activeTaskIds[0];
+      }
     }
 
     contextMap.set(messageId, {

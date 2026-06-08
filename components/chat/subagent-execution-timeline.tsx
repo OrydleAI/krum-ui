@@ -7,61 +7,23 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import type { SubAgent, ToolCall } from "@/lib/types/agent-state";
 import { ThinkingIndicator } from "./thinking-indicator";
 import { ToolCallBox } from "./tool-call-box";
-import { isThinkToolCall } from "@/lib/utils/subagent-events";
+import { isThinkToolCall, getThinkingContent } from "@/lib/utils/subagent-events";
+
+/** A single chronological event inside a subagent timeline */
+export type TimelineEvent =
+  | { id: string; type: "message"; content: string; sourceNode?: string }
+  | { id: string; type: "tool"; toolCall: ToolCall }
+  | { id: string; type: "output"; content: string };
 
 interface SubagentExecutionTimelineProps {
   subAgent: SubAgent;
-  childThinkCalls: ToolCall[];
-  childToolCalls: ToolCall[];
-  childMessages?: Array<{
-    id: string;
-    content: string;
-    sourceNode?: string;
-    toolCalls: ToolCall[];
-  }>;
+  /** Single chronological list of all events (text, tools, output interleaved) */
+  events: TimelineEvent[];
   onSelectSubAgent?: (subAgent: SubAgent) => void;
   isSelected?: boolean;
 }
 
-function getFirstStringValue(
-  input: Record<string, unknown> | undefined,
-  keys: string[],
-): string | undefined {
-  if (!input) return undefined;
-  for (const key of keys) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim().length > 0) {
-      return value;
-    }
-  }
-  return undefined;
-}
-
-function getThinkingContent(toolCall: ToolCall): string {
-  const args =
-    toolCall.args && typeof toolCall.args === "object"
-      ? (toolCall.args as Record<string, unknown>)
-      : undefined;
-  const fromArgs = getFirstStringValue(args, [
-    "reflection",
-    "thought",
-    "thinking",
-    "reasoning",
-    "description",
-    "content",
-    "raw",
-  ]);
-  if (fromArgs) return fromArgs;
-  if (typeof toolCall.result === "string" && toolCall.result.trim().length > 0) {
-    return toolCall.result;
-  }
-  if (typeof toolCall.args === "string" && toolCall.args.trim().length > 0) {
-    return toolCall.args;
-  }
-  return "Processing...";
-}
-
-function getStatusIcon(status: SubAgent["status"]) {
+function getStatusIcon(status: SubAgent["status"]): React.ReactNode {
   switch (status) {
     case "completed":
       return <CheckCircle className="h-4 w-4 text-green-500" />;
@@ -77,7 +39,7 @@ function getStatusIcon(status: SubAgent["status"]) {
 }
 
 export const SubagentExecutionTimeline = React.memo<SubagentExecutionTimelineProps>(
-  ({ subAgent, childThinkCalls, childToolCalls, childMessages = [], onSelectSubAgent, isSelected = false }) => {
+  ({ subAgent, events, onSelectSubAgent, isSelected = false }) => {
     const [isExpanded, setIsExpanded] = useState(subAgent.status === "active");
 
     const taskPrompt = useMemo(() => {
@@ -90,59 +52,7 @@ export const SubagentExecutionTimeline = React.memo<SubagentExecutionTimelinePro
       return "";
     }, [subAgent.input]);
 
-    const timelineEvents = useMemo(() => {
-      const events: Array<
-        | {
-            id: string;
-            type: "message";
-            content: string;
-            sourceNode?: string;
-          }
-        | {
-            id: string;
-            type: "tool";
-            toolCall: ToolCall;
-          }
-      > = [];
-
-      for (const childMessage of childMessages) {
-        if (childMessage.content.trim().length > 0) {
-          events.push({
-            id: `${childMessage.id}-message`,
-            type: "message",
-            content: childMessage.content,
-            sourceNode: childMessage.sourceNode,
-          });
-        }
-
-        for (const toolCall of childMessage.toolCalls) {
-          events.push({
-            id: `${childMessage.id}-tool-${toolCall.id}`,
-            type: "tool",
-            toolCall,
-          });
-        }
-      }
-
-      for (const toolCall of childThinkCalls) {
-        events.push({
-          id: `think-${toolCall.id}`,
-          type: "tool",
-          toolCall,
-        });
-      }
-
-      for (const toolCall of childToolCalls) {
-        events.push({
-          id: `tool-${toolCall.id}`,
-          type: "tool",
-          toolCall,
-        });
-      }
-
-      return events;
-    }, [childMessages, childThinkCalls, childToolCalls]);
-    const totalChildren = timelineEvents.length;
+    const hasOutput = events.some(e => e.type === "output");
 
     return (
       <div className={`rounded-md border ${isSelected ? "border-primary/60" : "border-zinc-700"} bg-zinc-950 text-white`}>
@@ -160,10 +70,9 @@ export const SubagentExecutionTimeline = React.memo<SubagentExecutionTimelinePro
               <div className="flex min-w-0 items-center gap-2">
                 <Bot className="h-4 w-4 text-zinc-300" />
                 <span className="truncate text-sm font-medium">{subAgent.subAgentName}</span>
-                {getStatusIcon(subAgent.status)}
+                {hasOutput ? <CheckCircle className="h-4 w-4 text-green-500" /> : getStatusIcon(subAgent.status)}
               </div>
               <div className="flex items-center gap-2 text-xs text-zinc-300">
-                <span>{totalChildren} step{totalChildren === 1 ? "" : "s"}</span>
                 {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
               </div>
             </Button>
@@ -178,9 +87,9 @@ export const SubagentExecutionTimeline = React.memo<SubagentExecutionTimelinePro
                 </div>
               )}
 
-              {timelineEvents.length > 0 && (
+              {events.length > 0 && (
                 <div className="space-y-2">
-                  {timelineEvents.map((event) => {
+                  {events.map((event) => {
                     if (event.type === "message") {
                       return (
                         <div key={event.id} className="rounded-md border border-zinc-700 bg-zinc-900/60 px-2 py-2">
@@ -190,6 +99,15 @@ export const SubagentExecutionTimeline = React.memo<SubagentExecutionTimelinePro
                           <div className="text-xs whitespace-pre-wrap max-h-40 overflow-y-auto pr-1">
                             {event.content}
                           </div>
+                        </div>
+                      );
+                    }
+
+                    if (event.type === "output") {
+                      return (
+                        <div key={event.id} className="rounded-md border bg-zinc-900 text-white/90 border-zinc-700 px-2 py-2">
+                          <div className="text-[11px] uppercase tracking-wide text-zinc-400 mb-1">Output</div>
+                          <div className="text-xs whitespace-pre-wrap max-h-60 overflow-y-auto pr-1">{event.content}</div>
                         </div>
                       );
                     }

@@ -23,7 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { ChatMessageArea } from "./ChatMessageArea"
+import { ChatMessageArea, type ChatMessageAreaHandle } from "./ChatMessageArea"
 import { ChatInputBar } from "./ChatInputBar"
 import { ChatConnectionError, ChatOfflineBanner } from "./ChatErrorBanner"
 import { SandboxFileExplorer } from "@/components/file-system/sandbox-file-explorer"
@@ -126,16 +126,18 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   // Textarea refs
   const floatingTextareaRef = useRef<HTMLTextAreaElement>(null)
   const sidebarTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const messageAreaRef = useRef<ChatMessageAreaHandle>(null)
 
   const isRuntimeDisabled = !agentRuntimeEnabled
 
   const {
-    messages, processedMessages, allToolCalls, isLoading, sendMessage, stopStream,
+    messages, processedMessages, allToolCalls, isLoading, sendMessage, sendMessageWithStrategy, stopStream,
     resumeWorkflow, isStopped, chatError, lastMessage, retryConnection, isRetrying,
+    queuedMessages, removeQueuedMessage,
     pendingInterrupt, approvalCheckpoints, isWaitingApproval, approveInterrupt,
     rejectInterrupt, currentAgent: chatCurrentAgent, streamState,
     pendingToolCall, getMessagesMetadata, messageExecutionContexts, lastCreatedRun,
-    isOffline, staleTimeRemaining, getSubagentsByMessage, getSubagentsMap, subgraphMessages,
+    isOffline, staleTimeRemaining, getSubagentsByMessage, subagents, subgraphMessages,
   } = useChat(
     agentRuntimeEnabled ? threadId : null,
     agentRuntimeEnabled ? setThreadId : () => {},
@@ -258,12 +260,25 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
   const handleSend = useCallback(() => {
     if (isRuntimeDisabled || !threadId) return
     const text = input.trim()
-    if (!text || isLoading) return
+    if (!text) return
+    // When not loading, send normally. When loading, ChatInputBar handles
+    // the strategy prompt — this path is only reached for non-loading sends.
+    if (isLoading) return
     sendMessage(text)
     setInput("")
     if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = "auto"
     if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = "auto"
+    messageAreaRef.current?.scrollToBottom()
   }, [input, isLoading, sendMessage, isRuntimeDisabled, threadId])
+
+  const handleSendWithStrategy = useCallback((message: string, strategy: "interrupt" | "enqueue") => {
+    if (isRuntimeDisabled || !threadId) return
+    sendMessageWithStrategy(message, strategy)
+    setInput("")
+    if (floatingTextareaRef.current) floatingTextareaRef.current.style.height = "auto"
+    if (sidebarTextareaRef.current) sidebarTextareaRef.current.style.height = "auto"
+    messageAreaRef.current?.scrollToBottom()
+  }, [sendMessageWithStrategy, isRuntimeDisabled, threadId])
 
   const handleSubmit = useCallback((e: FormEvent) => {
     e.preventDefault()
@@ -649,21 +664,31 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault()
-                      handleSend()
-                      setIsChatPanelCollapsed(false)
+                      if (!isLoading) {
+                        handleSend()
+                        setIsChatPanelCollapsed(false)
+                      } else {
+                        // Open chat panel so user can use the strategy prompt
+                        setIsChatPanelCollapsed(false)
+                      }
                     }
                   }}
-                  placeholder={
-                    !threadId ? "Select a thread first..." : isLoading ? "Agent is responding..." : "Ask Krum..."
-                  }
-                  disabled={isLoading || isRuntimeDisabled || !threadId}
+                  placeholder="Type your message..."
+                  disabled={isRuntimeDisabled || !threadId}
                   className="flex-1 bg-transparent font-mono text-[13px] text-foreground caret-primary placeholder:text-muted-foreground outline-none border-none resize-none overflow-hidden leading-5 py-0.5"
                   style={{ maxHeight: "200px", overflowY: "auto" }}
                 />
                 {input.trim() ? (
                   <button
                     type="button"
-                    onClick={() => { handleSend(); setIsChatPanelCollapsed(false) }}
+                    onClick={() => {
+                      if (!isLoading) {
+                        handleSend()
+                        setIsChatPanelCollapsed(false)
+                      } else {
+                        setIsChatPanelCollapsed(false)
+                      }
+                    }}
                     className="flex items-center justify-center w-6 h-6 rounded-sm bg-primary text-primary-foreground hover:bg-primary/90 shrink-0 mb-0.5 transition-colors"
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -783,17 +808,16 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                 />
 
                 <ChatMessageArea
+                  ref={messageAreaRef}
                   processedMessages={processedMessages} messages={messages}
                   messageExecutionContexts={messageExecutionContexts}
                   getMessagesMetadata={getMessagesMetadata} todos={todos}
                   getSubagentsByMessage={getSdkSubagentsByMessage}
-                  getSubagentsMap={getSubagentsMap}
+                  subagentsMap={subagents}
                   subgraphMessages={subgraphMessages}
                   threadId={threadId} isLoadingThreadState={isLoadingThreadState}
                   isCreatingThread={isCreatingThread}
-                  chatCurrentAgent={chatCurrentAgent} agentCurrentAgent={agentState.currentAgent}
-                  agentStatus={agentState.agentStatus} statusMessage={agentState.statusMessage}
-                  pendingToolCall={pendingToolCall} agentRuntimeEnabled={agentRuntimeEnabled}
+                  chatCurrentAgent={chatCurrentAgent}
                   isRuntimeDisabled={isRuntimeDisabled} isLoading={isLoading}
                   isRetrying={isRetrying} isStopped={isStopped} isWaitingApproval={isWaitingApproval}
                   chatError={chatError} authError={authError}
@@ -813,16 +837,13 @@ export const ChatInterface = React.memo<ChatInterfaceProps>(({
                   ref={sidebarTextareaRef}
                   input={input} isLoading={isLoading} isRuntimeDisabled={isRuntimeDisabled}
                   threadId={threadId} isStopped={isStopped}
+                  queuedMessages={queuedMessages}
+                  onRemoveQueuedMessage={removeQueuedMessage}
                   onInputChange={handleInputChange}
                   onSubmit={handleSubmit}
+                  onSendWithStrategy={handleSendWithStrategy}
                   onStopStream={handleStopStream}
                   onResumeWorkflow={handleResumeWorkflow}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault()
-                      handleSend()
-                    }
-                  }}
                 />
               </div>
             )}

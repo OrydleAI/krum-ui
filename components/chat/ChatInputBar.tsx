@@ -1,7 +1,7 @@
 "use client"
 
-import React, { FormEvent } from "react"
-import { Send, Plus, Zap, PauseCircle, RotateCcw } from "lucide-react"
+import React, { FormEvent, useEffect, useState } from "react"
+import { Send, PauseCircle, RotateCcw, ListOrdered, Scissors, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 interface ChatInputBarProps {
@@ -10,11 +10,13 @@ interface ChatInputBarProps {
   isRuntimeDisabled: boolean
   threadId: string | null
   isStopped: boolean
+  queuedMessages: Array<{ id: string; content: string }>
+  onRemoveQueuedMessage: (id: string) => void
   onInputChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
   onSubmit: (e: FormEvent) => void
+  onSendWithStrategy: (message: string, strategy: "interrupt" | "enqueue") => void
   onStopStream: () => void
   onResumeWorkflow: () => void
-  onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void
 }
 
 export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarProps>(
@@ -25,97 +27,165 @@ export const ChatInputBar = React.forwardRef<HTMLTextAreaElement, ChatInputBarPr
       isRuntimeDisabled,
       threadId,
       isStopped,
+      queuedMessages,
+      onRemoveQueuedMessage,
       onInputChange,
       onSubmit,
+      onSendWithStrategy,
       onStopStream,
       onResumeWorkflow,
-      onKeyDown,
     },
     ref
   ) {
+    const [showStrategyPrompt, setShowStrategyPrompt] = useState(false);
+    const [pendingMessage, setPendingMessage] = useState("");
+
+    // Dismiss prompt when the run ends
+    useEffect(() => {
+      if (!isLoading) {
+        setShowStrategyPrompt(false);
+        setPendingMessage("");
+      }
+    }, [isLoading]);
+
+    const handleSendAttempt = (e?: FormEvent): void => {
+      e?.preventDefault();
+      const text = input.trim();
+      if (!text || isRuntimeDisabled || !threadId) return;
+
+      if (isLoading) {
+        setPendingMessage(text);
+        setShowStrategyPrompt(true);
+      } else {
+        onSubmit(e ?? { preventDefault: () => {} } as FormEvent);
+      }
+    };
+
+    const handleStrategyChoice = (strategy: "interrupt" | "enqueue"): void => {
+      setShowStrategyPrompt(false);
+      if (pendingMessage) {
+        onSendWithStrategy(pendingMessage, strategy);
+        setPendingMessage("");
+      }
+    };
+
+    const handleDismiss = (): void => {
+      setShowStrategyPrompt(false);
+      setPendingMessage("");
+    };
+
     return (
       <div className="border-t border-border bg-panel">
         {isStopped && !isLoading && (
           <div className="px-4 py-3 border-b border-border bg-muted/40">
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm text-foreground">
-                <PauseCircle className="h-4 w-4 text-muted-foreground" />
-                <span className="font-medium">Workflow paused.</span>
-                <span className="text-muted-foreground">
-                  Resume to continue from the last checkpoint.
-                </span>
+              <div className="flex items-start gap-2 text-sm text-foreground">
+                <PauseCircle className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium">Workflow paused.</div>
+                  <div className="text-muted-foreground">Send a new message or resume to continue.</div>
+                </div>
               </div>
-              <Button onClick={onResumeWorkflow} variant="outline" size="sm">
-                <RotateCcw className="h-4 w-4 mr-2" />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onResumeWorkflow}
+              >
+                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
                 Resume
               </Button>
             </div>
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="flex gap-2 p-3 items-end">
-          {/* Input Field */}
+        {/* Queued messages */}
+        {queuedMessages.length > 0 && (
+          <div className="px-4 py-2 border-b border-border bg-muted/20">
+            <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">
+              Queued ({queuedMessages.length})
+            </div>
+            {queuedMessages.map((entry) => (
+              <div key={entry.id} className="flex items-center justify-between gap-2 py-1">
+                <span className="text-xs text-foreground truncate flex-1">{entry.content}</span>
+                <button
+                  type="button"
+                  onClick={() => onRemoveQueuedMessage(entry.id)}
+                  className="text-muted-foreground hover:text-destructive shrink-0 p-0.5"
+                  title="Remove from queue"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Strategy prompt — no warnings, just pick */}
+        {showStrategyPrompt && (
+          <div className="px-4 py-3 border-b border-border bg-muted/40">
+            <div className="text-sm font-medium text-foreground mb-2">
+              Agent is running. How should this message be handled?
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => handleStrategyChoice("enqueue")}>
+                <ListOrdered className="h-3.5 w-3.5 mr-1.5" />
+                Queue After
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => handleStrategyChoice("interrupt")}>
+                <Scissors className="h-3.5 w-3.5 mr-1.5" />
+                Interrupt & Send
+              </Button>
+              <Button variant="ghost" size="sm" onClick={handleDismiss}>
+                <X className="h-3.5 w-3.5 mr-1.5" />
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={handleSendAttempt} className="flex gap-2 p-3 items-center">
           <div className="flex-1 relative">
             <textarea
               ref={ref}
               rows={1}
               value={input}
               onChange={onInputChange}
-              onKeyDown={onKeyDown}
-              placeholder={
-                isRuntimeDisabled
-                  ? "Agent runtime disabled in this environment"
-                  : !threadId
-                    ? "Select or create a thread to start chatting"
-                    : isLoading
-                      ? "Agent is responding..."
-                      : "Type your message..."
-              }
-              disabled={isLoading || isRuntimeDisabled || !threadId}
-              className="w-full bg-background border border-border rounded-md px-3 py-2 pr-20 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary resize-none overflow-hidden leading-5 transition-colors"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendAttempt();
+                }
+              }}
+              placeholder="Type your message..."
+              disabled={isRuntimeDisabled || !threadId}
+              className="w-full bg-background border border-border rounded-md px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary resize-none overflow-hidden leading-5 transition-colors"
               style={{ minHeight: "36px", maxHeight: "200px", overflowY: "auto" }}
             />
-            <div className="absolute right-2 bottom-1.5 flex gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-8 w-8 p-0"
-                disabled={isRuntimeDisabled}
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-8 w-8 p-0"
-                disabled={isRuntimeDisabled}
-              >
-                <Zap className="h-4 w-4" />
-              </Button>
-            </div>
           </div>
 
-          {/* Stop/Send Button */}
           {isLoading ? (
-            <Button
-              type="button"
-              size="default"
-              variant="destructive"
-              onClick={onStopStream}
-              disabled={isStopped}
-              className="min-w-[90px] self-end"
-            >
-              <PauseCircle className="h-4 w-4 mr-2" />
-              {isStopped ? "Stopping..." : "Stop"}
-            </Button>
+            <div className="flex gap-1">
+              {input.trim() && (
+                <Button type="submit" size="icon" variant="default" title="Send message">
+                  <Send className="h-4 w-4" />
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="icon"
+                variant="destructive"
+                onClick={onStopStream}
+                disabled={isStopped}
+                title="Stop agent"
+              >
+                <PauseCircle className="h-4 w-4" />
+              </Button>
+            </div>
           ) : (
             <Button
               type="submit"
-              size="default"
+              size="icon"
               disabled={!input.trim() || isRuntimeDisabled || !threadId}
-              className="self-end"
             >
               <Send className="h-4 w-4" />
             </Button>

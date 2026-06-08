@@ -12,12 +12,12 @@ import { MarkdownContent } from "./markdown-content"
 import { ToolCallBox } from "./tool-call-box";
 import { AgentLabel } from "./agent-label";
 import { ThinkingIndicator } from "./thinking-indicator";
-import { SubagentExecutionTimeline } from "./subagent-execution-timeline";
+import { SubagentExecutionTimeline, type TimelineEvent } from "./subagent-execution-timeline";
 import { toast } from "sonner";
 import {
   isTaskToolCall,
   isThinkToolCall,
-  normalizeNodeName,
+  getThinkingContent,
   toSubAgent,
 } from "@/lib/utils/subagent-events";
 
@@ -44,75 +44,6 @@ interface ChatMessageProps {
   subgraphMessages?: Map<string, Message[]>;
 }
 
-function getFirstStringValue(
-  input: Record<string, unknown> | undefined,
-  keys: string[],
-): string | undefined {
-  if (!input) return undefined;
-  for (const key of keys) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim().length > 0) {
-      return value;
-    }
-  }
-  return undefined;
-}
-
-function getThinkingContent(toolCall: ToolCall): string {
-  const args =
-    toolCall.args && typeof toolCall.args === "object"
-      ? (toolCall.args as Record<string, unknown>)
-      : undefined;
-  const fromArgs = getFirstStringValue(args, [
-    "reflection",
-    "thought",
-    "thinking",
-    "reasoning",
-    "description",
-    "content",
-    "raw",
-  ]);
-
-  if (fromArgs) return fromArgs;
-  if (typeof toolCall.result === "string" && toolCall.result.trim().length > 0) {
-    return toolCall.result;
-  }
-  if (typeof toolCall.args === "string" && toolCall.args.trim().length > 0) {
-    return toolCall.args;
-  }
-  return "Processing...";
-}
-
-function mapSdkToolCallToToolCall(
-  sdkToolCall: {
-    id: string;
-    call: any;
-    result?: any;
-    state: "pending" | "completed" | "error";
-  },
-): ToolCall {
-  const call = sdkToolCall.call ?? {};
-  return {
-    id: (typeof call.id === "string" && call.id) || sdkToolCall.id,
-    name:
-      (typeof call.name === "string" && call.name) ||
-      (typeof call.function?.name === "string" && call.function.name) ||
-      "tool",
-    args:
-      (call.args && typeof call.args === "object" ? call.args : undefined) ||
-      {},
-    result: sdkToolCall.result
-      ? extractStringFromMessageContent(sdkToolCall.result as Message)
-      : undefined,
-    status:
-      sdkToolCall.state === "error"
-        ? "error"
-        : sdkToolCall.state === "completed"
-          ? "completed"
-          : "pending",
-  };
-}
-
 export const ChatMessage = React.memo<ChatMessageProps>(
   ({ message, toolCalls, sdkSubagents = [], nestedMessages = [], messageMetadata, executionContext, showAvatar, showAgentLabel = true, onSelectSubAgent, selectedSubAgent, subgraphMessages }) => {
     const isUser = message.type === "human";
@@ -120,17 +51,10 @@ export const ChatMessage = React.memo<ChatMessageProps>(
     const hasContent = messageContent && messageContent.trim() !== "";
     const hasToolCalls = toolCalls.length > 0;
     
-    // Detect message source from stream metadata first, then fallback to message fields
-    const streamNode = messageMetadata?.streamMetadata?.langgraph_node;
-    const rawAgentName =
-      (typeof streamNode === "string" && streamNode) ||
-      executionContext?.sourceNode ||
-      ((message as any).name as string | undefined) ||
-      ((message as any).agent as string | undefined) ||
-      "supervisor";
-    const agentType = normalizeNodeName(rawAgentName) || "supervisor";
-    const isSupervisorMessage =
-      !isUser && (agentType === "supervisor" || !executionContext?.parentTaskId);
+    // Use executionContext.sourceNode — it's derived from checkpoint_ns + lc_agent_name
+    // which are the only reliable signals. langgraph_node is "model" everywhere.
+    const agentType = executionContext?.sourceNode || "supervisor";
+    const isSupervisorMessage = !isUser && !executionContext?.parentTaskId;
 
     const taskCalls = useMemo(
       () => toolCalls.filter(isTaskToolCall),
@@ -140,11 +64,6 @@ export const ChatMessage = React.memo<ChatMessageProps>(
       () => toolCalls.filter(isThinkToolCall),
       [toolCalls],
     );
-    const nonTaskNonThinkToolCalls = useMemo(
-      () => toolCalls.filter((toolCall) => !isTaskToolCall(toolCall) && !isThinkToolCall(toolCall)),
-      [toolCalls],
-    );
-    
     const subAgents = useMemo(() => {
       return taskCalls.map(toSubAgent);
     }, [taskCalls]);
@@ -153,151 +72,12 @@ export const ChatMessage = React.memo<ChatMessageProps>(
       const consumedToolCallIds = new Set<string>();
       const timelines: Array<{
         subAgent: SubAgent;
-        childMessages: Array<{
-          id: string;
-          content: string;
-          sourceNode?: string;
-          toolCalls: ToolCall[];
-        }>;
-        childThinkCalls: ToolCall[];
-        childToolCalls: ToolCall[];
+        /** Single chronological list of all events (text, tools, output interleaved) */
+        events: TimelineEvent[];
       }> = [];
 
-      // Use SDK subagent path only if the SDK actually has message/toolCall data.
-      // When filterSubagentMessages is false (or server doesn't deliver messages-tuple
-      // events), SDK subagents exist for status tracking but have empty messages —
-      // fall through to the manual nestedMessages attribution path instead.
-      const sdkHasMessageData = sdkSubagents.length > 0 && sdkSubagents.some(
-        (s) => s.messages.length > 0 || s.toolCalls.length > 0
-      );
-
-      if (sdkHasMessageData) {
-        for (const sdkSubagent of sdkSubagents) {
-          const rawSubagentType =
-            (typeof sdkSubagent.toolCall?.args?.subagent_type === "string" &&
-              sdkSubagent.toolCall.args.subagent_type) ||
-            "subagent";
-          const normalizedName = normalizeNodeName(rawSubagentType) || rawSubagentType;
-          const parentTaskCall = taskCalls.find((toolCall) => toolCall.id === sdkSubagent.id);
-          const status: SubAgent["status"] =
-            sdkSubagent.status === "error"
-              ? "error"
-              : sdkSubagent.status === "running"
-                ? "active"
-                : sdkSubagent.status === "complete"
-                  ? "completed"
-                  : "pending";
-
-          const timelineSubAgent: SubAgent = {
-            id: sdkSubagent.id,
-            name: "task",
-            subAgentName: normalizedName,
-            input: sdkSubagent.toolCall?.args ?? {},
-            output: sdkSubagent.result ?? undefined,
-            status,
-          };
-
-          if (parentTaskCall) {
-            consumedToolCallIds.add(parentTaskCall.id);
-          }
-
-          // If SDK subagent has no messages (reload case), try subgraph checkpoint data
-          let childSourceMessages = (sdkSubagent.messages as Message[]) ?? [];
-          if (childSourceMessages.length === 0 && subgraphMessages?.has(sdkSubagent.id)) {
-            childSourceMessages = subgraphMessages.get(sdkSubagent.id) ?? [];
-          }
-
-          const childMessages = childSourceMessages
-            .map((childMessage, childIndex) => {
-              const sdkCallsForMessage =
-                childMessage.type === "ai"
-                  ? (sdkSubagent as any).getToolCalls?.(childMessage) ?? []
-                  : [];
-
-              return {
-                id: childMessage.id ?? `${sdkSubagent.id}-msg-${childIndex}`,
-                content: extractStringFromMessageContent(childMessage),
-                sourceNode:
-                  normalizeNodeName(
-                    (childMessage as any)?.additional_kwargs?.langgraph_node as string | undefined,
-                  ) || normalizedName,
-                toolCalls: sdkCallsForMessage.map(mapSdkToolCallToToolCall),
-              };
-            })
-            .filter((child) => child.content.trim().length > 0 || child.toolCalls.length > 0);
-
-          const orphanToolMessageCalls: ToolCall[] = (childSourceMessages as any[])
-            .filter((rawChildMessage) => rawChildMessage?.type === "tool")
-            .map((rawToolMessage, rawIndex) => {
-              const toolCallId =
-                (typeof rawToolMessage?.tool_call_id === "string" && rawToolMessage.tool_call_id) ||
-                `${sdkSubagent.id}-tool-msg-${rawIndex}`;
-              return {
-                id: toolCallId,
-                name:
-                  (typeof rawToolMessage?.name === "string" && rawToolMessage.name) || "tool",
-                args: {},
-                result: extractStringFromMessageContent(rawToolMessage as Message),
-                status:
-                  rawToolMessage?.status === "error" ||
-                  rawToolMessage?.additional_kwargs?.is_error === true
-                    ? "error"
-                    : "completed",
-              } as ToolCall;
-            });
-
-          const childToolCallsFromStream: ToolCall[] = sdkSubagent.toolCalls.map((callWithResult) => {
-            consumedToolCallIds.add(callWithResult.id);
-            return mapSdkToolCallToToolCall(callWithResult as any);
-          });
-
-          const childToolCallById = new Map<string, ToolCall>();
-          for (const childMessage of childMessages) {
-            for (const call of childMessage.toolCalls) {
-              childToolCallById.set(call.id, call);
-            }
-          }
-          for (const streamCall of childToolCallsFromStream) {
-            const existing = childToolCallById.get(streamCall.id);
-            if (existing) {
-              existing.result = streamCall.result ?? existing.result;
-              existing.status = streamCall.status === "error" ? "error" : streamCall.status;
-              existing.args = Object.keys(existing.args || {}).length > 0 ? existing.args : streamCall.args;
-              existing.name = existing.name || streamCall.name;
-            } else {
-              childToolCallById.set(streamCall.id, streamCall);
-            }
-          }
-          for (const orphanCall of orphanToolMessageCalls) {
-            if (!childToolCallById.has(orphanCall.id)) {
-              childToolCallById.set(orphanCall.id, orphanCall);
-            }
-          }
-
-          const allChildToolCalls = Array.from(childToolCallById.values());
-
-          if (childMessages.length === 0 && allChildToolCalls.length === 0 && parentTaskCall) {
-            childMessages.push({
-              id: `${parentTaskCall.id}-task`,
-              content: "",
-              sourceNode: normalizedName,
-              toolCalls: [parentTaskCall],
-            });
-          }
-
-          timelines.push({
-            subAgent: timelineSubAgent,
-            childMessages,
-            childThinkCalls: allChildToolCalls.filter(isThinkToolCall),
-            childToolCalls: allChildToolCalls.filter((toolCall) => !isThinkToolCall(toolCall)),
-          });
-        }
-
-        return { timelines, consumedToolCallIds };
-      }
-
       if (subAgents.length > 0) {
-        // Build a lookup from SDK subagents for status (pending/running/complete)
+        // SDK status lookup (more accurate than tool-call-based status)
         const sdkStatusById = new Map<string, SubAgent["status"]>();
         for (const sdkSub of sdkSubagents) {
           sdkStatusById.set(sdkSub.id,
@@ -308,218 +88,111 @@ export const ChatMessage = React.memo<ChatMessageProps>(
           );
         }
 
-        const timelinesByTaskId = new Map<
-          string,
-          {
-            subAgent: SubAgent;
-            childMessages: Array<{
-              id: string;
-              content: string;
-              sourceNode?: string;
-              toolCalls: ToolCall[];
-            }>;
-            childThinkCalls: ToolCall[];
-            childToolCalls: ToolCall[];
-          }
-        >();
-        const taskIdBySubagentType = new Map<string, string>();
-        const seenToolCallIdsByTaskId = new Map<string, Set<string>>();
+        const timelinesByTaskId = new Map<string, {
+          subAgent: SubAgent;
+          /** Chronological events: text + tool calls interleaved per-message */
+          events: TimelineEvent[];
+          seenToolCallIds: Set<string>;
+        }>();
 
         for (const subAgent of subAgents) {
-          // Override status from SDK subagent if available (more accurate than tool-call-based)
           const sdkStatus = sdkStatusById.get(subAgent.id);
           if (sdkStatus) subAgent.status = sdkStatus;
 
           consumedToolCallIds.add(subAgent.id);
-          const timeline = {
+          timelinesByTaskId.set(subAgent.id, {
             subAgent,
-            childMessages: [] as Array<{
-              id: string;
-              content: string;
-              sourceNode?: string;
-              toolCalls: ToolCall[];
-            }>,
-            childThinkCalls: [] as ToolCall[],
-            childToolCalls: [] as ToolCall[],
-          };
-          timelines.push(timeline);
-          timelinesByTaskId.set(subAgent.id, timeline);
-          seenToolCallIdsByTaskId.set(subAgent.id, new Set());
-          const normalizedSubagent = normalizeNodeName(subAgent.subAgentName) || subAgent.subAgentName.toLowerCase();
-          taskIdBySubagentType.set(normalizedSubagent, subAgent.id);
+            events: [],
+            seenToolCallIds: new Set<string>(),
+          });
         }
 
-        const resolveParentTaskId = (toolCall: ToolCall): string | undefined => {
-          const metadataNode = normalizeNodeName(toolCall.metadata?.langgraph_node);
-          if (metadataNode) {
-            const nodeMappedTaskId = taskIdBySubagentType.get(metadataNode);
-            if (nodeMappedTaskId) return nodeMappedTaskId;
-          }
-          const args =
-            toolCall.args && typeof toolCall.args === "object"
-              ? (toolCall.args as Record<string, unknown>)
-              : undefined;
-          const explicitParentTaskId = getFirstStringValue(args, ["parent_task_id", "task_id"]);
-          if (explicitParentTaskId && timelinesByTaskId.has(explicitParentTaskId)) {
-            return explicitParentTaskId;
-          }
-
-          if (subAgents.length === 1) {
-            return subAgents[0].id;
-          }
-
-          return undefined;
-        };
-
-        const appendToolCallAsChildMessage = (
-          targetTimeline: {
-            subAgent: SubAgent;
-            childMessages: Array<{
-              id: string;
-              content: string;
-              sourceNode?: string;
-              toolCalls: ToolCall[];
-            }>;
-          },
-          parentTaskId: string,
-          toolCall: ToolCall,
-        ) => {
-          const seenToolCallIds = seenToolCallIdsByTaskId.get(parentTaskId);
-          if (seenToolCallIds?.has(toolCall.id)) return;
-          seenToolCallIds?.add(toolCall.id);
-          targetTimeline.childMessages.push({
-            id: `${toolCall.id}-event`,
-            content: "",
-            sourceNode:
-              normalizeNodeName(toolCall.metadata?.langgraph_node) ||
-              targetTimeline.subAgent.subAgentName,
-            toolCalls: [toolCall],
-          });
-        };
-
-        for (const nestedMessage of nestedMessages) {
+        // Route nestedMessages to the correct subagent timeline.
+        // Build a SINGLE chronological event list: for each nestedMessage,
+        // add its text content THEN its tool calls (preserving execution order).
+        for (const nested of nestedMessages) {
           const parentTaskId =
-            nestedMessage.parentTaskId && timelinesByTaskId.has(nestedMessage.parentTaskId)
-              ? nestedMessage.parentTaskId
-              : subAgents.length === 1
-                ? subAgents[0].id
-                : undefined;
+            nested.parentTaskId && timelinesByTaskId.has(nested.parentTaskId)
+              ? nested.parentTaskId
+              : undefined;
           if (!parentTaskId) continue;
-          const targetTimeline = timelinesByTaskId.get(parentTaskId);
-          if (!targetTimeline) continue;
-          const seenToolCallIds = seenToolCallIdsByTaskId.get(parentTaskId);
-          const dedupedToolCalls = nestedMessage.toolCalls.filter((toolCall) => {
-            if (seenToolCallIds?.has(toolCall.id)) return false;
-            seenToolCallIds?.add(toolCall.id);
-            return true;
-          });
+          const entry = timelinesByTaskId.get(parentTaskId);
+          if (!entry) continue;
 
-          if (nestedMessage.content.trim().length > 0 || dedupedToolCalls.length > 0) {
-            targetTimeline.childMessages.push({
-              id: nestedMessage.id,
-              content: nestedMessage.content,
-              sourceNode: nestedMessage.sourceNode,
-              toolCalls: dedupedToolCalls,
+          // Add text content event
+          if (nested.content.trim().length > 0) {
+            entry.events.push({
+              id: `${nested.id}-message`,
+              type: "message",
+              content: nested.content,
+              sourceNode: nested.sourceNode,
             });
           }
+
+          // Add tool call events (in order, deduped + merged)
+          for (const tc of nested.toolCalls) {
+            if (isTaskToolCall(tc)) continue;
+            if (entry.seenToolCallIds.has(tc.id)) {
+              // Merge: update existing event in-place
+              const existingIdx = entry.events.findIndex(
+                e => e.type === "tool" && e.toolCall.id === tc.id,
+              );
+              if (existingIdx >= 0) {
+                const existing = (entry.events[existingIdx] as { type: "tool"; toolCall: ToolCall }).toolCall;
+                if (tc.result && !existing.result) existing.result = tc.result;
+                if (tc.status === "completed" || tc.status === "error") existing.status = tc.status;
+                if (tc.args && Object.keys(tc.args as object).length > 0 && (!existing.args || Object.keys(existing.args as object).length === 0)) {
+                  existing.args = tc.args;
+                }
+              }
+            } else {
+              entry.seenToolCallIds.add(tc.id);
+              entry.events.push({
+                id: `tool-${tc.id}`,
+                type: "tool",
+                toolCall: tc,
+              });
+            }
+            consumedToolCallIds.add(tc.id);
+          }
         }
 
-        for (const thinkCall of thinkToolCalls) {
-          const parentTaskId = resolveParentTaskId(thinkCall);
-          if (!parentTaskId) continue;
-          const targetTimeline = timelinesByTaskId.get(parentTaskId);
-          if (!targetTimeline) continue;
-          appendToolCallAsChildMessage(targetTimeline, parentTaskId, thinkCall);
-          consumedToolCallIds.add(thinkCall.id);
-        }
+        // Build final timelines.
+        // Detect the subagent's final response: the LAST text message whose content
+        // matches subAgent.output. Re-tag it as "output" type so the timeline
+        // component renders it distinctly at the end.
+        for (const entry of timelinesByTaskId.values()) {
+          const subAgentResult = typeof entry.subAgent.output === "string"
+            ? entry.subAgent.output.trim()
+            : undefined;
 
-        for (const toolCall of nonTaskNonThinkToolCalls) {
-          const parentTaskId = resolveParentTaskId(toolCall);
-          if (!parentTaskId) continue;
-          const targetTimeline = timelinesByTaskId.get(parentTaskId);
-          if (!targetTimeline) continue;
-          appendToolCallAsChildMessage(targetTimeline, parentTaskId, toolCall);
-          consumedToolCallIds.add(toolCall.id);
-        }
-      } else if (
-        executionContext?.parentTaskId &&
-        (thinkToolCalls.length > 0 || nonTaskNonThinkToolCalls.length > 0)
-      ) {
-        const inferredSubagentType =
-          executionContext.parentSubagentType ||
-          executionContext.sourceNode ||
-          "subagent";
+          if (subAgentResult) {
+            // Find the last "message" event matching the output and remove it
+            // (to avoid showing it twice — once inline, once as output box)
+            for (let i = entry.events.length - 1; i >= 0; i -= 1) {
+              const evt = entry.events[i];
+              if (evt.type === "message" && evt.content.trim() === subAgentResult) {
+                entry.events.splice(i, 1);
+                break;
+              }
+            }
+            // Always add output at the end (works both during streaming and after reload)
+            entry.events.push({
+              id: `${entry.subAgent.id}-output`,
+              type: "output",
+              content: subAgentResult,
+            });
+          }
 
-        const syntheticSubAgent: SubAgent = {
-          id: executionContext.parentTaskId,
-          name: "task",
-          subAgentName: inferredSubagentType,
-          input: messageContent || `Running ${inferredSubagentType} step`,
-          status: [...thinkToolCalls, ...nonTaskNonThinkToolCalls].some((toolCall) => toolCall.status === "error")
-            ? "error"
-            : [...thinkToolCalls, ...nonTaskNonThinkToolCalls].some((toolCall) => toolCall.status === "interrupted")
-              ? "interrupted"
-              : [...thinkToolCalls, ...nonTaskNonThinkToolCalls].some((toolCall) => toolCall.status === "pending")
-                ? "active"
-                : "completed",
-        };
-
-        const syntheticChildMessages: Array<{
-          id: string;
-          content: string;
-          sourceNode?: string;
-          toolCalls: ToolCall[];
-        }> = [];
-        for (const toolCall of thinkToolCalls) {
-          consumedToolCallIds.add(toolCall.id);
-          syntheticChildMessages.push({
-            id: `${toolCall.id}-event`,
-            content: "",
-            sourceNode: executionContext.sourceNode || inferredSubagentType,
-            toolCalls: [toolCall],
+          timelines.push({
+            subAgent: entry.subAgent,
+            events: entry.events,
           });
         }
-        for (const toolCall of nonTaskNonThinkToolCalls) {
-          consumedToolCallIds.add(toolCall.id);
-          syntheticChildMessages.push({
-            id: `${toolCall.id}-event`,
-            content: "",
-            sourceNode: executionContext.sourceNode || inferredSubagentType,
-            toolCalls: [toolCall],
-          });
-        }
-
-        timelines.push({
-          subAgent: syntheticSubAgent,
-          childMessages: [
-            ...(messageContent
-            ? [{
-                id: `${executionContext.parentTaskId}-message`,
-                content: messageContent,
-                sourceNode: executionContext.sourceNode,
-                toolCalls: [],
-              }]
-            : []),
-            ...syntheticChildMessages,
-          ],
-          childThinkCalls: [],
-          childToolCalls: [],
-        });
       }
 
       return { timelines, consumedToolCallIds };
-    }, [
-      executionContext?.parentSubagentType,
-      executionContext?.parentTaskId,
-      executionContext?.sourceNode,
-      messageContent,
-      nonTaskNonThinkToolCalls,
-      nestedMessages,
-      sdkSubagents,
-      subAgents,
-      subgraphMessages,
-      thinkToolCalls,
-    ]);
+    }, [nestedMessages, sdkSubagents, subAgents]);
 
     const copyMessage = async (content: string) => {
       try {
@@ -565,7 +238,6 @@ export const ChatMessage = React.memo<ChatMessageProps>(
 
     return (
       <div
-            key={message.id}
             className={`flex gap-2.5 group ${isUser ? "flex-row-reverse" : ""}`}
           >
             <div className={`flex-shrink-0 mt-0.5 ${!showAvatar ? "invisible" : ""}`}>
@@ -628,9 +300,7 @@ export const ChatMessage = React.memo<ChatMessageProps>(
                     <SubagentExecutionTimeline
                       key={`${timeline.subAgent.id}-${timeline.subAgent.subAgentName}`}
                       subAgent={timeline.subAgent}
-                      childMessages={timeline.childMessages}
-                      childThinkCalls={timeline.childThinkCalls}
-                      childToolCalls={timeline.childToolCalls}
+                      events={timeline.events}
                       onSelectSubAgent={onSelectSubAgent}
                       isSelected={selectedSubAgent?.id === timeline.subAgent.id}
                     />
