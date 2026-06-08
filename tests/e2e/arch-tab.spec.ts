@@ -3,7 +3,7 @@
  * Covers: arch tab load, conflict notice display.
  *
  * Prerequisites:
- *   - Dev server running at PLAYWRIGHT_BASE_URL (default: http://localhost:3000)
+ *   - Dev server running at PLAYWRIGHT_BASE_URL (default: http://localhost:3010)
  *   - Project with existing architecture saved in test DB
  *
  * Run: npm run test:e2e

@@ -77,7 +77,7 @@ DATABASE_URL="postgresql://user:pass@host/db?pgbouncer=true"  # Prisma (pooled)
 NEON_DIRECT_URL="postgresql://user:pass@host/db"              # Dbmate (direct)
 
 # Authentication
-NEXTAUTH_URL="http://localhost:3000"
+NEXTAUTH_URL="http://localhost:3010"
 NEXTAUTH_SECRET="your-secret-key"
 PASSWORD_PEPPER="additional-password-security"
 

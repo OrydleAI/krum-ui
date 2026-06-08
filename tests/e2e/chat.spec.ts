@@ -3,7 +3,7 @@
  * Covers: project creation → chat page load → thread list visible.
  *
  * Prerequisites:
- *   - Dev server running at PLAYWRIGHT_BASE_URL (default: http://localhost:3000)
+ *   - Dev server running at PLAYWRIGHT_BASE_URL (default: http://localhost:3010)
  *   - Valid NEXTAUTH session / test user configured (see tests/e2e/README.md)
  *
  * Run: npm run test:e2e

@@ -66,7 +66,7 @@ export async function verifyEmailToken(
  * Build the verification URL for embedding in an email.
  */
 export function buildVerificationUrl(email: string, token: string): string {
-  const base = process.env.NEXTAUTH_URL || "http://localhost:3000"
+  const base = process.env.NEXTAUTH_URL || "http://localhost:3010"
   const params = new URLSearchParams({ email, token })
   return `${base}/api/verify-email?${params.toString()}`
 }

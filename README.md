@@ -472,7 +472,7 @@ DATABASE_URL=postgresql://user:pass@localhost:5432/krum
 
 # NextAuth
 NEXTAUTH_SECRET=your-secret-here
-NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_URL=http://localhost:3010
 ```
 
 4. **Start development server**
@@ -485,7 +485,7 @@ yarn dev
 ```
 
 5. **Open browser**
-Navigate to [http://localhost:3000](http://localhost:3000)
+Navigate to [http://localhost:3010](http://localhost:3010)
 
 ### Development Tools
 

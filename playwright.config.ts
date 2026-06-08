@@ -7,10 +7,10 @@ import { defineConfig, devices } from "@playwright/test";
  * Run: npm run test:e2e
  * CI:  npm run test:ci (runs vitest + playwright)
  *
- * NOTE: Requires a running dev/preview server at PLAYWRIGHT_BASE_URL or default localhost:3000.
+ * NOTE: Requires a running dev/preview server at PLAYWRIGHT_BASE_URL or default localhost:3010.
  */
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3010";
 
 export default defineConfig({
   testDir: "./tests/e2e",
