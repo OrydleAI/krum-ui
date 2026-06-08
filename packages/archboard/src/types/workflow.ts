@@ -52,6 +52,11 @@ export interface WorkflowNodeData {
   height?: number;
   // Original type tracking for collapsed groups
   originalType?: string;
+  // Scope-group flags (set by viewDerived, never persisted to model)
+  /** True for any node promoted to a scope-group boundary because it has visible C4 children. */
+  isScopeGroup?: boolean;
+  /** True only for view.scopeNodeId — the node that owns this child view (gets ZoomOut button). */
+  isMainScopeNode?: boolean;
   [key: string]: unknown;
 }
 

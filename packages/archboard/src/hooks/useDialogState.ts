@@ -15,8 +15,8 @@ export interface UseDialogStateReturn {
   
   // Group delete dialog
   showGroupDeleteDialog: boolean;
-  groupToDelete: { id: string; childCount: number } | null;
-  openGroupDeleteDialog: (groupId: string, childCount: number) => void;
+  groupToDelete: { id: string; isMultiView: boolean } | null;
+  openGroupDeleteDialog: (groupId: string, isMultiView: boolean) => void;
   closeGroupDeleteDialog: () => void;
 
   // Node delete dialog (always shown when deleting non-group nodes)
@@ -59,7 +59,7 @@ export function useDialogState(): UseDialogStateReturn {
 
   // Group delete dialog state
   const [showGroupDeleteDialog, setShowGroupDeleteDialog] = useState(false);
-  const [groupToDelete, setGroupToDelete] = useState<{ id: string; childCount: number } | null>(null);
+  const [groupToDelete, setGroupToDelete] = useState<{ id: string; isMultiView: boolean } | null>(null);
 
   const [showNodeDeleteDialog, setShowNodeDeleteDialog] = useState(false);
   const [nodeDeleteInfo, setNodeDeleteInfo] = useState<{
@@ -95,8 +95,8 @@ export function useDialogState(): UseDialogStateReturn {
   }, []);
 
   // Group delete dialog actions
-  const openGroupDeleteDialog = useCallback((groupId: string, childCount: number) => {
-    setGroupToDelete({ id: groupId, childCount });
+  const openGroupDeleteDialog = useCallback((groupId: string, isMultiView: boolean) => {
+    setGroupToDelete({ id: groupId, isMultiView });
     setShowGroupDeleteDialog(true);
   }, []);
 

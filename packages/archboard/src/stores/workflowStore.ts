@@ -24,7 +24,7 @@ import { deriveReactFlowNodes, deriveReactFlowEdges } from './viewDerived';
 import { detectVersion, migrateV1ToV2 } from '../utils/modelMigration';
 import { getNodeDimensions } from '../utils/nodeDimensions';
 import { GRID_SIZE } from '../utils/grid';
-import { GROUP_PADDING } from '../constants/canvas';
+import { GROUP_PADDING, GROUP_TOP_CLEARANCE } from '../constants/canvas';
 import { debugLog } from '../utils/debugLog';
 import {
   inferEdgeTypeFromHandleIds,
@@ -114,10 +114,10 @@ interface WorkflowState {
   // Node attachment/detachment actions
   detachNodeFromGroup: (nodeId: string) => void;
   attachNodeToGroup: (nodeId: string, groupId: string) => void;
+
+  // Derived group boundary refit
+  refitGroups: () => void;
   
-  // Group boundary management
-  updateParentGroupBoundaries: (changedGroupId: string) => void;
-  expandParentForChildGroup: (childGroupId: string) => void;
 
   // Context menu actions
   openMenu: (type: ContextMenuState['menuType'], position: { x: number; y: number }, id?: string) => void;
@@ -163,8 +163,6 @@ interface WorkflowState {
   getNodeByLabel: (label: string) => AppNode | undefined;
   getNodeLabelById: (id: string) => string;
 
-  // Group actions (from modules)
-  constrainChildGroupWithinParent: (childGroupId: string) => void;
 
   // C4 hierarchical collapse/expand
   collapseC4Node: (nodeId: string) => void;
@@ -337,314 +335,152 @@ function getNodeLayoutPosition(node: AppNode): WorkflowLayoutEntry {
 }
 
 /** Sync ALL current node positions (including dimensions in layout) to modelStore. */
+/**
+ * Recursively compute the absolute canvas position of a node.
+ * Nodes whose visual parentId comes from the c4 hierarchy (c4ParentId === parentId) have
+ * relative ReactFlow positions; all others (top-level, user-group children) store absolute.
+ */
+function computeAbsolutePos(
+  node: AppNode,
+  nodesById: Map<string, AppNode>,
+  visited = new Set<string>(),
+): { x: number; y: number } {
+  // c4-derived parenting: position is relative → recurse to parent for absolute
+  if (node.parentId && node.c4ParentId && node.parentId === node.c4ParentId) {
+    if (visited.has(node.id)) return node.position; // cycle guard
+    visited.add(node.id);
+    const parent = nodesById.get(node.parentId);
+    if (parent) {
+      const parentAbs = computeAbsolutePos(parent, nodesById, visited);
+      return { x: node.position.x + parentAbs.x, y: node.position.y + parentAbs.y };
+    }
+  }
+  // Top-level or user-group child: position is already in the right form
+  return node.position;
+}
+
 function syncAllPositionsToModelStore(nodes: AppNode[]): void {
   const ms = useModelStore.getState();
+  const nodesById = new Map(nodes.map((n) => [n.id, n]));
   const positions: Record<string, WorkflowLayoutEntry> = {};
   for (const node of nodes) {
-    positions[node.id] = getNodeLayoutPosition(node);
+    const layoutEntry = getNodeLayoutPosition(node);
+    const absPos = computeAbsolutePos(node, nodesById);
+    positions[node.id] = { ...layoutEntry, x: absPos.x, y: absPos.y };
   }
   ms.updateNodePositions(positions);
 }
 
-// ============================================================================
-// Boundary expansion/shrink constants
-// ============================================================================
-// MIN_PADDING: Minimum distance from group edge to any child node (enforced on all 4 sides)
-const MIN_PADDING = GROUP_PADDING;
-const SHRINK_THRESHOLD_MULTIPLIER = 1; // Shrink when difference > 1 grid step
 
-interface PositionChange {
-  id: string;
-  position?: { x: number; y: number };
-  dragging?: boolean;
-}
+// ============================================================================
+// Derived group boundaries — groups are purely derived envelopes of children
+// ============================================================================
 
 /**
- * Apply the full boundary expansion logic for a single group level:
- * - Expands right/bottom by growing style.width/style.height.
- * - Expands top/left by shifting the group's position AND re-offsetting all its
- *   direct children so they remain visually stable.
- *
- * Takes the child's position relative to the group and the current group node
- * (read from `modifiedNodes`).  Returns `modifiedNodes` with all updates applied.
+ * Refit all groups so their position/size is derived from children's absolute positions.
+ * Processes bottom-up (deepest groups first) so parent groups account for child group bounds.
+ * Children's absolute positions are preserved; only group pos/size and children's relative
+ * offsets change.
  */
-function applyGroupExpansionForChild(
-  modifiedNodes: AppNode[],
-  groupId: string,
-  childRelX: number,
-  childRelY: number,
-  childWidth: number,
-  childHeight: number,
-): AppNode[] {
-  const groupNode = modifiedNodes.find((n) => n.id === groupId);
-  if (!groupNode) return modifiedNodes;
+function refitGroupsFromChildren(nodes: AppNode[]): AppNode[] {
+  // Build mutable lookup — updated as we process each group so nested groups see fresh data
+  const byId = new Map(nodes.map((n) => [n.id, { ...n }]));
+  const childrenByParent = new Map<string, string[]>();
+  const groupIds = new Set<string>();
 
-  const groupWidth  = typeof groupNode.style?.width  === 'number' ? groupNode.style.width  : 300;
-  const groupHeight = typeof groupNode.style?.height === 'number' ? groupNode.style.height : 200;
-
-  const childRight  = childRelX + childWidth;
-  const childBottom = childRelY + childHeight;
-
-  let newWidth  = groupWidth;
-  let newHeight = groupHeight;
-  const posAdj  = { x: 0, y: 0 };
-
-  // Right boundary
-  if (childRight > groupWidth - MIN_PADDING) {
-    newWidth = Math.ceil((childRight + MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-  }
-
-  // Bottom boundary
-  if (childBottom > groupHeight - MIN_PADDING) {
-    newHeight = Math.ceil((childBottom + MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-  }
-
-  // Left boundary — shift group origin left and re-offset all direct children right
-  if (childRelX < MIN_PADDING) {
-    const gridExpansion = Math.ceil((MIN_PADDING - childRelX) / GRID_SIZE) * GRID_SIZE;
-    newWidth += gridExpansion;
-    posAdj.x = -gridExpansion;
-
-    modifiedNodes = modifiedNodes.map((n) =>
-      n.parentId === groupId
-        ? { ...n, position: { x: n.position.x + gridExpansion, y: n.position.y } }
-        : n
-    );
-  }
-
-  // Top boundary — shift group origin up and re-offset all direct children down
-  if (childRelY < MIN_PADDING) {
-    const gridExpansion = Math.ceil((MIN_PADDING - childRelY) / GRID_SIZE) * GRID_SIZE;
-    newHeight += gridExpansion;
-    posAdj.y = -gridExpansion;
-
-    modifiedNodes = modifiedNodes.map((n) =>
-      n.parentId === groupId
-        ? { ...n, position: { x: n.position.x, y: n.position.y + gridExpansion } }
-        : n
-    );
-  }
-
-  // Apply size + position change to the group itself
-  if (newWidth !== groupWidth || newHeight !== groupHeight || posAdj.x !== 0 || posAdj.y !== 0) {
-    modifiedNodes = modifiedNodes.map((n) =>
-      n.id === groupId
-        ? {
-            ...n,
-            position: { x: n.position.x + posAdj.x, y: n.position.y + posAdj.y },
-            style: { ...n.style, width: newWidth, height: newHeight },
-          }
-        : n
-    );
-  }
-
-  return modifiedNodes;
-}
-
-/**
- * Expand group boundaries when child nodes are dragged near or outside edges.
- * Handles the full ancestor chain:
- * - Immediate parent: uses the dragging child's new position.
- * - Each ancestor above: uses the updated position of the child group (which may
- *   have shifted due to the level below), propagating the expansion all the way up.
- */
-function expandGroupBoundariesInline(nodes: AppNode[], positionChanges: PositionChange[]): AppNode[] {
-  let modifiedNodes = [...nodes];
-
-  positionChanges.forEach((change) => {
-    const movingNode = nodes.find((n) => n.id === change.id);
-    if (!movingNode || !movingNode.parentId || !change.position) return;
-
-    // ── Level 0: immediate parent ────────────────────────────────────────────
-    const immediateParentId = movingNode.parentId;
-    const immediateParent = nodes.find((n) => n.id === immediateParentId && n.type === 'group');
-    if (!immediateParent) return;
-
-    const { width: nodeWidth, height: nodeHeight } = getNodeDimensions(movingNode);
-
-    modifiedNodes = applyGroupExpansionForChild(
-      modifiedNodes,
-      immediateParentId,
-      change.position.x,
-      change.position.y,
-      nodeWidth,
-      nodeHeight,
-    );
-
-    // ── Levels 1+: walk up ancestor chain ───────────────────────────────────
-    // After each iteration the child group may have shifted (top/left fix), so we
-    // re-read its updated position from modifiedNodes before checking the ancestor.
-    let childGroupId = immediateParentId;
-    // Guard against cycles in parentId data (prevents infinite loop)
-    const visitedAncestors = new Set<string>([immediateParentId]);
-
-    while (true) {
-      const childGroup = modifiedNodes.find((n) => n.id === childGroupId);
-      if (!childGroup?.parentId) break;
-
-      const ancestorId = childGroup.parentId;
-      if (visitedAncestors.has(ancestorId)) break; // cycle guard
-      visitedAncestors.add(ancestorId);
-
-      const ancestor   = modifiedNodes.find((n) => n.id === ancestorId && n.type === 'group');
-      if (!ancestor) break;
-
-      // Child group's current position relative to the ancestor (already updated)
-      const { width: cgWidth, height: cgHeight } = getNodeDimensions(childGroup);
-
-      modifiedNodes = applyGroupExpansionForChild(
-        modifiedNodes,
-        ancestorId,
-        childGroup.position.x,
-        childGroup.position.y,
-        cgWidth,
-        cgHeight,
-      );
-
-      childGroupId = ancestorId;
+  for (const node of nodes) {
+    if (node.type === 'group') groupIds.add(node.id);
+    if (node.parentId && node.type !== 'sticky-note') {
+      const siblings = childrenByParent.get(node.parentId) ?? [];
+      siblings.push(node.id);
+      childrenByParent.set(node.parentId, siblings);
     }
-  });
+  }
 
-  return modifiedNodes;
-}
+  // Only process groups that have children
+  const groupsToProcess = [...groupIds].filter((gId) => childrenByParent.has(gId));
+  if (groupsToProcess.length === 0) return nodes;
 
-/**
- * Refit a single group's position and size around its current children.
- * Works in absolute-coordinate space so it is correct regardless of nesting depth.
- *
- * Returns `modifiedNodes` with the group and its direct children updated.
- * The group position is recomputed from scratch; children get new relative positions
- * so their absolute positions are preserved.
- *
- * Only shrinks if the new size is more than one grid step smaller than the current
- * size (hysteresis guard).
- */
-function refitGroupAroundChildren(modifiedNodes: AppNode[], groupId: string): AppNode[] {
-  const groupNode = modifiedNodes.find((n) => n.id === groupId);
-  if (!groupNode) return modifiedNodes;
+  // Compute nesting depth for bottom-up ordering
+  const depthOf = (id: string, visited = new Set<string>()): number => {
+    const node = byId.get(id);
+    if (!node?.parentId || visited.has(id)) return 0;
+    visited.add(id);
+    return 1 + depthOf(node.parentId, visited);
+  };
+  groupsToProcess.sort((a, b) => depthOf(b) - depthOf(a)); // deepest first
 
-  const children = modifiedNodes.filter((n) => n.parentId === groupId);
-  if (children.length === 0) return modifiedNodes;
-
-  // Compute absolute positions of the group's origin by walking parent chain
-  const getAbsoluteGroupOrigin = (gId: string, visited = new Set<string>()): { x: number; y: number } => {
-    if (visited.has(gId)) return { x: 0, y: 0 }; // cycle guard
-    visited.add(gId);
-    const g = modifiedNodes.find((n) => n.id === gId);
-    if (!g) return { x: 0, y: 0 };
-    if (!g.parentId) return { x: g.position.x, y: g.position.y };
-    const parentOrigin = getAbsoluteGroupOrigin(g.parentId, visited);
-    return { x: parentOrigin.x + g.position.x, y: parentOrigin.y + g.position.y };
+  // Helper: walk parent chain to compute absolute position — always reads from byId (mutable)
+  const getAbsolutePos = (nodeId: string, visited = new Set<string>()): { x: number; y: number } => {
+    const node = byId.get(nodeId);
+    if (!node) return { x: 0, y: 0 };
+    if (!node.parentId || visited.has(nodeId)) return { x: node.position.x, y: node.position.y };
+    visited.add(nodeId);
+    const parentAbs = getAbsolutePos(node.parentId, visited);
+    return { x: node.position.x + parentAbs.x, y: node.position.y + parentAbs.y };
   };
 
-  const groupOrigin = getAbsoluteGroupOrigin(groupId);
+  for (const groupId of groupsToProcess) {
+    const groupNode = byId.get(groupId);
+    if (!groupNode) continue;
 
-  const childBounds = children.map((child) => {
-    const { width, height } = getNodeDimensions(child);
-    const absoluteX = groupOrigin.x + child.position.x;
-    const absoluteY = groupOrigin.y + child.position.y;
-    return { id: child.id, absoluteX, absoluteY, width, height };
-  });
+    const childIds = childrenByParent.get(groupId);
+    if (!childIds || childIds.length === 0) continue;
 
-  const minAbsX = Math.min(...childBounds.map((b) => b.absoluteX));
-  const minAbsY = Math.min(...childBounds.map((b) => b.absoluteY));
-  const maxAbsX = Math.max(...childBounds.map((b) => b.absoluteX + b.width));
-  const maxAbsY = Math.max(...childBounds.map((b) => b.absoluteY + b.height));
+    // Compute absolute positions and dimensions for all children
+    const childBounds = childIds.map((cId) => {
+      const child = byId.get(cId)!;
+      const abs = getAbsolutePos(cId);
+      const { width, height } = getNodeDimensions(child);
+      return { id: cId, absX: abs.x, absY: abs.y, width, height };
+    });
 
-  const newGroupX = Math.floor((minAbsX - MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-  const newGroupY = Math.floor((minAbsY - MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
+    const minX = Math.min(...childBounds.map((c) => c.absX));
+    const minY = Math.min(...childBounds.map((c) => c.absY));
+    const maxX = Math.max(...childBounds.map((c) => c.absX + c.width));
+    const maxY = Math.max(...childBounds.map((c) => c.absY + c.height));
 
-  const requiredWidth  = maxAbsX - minAbsX + MIN_PADDING * 2;
-  const requiredHeight = maxAbsY - minAbsY + MIN_PADDING * 2;
-  const gridAlignedWidth  = Math.ceil(requiredWidth  / GRID_SIZE) * GRID_SIZE;
-  const gridAlignedHeight = Math.ceil(requiredHeight / GRID_SIZE) * GRID_SIZE;
+    // Compute each edge independently so padding is symmetric after grid alignment
+    const left   = Math.floor((minX - GROUP_PADDING) / GRID_SIZE) * GRID_SIZE;
+    const right  = Math.ceil((maxX + GROUP_PADDING) / GRID_SIZE) * GRID_SIZE;
+    const top    = Math.floor((minY - GROUP_PADDING - GROUP_TOP_CLEARANCE) / GRID_SIZE) * GRID_SIZE;
+    const bottom = Math.ceil((maxY + GROUP_PADDING) / GRID_SIZE) * GRID_SIZE;
+    // groupAbsX/Y = the group's absolute canvas position (derived from children)
+    const groupAbsX = left;
+    const groupAbsY = top;
+    const newWidth  = Math.max(right - left, 150);
+    const newHeight = Math.max(bottom - top, 100);
 
-  const currentWidth  = typeof groupNode.style?.width  === 'number' ? groupNode.style.width  : 300;
-  const currentHeight = typeof groupNode.style?.height === 'number' ? groupNode.style.height : 200;
+    // Compute group position relative to its own parent (if nested)
+    let groupRelX = groupAbsX;
+    let groupRelY = groupAbsY;
+    if (groupNode.parentId) {
+      const parentAbs = getAbsolutePos(groupNode.parentId);
+      groupRelX = groupAbsX - parentAbs.x;
+      groupRelY = groupAbsY - parentAbs.y;
+    }
 
-  const shrinkThreshold = GRID_SIZE * SHRINK_THRESHOLD_MULTIPLIER;
-  const shouldShrinkWidth  = gridAlignedWidth  < currentWidth  - shrinkThreshold && gridAlignedWidth  >= requiredWidth;
-  const shouldShrinkHeight = gridAlignedHeight < currentHeight - shrinkThreshold && gridAlignedHeight >= requiredHeight;
+    // Update the group in our mutable map
+    byId.set(groupId, {
+      ...groupNode,
+      position: { x: groupRelX, y: groupRelY },
+      style: { ...groupNode.style, width: newWidth, height: newHeight },
+    });
 
-  if (!shouldShrinkWidth && !shouldShrinkHeight) return modifiedNodes;
-
-  const finalWidth  = shouldShrinkWidth  ? Math.max(gridAlignedWidth,  requiredWidth)  : currentWidth;
-  const finalHeight = shouldShrinkHeight ? Math.max(gridAlignedHeight, requiredHeight) : currentHeight;
-
-  // If the group itself has a parent, compute new relative position from the parent's
-  // (potentially updated) absolute origin; otherwise use absolute canvas coords.
-  let finalGroupX = newGroupX;
-  let finalGroupY = newGroupY;
-  if (groupNode.parentId) {
-    const parentOrigin = getAbsoluteGroupOrigin(groupNode.parentId);
-    finalGroupX = newGroupX - parentOrigin.x;
-    finalGroupY = newGroupY - parentOrigin.y;
+    // Rewrite each child's relative position so its absolute position is preserved.
+    // Child relative = childAbsolute - groupAbsolute
+    for (const cb of childBounds) {
+      const child = byId.get(cb.id);
+      if (!child) continue;
+      byId.set(cb.id, {
+        ...child,
+        position: { x: cb.absX - groupAbsX, y: cb.absY - groupAbsY },
+      });
+    }
   }
 
-  return modifiedNodes.map((node) => {
-    if (node.id === groupId) {
-      return {
-        ...node,
-        position: { x: finalGroupX, y: finalGroupY },
-        style: { ...node.style, width: finalWidth, height: finalHeight },
-      };
-    }
-    if (node.parentId === groupId) {
-      const cb = childBounds.find((b) => b.id === node.id);
-      if (cb) {
-        return {
-          ...node,
-          position: { x: cb.absoluteX - newGroupX, y: cb.absoluteY - newGroupY },
-        };
-      }
-    }
-    return node;
-  });
-}
-
-/**
- * Shrink group boundaries when child nodes are dropped after dragging.
- * Handles the full ancestor chain: after shrinking the immediate parent, re-runs
- * the refit for every ancestor up to the root so they all settle correctly.
- */
-function shrinkGroupBoundariesInline(nodes: AppNode[], positionChanges: PositionChange[]): AppNode[] {
-  let modifiedNodes = [...nodes];
-
-  // Collect immediate parent group IDs of all dropped nodes
-  const affectedGroupIds = new Set<string>();
-  positionChanges.forEach((change) => {
-    const movingNode = nodes.find((n) => n.id === change.id);
-    if (movingNode?.parentId) {
-      const parentGroup = nodes.find((n) => n.id === movingNode.parentId && n.type === 'group');
-      if (parentGroup) affectedGroupIds.add(parentGroup.id);
-    }
-  });
-
-  affectedGroupIds.forEach((groupId) => {
-    // Refit the immediate parent
-    modifiedNodes = refitGroupAroundChildren(modifiedNodes, groupId);
-
-    // Walk up and refit each ancestor so they all adjust to the now-updated child bounds
-    let currentId = groupId;
-    // Guard against cycles in parentId data (prevents infinite loop)
-    const visitedAncestors = new Set<string>([groupId]);
-    while (true) {
-      const current = modifiedNodes.find((n) => n.id === currentId);
-      if (!current?.parentId) break;
-
-      const ancestorId = current.parentId;
-      if (visitedAncestors.has(ancestorId)) break; // cycle guard
-      visitedAncestors.add(ancestorId);
-
-      const ancestor   = modifiedNodes.find((n) => n.id === ancestorId && n.type === 'group');
-      if (!ancestor) break;
-
-      modifiedNodes = refitGroupAroundChildren(modifiedNodes, ancestorId);
-      currentId = ancestorId;
-    }
-  });
-
-  return modifiedNodes;
+  // Rebuild the array preserving original order
+  return nodes.map((n) => byId.get(n.id) ?? n);
 }
 
 export const useWorkflowStore = create<WorkflowState>((set, get) => ({
@@ -708,9 +544,55 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       return;
     }
 
-    set((state) => ({ nodes: [...state.nodes, node], isDirty: true }));
-    // Sync to model store
-    useModelStore.getState().addModelNode(appNodeToModelNode(node), node.position);
+    // Sync to model store first, then re-derive so scope-group nesting is immediate
+    const ms = useModelStore.getState();
+    ms.addModelNode(appNodeToModelNode(node), node.position);
+
+    // Walk the new node's c4ParentId chain upward and pre-populate layout entries for
+    // any ancestor that is NOT the view's own scopeNodeId (already visible via passthrough)
+    // and does NOT yet have a layout entry. This makes alien nodes (from a different C4
+    // hierarchy) automatically bring their ancestor scope groups into the view on drop.
+    // Example: dropping Component B (c4Parent=Container B) into Container A's component view
+    // will auto-add Container B and System B as concentric scope-group boxes.
+    const activeView = ms.views[ms.activeViewId];
+    if (activeView && node.c4ParentId) {
+      const ANCESTOR_MARGIN = 60;
+      const layoutAdditions: Record<string, WorkflowLayoutEntry> = {};
+      // Use estimated sizes for position math only (not written to layout)
+      let curX = node.position.x;
+      let curY = node.position.y;
+      let curW = 200;
+      let curH = 100;
+      let ancestorId: string | null = node.c4ParentId;
+
+      while (ancestorId && ms.nodes[ancestorId] && ancestorId !== activeView.scopeNodeId) {
+        if (!activeView.layout[ancestorId] && !layoutAdditions[ancestorId]) {
+          // Position only — scope group size comes from rendering defaults (700x450)
+          const ax = curX - ANCESTOR_MARGIN;
+          const ay = curY - ANCESTOR_MARGIN;
+          layoutAdditions[ancestorId] = { x: ax, y: ay };
+          curX = ax;
+          curY = ay;
+          curW = curW + ANCESTOR_MARGIN * 2;
+          curH = curH + ANCESTOR_MARGIN * 2;
+        } else {
+          const existing = activeView.layout[ancestorId] ?? layoutAdditions[ancestorId];
+          if (existing) {
+            curX = existing.x;
+            curY = existing.y;
+            curW = (existing.width as number | undefined) ?? curW;
+            curH = (existing.height as number | undefined) ?? curH;
+          }
+        }
+        ancestorId = ms.nodes[ancestorId]?.c4ParentId ?? null;
+      }
+
+      if (Object.keys(layoutAdditions).length > 0) {
+        ms.updateNodePositions(layoutAdditions);
+      }
+    }
+
+    get().rederiveFromModel();
   },
 removeNode: (id) => {
   const state = get();
@@ -790,6 +672,10 @@ removeNode: (id) => {
     // For non-group nodes or groups with no children
     set({ nodes: state.nodes.filter((n) => n.id !== id), isDirty: true });
     useModelStore.getState().removeModelNode(id);
+    // If the removed node was inside a group, refit bounds
+    if (nodeToRemove.parentId) {
+      get().refitGroups();
+    }
   },
   updateNode: (id, updates) => {
     set((state) => {
@@ -874,10 +760,28 @@ removeNode: (id) => {
   // ReactFlow change handlers - single source of truth
   onNodesChange: (changes: NodeChange[]) => {
     const state = get();
-    
+
     // Apply changes using ReactFlow's applyNodeChanges
     let nextNodes = applyNodeChanges(changes, state.nodes) as AppNode[];
-    
+
+    // Restore positions for nodes that only had dimension changes (not position changes).
+    // applyNodeChanges can subtly adjust positions for parented nodes during measurement,
+    // causing cumulative drift on each rederive cycle.
+    const positionChangeIds = new Set(
+      changes.filter((c) => c.type === 'position').map((c) => (c as { id: string }).id)
+    );
+    const dimensionOnlyIds = new Set(
+      changes.filter((c) => c.type === 'dimensions').map((c) => (c as { id: string }).id)
+    );
+    for (const id of dimensionOnlyIds) {
+      if (positionChangeIds.has(id)) continue; // had an explicit position change — keep it
+      const original = state.nodes.find((n) => n.id === id);
+      const updated = nextNodes.find((n) => n.id === id);
+      if (original && updated && (original.position.x !== updated.position.x || original.position.y !== updated.position.y)) {
+        nextNodes = nextNodes.map((n) => n.id === id ? { ...n, position: original.position } : n);
+      }
+    }
+
     // Track dragging state for history
     const positionChanges = changes.filter((change): change is NodeChange & { 
       type: 'position'; 
@@ -899,21 +803,18 @@ removeNode: (id) => {
       } => change.type === 'dimensions'
     );
     
-    // Handle group boundary expansion during dragging.
-    // expandGroupBoundariesInline now walks the full ancestor chain atomically,
-    // so no separate deferred dispatch is needed.
+    // Refit group boundaries from children positions during drag.
     if (draggingChanges.length > 0) {
-      nextNodes = expandGroupBoundariesInline(nextNodes, draggingChanges);
+      nextNodes = refitGroupsFromChildren(nextNodes);
       set({ nodes: nextNodes, isDirty: true, wasDragging: true });
       // Sync positions + boundary changes to model store
       syncAllPositionsToModelStore(nextNodes);
       return;
     }
     
-    // Handle drop: shrink boundaries + save history.
-    // shrinkGroupBoundariesInline now walks the full ancestor chain atomically.
+    // Handle drop: refit group boundaries + save history.
     if (droppedChanges.length > 0 && state.wasDragging) {
-      nextNodes = shrinkGroupBoundariesInline(nextNodes, droppedChanges);
+      nextNodes = refitGroupsFromChildren(nextNodes);
       
       // Handle collapsed group position tracking
       for (const change of droppedChanges) {
@@ -1003,45 +904,31 @@ removeNode: (id) => {
       return;
     }
 
-    // Handle node resize: boundary rules should behave like drag/drop.
+    // Handle node dimension changes.
     if (dimensionChanges.length > 0) {
-      const resizedNodeIds = new Set(dimensionChanges.map((change) => change.id));
-      const resizedNodes = nextNodes.filter((node) => resizedNodeIds.has(node.id));
-      const boundaryCandidates = resizedNodes.filter((node) => !!node.parentId);
-      const syntheticPositionChanges = boundaryCandidates.map((node) => ({
-        id: node.id,
-        position: { x: node.position.x, y: node.position.y },
-      }));
       const isResizing = dimensionChanges.some((change) => change.resizing === true);
 
-      if (syntheticPositionChanges.length > 0) {
-        // While resizing, only expand to keep interaction smooth.
-        nextNodes = expandGroupBoundariesInline(
-          nextNodes,
-          syntheticPositionChanges.map((change) => ({ ...change, dragging: true }))
-        );
-
-        // On resize end, run shrink pass as well.
-        if (!isResizing) {
-          nextNodes = shrinkGroupBoundariesInline(
-            nextNodes,
-            syntheticPositionChanges.map((change) => ({ ...change, dragging: false }))
-          );
+      if (isResizing || state.wasResizing) {
+        // Actual user resize — refit groups and sync to model
+        const resizedNodeIds = new Set(dimensionChanges.map((change) => change.id));
+        const resizedNodes = nextNodes.filter((node) => resizedNodeIds.has(node.id));
+        const boundaryCandidates = resizedNodes.filter((node) => !!node.parentId);
+        if (boundaryCandidates.length > 0) {
+          nextNodes = refitGroupsFromChildren(nextNodes);
         }
+        set({ nodes: nextNodes, isDirty: true, wasDragging: false });
+        syncAllPositionsToModelStore(nextNodes);
+        if (isResizing) {
+          set({ wasResizing: true });
+        } else {
+          set({ wasResizing: false });
+          get().saveToHistory();
+        }
+      } else {
+        // Passive React Flow measurement — apply dimensions but do NOT refit or sync.
+        // This prevents group position jumps and layout corruption on rederive.
+        set({ nodes: nextNodes });
       }
-
-      set({ nodes: nextNodes, isDirty: true, wasDragging: false });
-      syncAllPositionsToModelStore(nextNodes);
-      if (isResizing) {
-        // Track that a user-initiated resize is in progress.
-        set({ wasResizing: true });
-      } else if (state.wasResizing) {
-        // Resize just ended — save history once and clear the flag.
-        set({ wasResizing: false });
-        get().saveToHistory();
-      }
-      // If !isResizing && !state.wasResizing this is a ReactFlow initial-measurement
-      // dimensions event (not a user action) — do NOT save history.
       return;
     }
 
@@ -1178,6 +1065,14 @@ removeNode: (id) => {
 
     addNode(newNode);
     addEdge(newEdge);
+  },
+
+  // Refit all group bounds from children positions
+  refitGroups: () => {
+    const state = get();
+    const refitted = refitGroupsFromChildren(state.nodes);
+    set({ nodes: refitted, isDirty: true });
+    syncAllPositionsToModelStore(refitted);
   },
 
   // Grouping, history, clipboard, and other actions are spread below
@@ -1499,6 +1394,7 @@ removeNode: (id) => {
 
     const rawNodes = deriveReactFlowNodes(ms.nodes, {}, view, ms.viewConfig);
     const rawEdges = deriveReactFlowEdges(ms.nodes, ms.edges, view, ms.viewConfig);
+
 
     const nodes = selectedNodeIds.size > 0
       ? rawNodes.map(n => selectedNodeIds.has(n.id) ? { ...n, selected: true } : n)

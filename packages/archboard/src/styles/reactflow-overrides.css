@@ -31,6 +31,8 @@
   --group-border-nested: var(--dashboard-border-strong);
   --group-border-selected: #3B82F6;
   --group-shadow-selected: 0 0 0 2px rgba(59, 130, 246, 0.3);
+  --scope-border-selected: #60A5FA;
+  --scope-shadow-selected: 0 0 0 2px rgba(96, 165, 250, 0.3);
 }
 
 /* Force all ReactFlow node types to have consistent styling */
@@ -85,6 +87,9 @@
   background-color: var(--group-bg) !important;
   border: 2px dashed var(--group-border) !important;
   border-radius: 0 !important;
+  /* Group body uses the same cursor as the canvas pane (grab/grabbing for pan).
+     The label/header area overrides to cursor: grab for node dragging. */
+  cursor: inherit !important;
   padding: 0 !important;
   z-index: 100 !important; /* Below edges, below regular nodes */
   /* Allow ReactFlow to use the style prop width/height - don't override */
@@ -103,14 +108,20 @@
   background-color: var(--group-bg-nested) !important;
 }
 
+/* Group drag-zone hover: blue border when hovering the draggable header strip */
+.archboard-scope .react-flow__node-group:has([data-drag-zone]:hover) {
+  border-color: var(--group-border-selected) !important;
+}
+
 /* Scope group: solid grey border (same hue as regular groups, but solid not dashed).
    Uses :has() to match the RF wrapper that contains [data-scope-group="true"]. */
 .archboard-scope .react-flow__node-group:has([data-scope-group="true"]) {
   border: 2px solid var(--group-border) !important;
 }
+/* Scope group selected: lighter blue to distinguish from regular group select */
 .archboard-scope .react-flow__node-group.selected:has([data-scope-group="true"]) {
-  border-color: var(--group-border-selected) !important;
-  box-shadow: var(--group-shadow-selected) !important;
+  border-color: var(--scope-border-selected) !important;
+  box-shadow: var(--scope-shadow-selected) !important;
 }
 
 /* Keep selection styling for edges */

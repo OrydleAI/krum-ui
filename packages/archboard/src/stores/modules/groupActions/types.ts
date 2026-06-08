@@ -15,10 +15,6 @@ export interface GroupActionsInterface {
   detachNodeFromGroup: (nodeId: string) => void;
   attachNodeToGroup: (nodeId: string, groupId: string) => void;
 
-  // Group boundary management
-  updateParentGroupBoundaries: (changedGroupId: string) => void;
-  constrainChildGroupWithinParent: (childGroupId: string) => void;
-  expandParentForChildGroup: (childGroupId: string) => void;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

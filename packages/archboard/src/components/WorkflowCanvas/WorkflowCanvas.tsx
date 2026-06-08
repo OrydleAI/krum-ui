@@ -27,7 +27,8 @@ import type { Edge, Node, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useWorkflowStore, appEdgeToModelEdge } from '../../stores/workflowStore';
 import { useModelStore } from '../../stores/modelStore';
 import { useSmartAutosave } from '../../utils/smartAutosave';
-import { autoLayoutNodes, getHierarchicalLayout, getC4Layout, lockGroupChildrenPositions } from '../../utils/layout';
+import { autoLayoutNodes, getHierarchicalLayout } from '../../utils/layout';
+import { getC4Layout } from '../../utils/c4Layout';
 import { EdgeContextProvider } from './EdgeContext';
 import { edgeTypes } from './edgeTypes';
 import WorkflowConnectionLine from './WorkflowConnectionLine';
@@ -38,7 +39,7 @@ import { GroupDeleteDialog } from './GroupDeleteDialog';
 import { NodeDeleteDialog } from './NodeDeleteDialog';
 import ColorPicker from './ColorPicker';
 import { nodeTypes } from './nodeTypes';
-import type { WorkflowCanvasRef, WorkflowJSON, NodeType, AppNode, AppEdge, WorkflowNodeType } from '../../types/workflow';
+import type { WorkflowCanvasRef, WorkflowJSON, NodeType, AppNode, AppEdge, WorkflowNodeType, WorkflowLayoutEntry } from '../../types/workflow';
 import { snapToGrid, GRID_SIZE } from '../../utils/grid';
 import { debugLog } from '../../utils/debugLog';
 import { mapLegacyTypeToCanonicalType } from '../../utils/nodeRegistry';
@@ -367,6 +368,15 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         return;
       }
 
+      // Scope groups' visual parentId is managed by C4 derivation (c4ParentId chain),
+      // not by manual drag-attachment. Attaching them to a group would be overridden
+      // on the next rederive, causing the "weird-then-normal" visual glitch.
+      if ((node.data as Record<string, unknown>)?.isScopeGroup === true) {
+        setDraggedNodeId(null);
+        setPotentialAttachGroup(null);
+        return;
+      }
+
       // Read current nodes from ref - always up to date, no stale closure
       const currentNodes = nodesRef.current;
 
@@ -565,13 +575,12 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             data: {
               label: `Group ${groupCount}`,
             },
-            ...(activeScopeNodeId ? { c4ParentId: activeScopeNodeId } : {}),
             style: { width: 480, height: 240 },
           } as AppNode;
+          // addNode syncs to model (addModelNode internally) and re-derives immediately.
+          // Groups are purely visual — they never inherit c4ParentId or C4 hierarchy.
           addNode(groupNode);
-          const ms = useModelStore.getState();
-          ms.addModelNode({ id: groupNode.id, type: 'group', data: { ...groupNode.data } }, snappedPosition);
-          ms.updateGroupStyle(groupNode.id, { width: 480, height: 240 });
+          useModelStore.getState().updateGroupStyle(groupNode.id, { width: 480, height: 240 });
           saveToHistory();
           setIsPaletteOpen(false);
           setAutoConnectSourceNodeId(null);
@@ -822,18 +831,65 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
       const view = ms.views[ms.activeViewId];
       const overrides = view?.membership?.overrides ?? {};
 
-      // Merge new nodeId into addNodeIds
-      const nextAddNodeIds = Array.from(new Set([...(overrides.addNodeIds ?? []), nodeId]));
+      // Walk the c4 ancestor chain FIRST to collect ancestor IDs before updating overrides.
+      const ancestorIds: string[] = [];
+      const layoutAdditions: Record<string, WorkflowLayoutEntry> = {};
 
-        // CRITICAL: also strip nodeId from removeNodeIds — it has "final authority"
-        // in resolveVisibleSets, so leaving it there would keep the node hidden
-        // even after the user explicitly adds it back to the view.
-        const nextRemoveNodeIds = (overrides.removeNodeIds ?? []).filter((id: string) => id !== nodeId);
+      if (view) {
+        const ANCESTOR_MARGIN = 60;
+
+        // Ensure the node itself has a layout entry (position only — size from component defaults).
+        if (!view.layout[nodeId]) {
+          layoutAdditions[nodeId] = { x: 100, y: 100 };
+        }
+
+        // Use estimated sizes for position math only (not written to layout)
+        let curX = (view.layout[nodeId]?.x ?? 100);
+        let curY = (view.layout[nodeId]?.y ?? 100);
+        let curW = (view.layout[nodeId]?.width as number | undefined) ?? 200;
+        let curH = (view.layout[nodeId]?.height as number | undefined) ?? 100;
+        let ancestorId: string | null = ms.nodes[nodeId]?.c4ParentId ?? null;
+
+        while (ancestorId && ms.nodes[ancestorId] && ancestorId !== view.scopeNodeId) {
+          ancestorIds.push(ancestorId);
+          if (!view.layout[ancestorId] && !layoutAdditions[ancestorId]) {
+            // Position only — scope group size comes from rendering defaults (700x450)
+            const ax = curX - ANCESTOR_MARGIN;
+            const ay = curY - ANCESTOR_MARGIN;
+            layoutAdditions[ancestorId] = { x: ax, y: ay };
+            curX = ax;
+            curY = ay;
+            curW = curW + ANCESTOR_MARGIN * 2;
+            curH = curH + ANCESTOR_MARGIN * 2;
+          } else {
+            const existing = view.layout[ancestorId] ?? layoutAdditions[ancestorId];
+            if (existing) {
+              curX = existing.x;
+              curY = existing.y;
+              curW = (existing.width as number | undefined) ?? curW;
+              curH = (existing.height as number | undefined) ?? curH;
+            }
+          }
+          ancestorId = ms.nodes[ancestorId]?.c4ParentId ?? null;
+        }
+      }
+
+      // Build final overrides in a SINGLE call — strip nodeId + ancestors from removeNodeIds
+      const stripSet = new Set([nodeId, ...ancestorIds]);
+      const nextAddNodeIds = Array.from(new Set([...(overrides.addNodeIds ?? []), nodeId]));
+      const nextRemoveNodeIds = (overrides.removeNodeIds ?? []).filter(
+        (id: string) => !stripSet.has(id)
+      );
 
       ms.setDerivedOverrides(ms.activeViewId, {
         addNodeIds: nextAddNodeIds,
         removeNodeIds: nextRemoveNodeIds,
       });
+
+      // Write layout entries for node + ancestors
+      if (Object.keys(layoutAdditions).length > 0) {
+        ms.updateNodePositions(layoutAdditions);
+      }
 
       rederiveFromModel();
     }, [rederiveFromModel]);
@@ -891,46 +947,24 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     const autoLayout = useCallback(() => {
       if (nodes.length === 0) return;
 
-      const selectedNodes = nodes.filter(n => n.selected);
-      const nodesToLayout = selectedNodes.length > 0 ? selectedNodes : nodes;
-
-      // When laying out selected nodes, include edges that touch the selection
-      const selectedIds = new Set(selectedNodes.map(n => n.id));
-      const relevantEdges = selectedNodes.length > 0
-        ? edges.filter(e => selectedIds.has(e.source) || selectedIds.has(e.target))
-        : edges;
+      // Read viewLayout at call-time to avoid reactive dependency on the layout
+      // object (which changes on every position update and would cause infinite loops)
+      const modelState = useModelStore.getState();
+      const currentViewLayout = modelState.views[modelState.activeViewId]?.layout ?? {};
 
       const { nodes: layoutedNodes, edges: layoutedEdges } = getC4Layout(
-        nodesToLayout,
-        relevantEdges,
+        nodes,
+        edges,
         viewKind,
+        activeScopeNodeId,
+        currentViewLayout,
         { rankSep: 150, nodeSep: 100 },
       );
 
-      const lockedNodes = lockGroupChildrenPositions(nodes, layoutedNodes);
-
-      // Merge back if only selected were laid out
-      let finalNodes: AppNode[];
-      if (selectedNodes.length > 0) {
-        const layoutedMap = new Map(lockedNodes.map(n => [n.id, n]));
-        finalNodes = nodes.map(n => layoutedMap.get(n.id) || n) as AppNode[];
-      } else {
-        finalNodes = lockedNodes as AppNode[];
-      }
-
-      // Merge layouted edges back (preserve edges not included in layout)
-      let finalEdges: AppEdge[];
-      if (selectedNodes.length > 0) {
-        const layoutedEdgeMap = new Map(layoutedEdges.map(e => [e.id, e]));
-        finalEdges = edges.map(e => (layoutedEdgeMap.get(e.id) as AppEdge) || e);
-      } else {
-        finalEdges = layoutedEdges as AppEdge[];
-      }
-
-      setStoreNodes(finalNodes);
-      setStoreEdges(finalEdges);
+      setStoreNodes(layoutedNodes as AppNode[]);
+      setStoreEdges(layoutedEdges as AppEdge[]);
       saveToHistory();
-    }, [nodes, edges, viewKind, setStoreNodes, setStoreEdges, saveToHistory]);
+    }, [nodes, edges, viewKind, activeScopeNodeId, setStoreNodes, setStoreEdges, saveToHistory]);
 
     const { isMultiSelectMode: _isMultiSelectMode, handleDelete } = useKeyboardShortcuts({
       refs: {
@@ -1181,40 +1215,23 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
     }, [closeRenameDialog]);
 
     // Group deletion handlers
-    const handleGroupDeleteGroupOnly = useCallback(() => {
+    const handleGroupDeleteFromView = useCallback(() => {
+      if (groupToDelete) {
+        const ms = useModelStore.getState();
+        ms.hideNodesFromActiveView([groupToDelete.id]);
+        rederiveFromModel();
+        saveToHistory();
+        closeGroupDeleteDialog();
+      }
+    }, [groupToDelete, rederiveFromModel, saveToHistory, closeGroupDeleteDialog]);
+
+    const handleGroupDeleteFromModel = useCallback(() => {
       if (groupToDelete) {
         removeNode(groupToDelete.id);
+        saveToHistory();
         closeGroupDeleteDialog();
       }
-    }, [groupToDelete, removeNode, closeGroupDeleteDialog]);
-
-    const handleGroupDeleteWithChildren = useCallback(() => {
-      if (groupToDelete) {
-        const group = nodes.find(n => n.id === groupToDelete.id);
-        if (group && group.type === 'group') {
-          // Recursively find all descendants (children, grandchildren, etc.)
-          const getAllDescendants = (parentId: string): string[] => {
-            const children = nodes.filter(n => n.parentId === parentId);
-            const descendantIds: string[] = [];
-            for (const child of children) {
-              descendantIds.push(child.id);
-              // Recursively get grandchildren, great-grandchildren, etc.
-              descendantIds.push(...getAllDescendants(child.id));
-            }
-            return descendantIds;
-          };
-          
-          const allDescendantIds = getAllDescendants(group.id);
-          
-          // Delete all descendants first (in reverse order to delete deepest first)
-          allDescendantIds.reverse().forEach(id => removeNode(id));
-          
-          // Then delete the group
-          removeNode(group.id);
-        }
-        closeGroupDeleteDialog();
-      }
-    }, [groupToDelete, nodes, removeNode, closeGroupDeleteDialog]);
+    }, [groupToDelete, removeNode, saveToHistory, closeGroupDeleteDialog]);
 
     const handleGroupDeleteCancel = useCallback(() => {
       closeGroupDeleteDialog();
@@ -1591,7 +1608,7 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
             autoPanOnNodeDrag={false} // Prevent auto-pan which might interfere with selection
             className="w-full h-full bg-gray-900"
           >
-            <Controls onInteractiveChange={setIsInteractive}>
+            <Controls onInteractiveChange={setIsInteractive} fitViewOptions={{ padding: IMPERATIVE_FIT_VIEW_PADDING, minZoom: FIT_VIEW_MIN_ZOOM, maxZoom: FIT_VIEW_MAX_ZOOM }}>
               <button
                 onClick={autoLayout}
                 className="react-flow__controls-button"
@@ -1745,9 +1762,9 @@ const WorkflowCanvasComponent = forwardRef<WorkflowCanvasRef, WorkflowCanvasProp
         {/* Group Delete Dialog */}
         <GroupDeleteDialog
           isOpen={showGroupDeleteDialog}
-          childCount={groupToDelete?.childCount ?? 0}
-          onDeleteGroupOnly={handleGroupDeleteGroupOnly}
-          onDeleteWithChildren={handleGroupDeleteWithChildren}
+          isMultiView={groupToDelete?.isMultiView ?? false}
+          onDeleteFromView={handleGroupDeleteFromView}
+          onDeleteFromModel={handleGroupDeleteFromModel}
           onCancel={handleGroupDeleteCancel}
         />
 

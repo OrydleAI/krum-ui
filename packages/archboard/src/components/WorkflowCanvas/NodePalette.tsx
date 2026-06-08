@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useCallback } from 'react';
-import { BoxSelect, Cog, Database, Globe, Package, User, ChevronRight, Plus } from 'lucide-react';
+import { SquareDashed, Cog, Database, Globe, Package, User, ChevronRight, Plus } from 'lucide-react';
 import type { NodeType, ViewKind, ModelNode } from '../../types/workflow';
 import { useModelStore } from '../../stores/modelStore';
 import { getPaletteNodeTypesForView, resolveVisibleSets } from '../../stores/viewDerived';
@@ -106,7 +106,7 @@ function renderPaletteIcon(iconKey: PaletteItem['iconKey']): React.JSX.Element {
     case 'component':
       return <Cog className={iconClass} />;
     case 'group':
-      return <BoxSelect className={iconClass} />;
+      return <SquareDashed className={iconClass} />;
     default:
       return <Package className={iconClass} />;
   }
@@ -121,7 +121,7 @@ function renderSmallIcon(c4Type: string): React.JSX.Element {
     case 'container': return <Package className={cls} style={iconStyle} />;
     case 'store': return <Database className={cls} style={iconStyle} />;
     case 'component': return <Cog className={cls} style={iconStyle} />;
-    case 'group': return <BoxSelect className={cls} style={iconStyle} />;
+    case 'group': return <SquareDashed className={cls} style={iconStyle} />;
     default: return <Package className={cls} style={iconStyle} />;
   }
 }
@@ -200,7 +200,8 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = ({
   const { node, children, isVisible } = treeNode;
   const hasChildren = children.length > 0;
   const isExpanded = expandedIds.has(node.id);
-  const c4Type = node.data?.c4Type ?? '';
+  // Groups have node.type === 'group' but no c4Type — use node.type as the icon key
+  const c4Type = node.type === 'group' ? 'group' : (node.data?.c4Type ?? '');
   const label = node.data?.label ?? node.id;
 
   const handleRowClick = () => {
@@ -365,6 +366,8 @@ const NodePalette: React.FC<NodePaletteProps> = ({
     const { nodeIds } = resolveVisibleSets(modelNodes, modelEdges, view, viewConfig);
 
     const relevant = Object.values(modelNodes).filter((node) => {
+      // Always include group nodes so they appear in the palette and can be added back
+      if (node.type === 'group') return true;
       const c4Type = node.data?.c4Type ?? '';
       return allowedTypes.includes(c4Type);
     });

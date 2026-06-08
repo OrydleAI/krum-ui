@@ -25,7 +25,6 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
               x: absoluteX,
               y: absoluteY,
             },
-            extent: undefined,
           };
         }
         return n;
@@ -45,7 +44,7 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
         model.setNodeParent(nodeId, undefined);
         model.updateNodePosition(nodeId, detachedNode.position);
       }
-      get().syncPositionsToModel();
+      get().refitGroups();
     }
   },
 
@@ -97,7 +96,6 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
               x: relativeX,
               y: relativeY,
             },
-            extent: 'parent' as const,
             draggable: true,
           };
         }
@@ -110,7 +108,7 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
       };
     });
 
-    // CRITICAL FIX: Update boundaries after attaching
+    // Sync parent change to model and refit group bounds
     if (get) {
       const currentState = get();
       const attachedNode = currentState.nodes.find((node: Node) => node.id === nodeId);
@@ -119,8 +117,7 @@ export const createNodeAttachmentActions = (set: any, get?: any) => ({
         model.setNodeParent(nodeId, groupId);
         model.updateNodePosition(nodeId, attachedNode.position);
       }
-      get().updateGroupBoundary(groupId);
-      get().syncPositionsToModel();
+      get().refitGroups();
     }
   },
 });

@@ -39,12 +39,12 @@ export const ERROR_MESSAGE_DURATION_MS = 3000;
 export const SUCCESS_MESSAGE_DURATION_MS = 3000;
 
 /** Fit view configuration */
-export const FIT_VIEW_PADDING = 0.1;
+export const FIT_VIEW_PADDING = 0.5;
 export const FIT_VIEW_MIN_ZOOM = 0.1;
 export const FIT_VIEW_MAX_ZOOM = 2;
 
 /** Imperative API fit view configuration (slightly different padding) */
-export const IMPERATIVE_FIT_VIEW_PADDING = 0.15;
+export const IMPERATIVE_FIT_VIEW_PADDING = 0.5;
 
 /** Delay for fitting view after workflow import */
 export const FIT_VIEW_DELAY_MS = 100;

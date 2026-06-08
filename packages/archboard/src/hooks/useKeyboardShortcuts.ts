@@ -54,7 +54,7 @@ export interface UseKeyboardShortcutsOptions {
   actions: KeyboardShortcutActions;
   ui: KeyboardShortcutUI;
   config: KeyboardShortcutConfig;
-  openGroupDeleteDialog: (groupId: string, childCount: number) => void;
+  openGroupDeleteDialog: (groupId: string, isMultiView: boolean) => void;
   openNodeDeleteDialog: (
     nodeIds: string[],
     totalViewCount: number,
@@ -92,15 +92,29 @@ export function useKeyboardShortcuts(
     
     // Check if we need to show group delete dialog
     const selectedNodeIds = store.nodes.filter(n => n.selected).map(n => n.id);
-    const groupWithChildren = store.nodes.find(n => 
-      selectedNodeIds.includes(n.id) && 
-      n.type === 'group' && 
-      store.nodes.some(child => child.parentId === n.id)
+    // Check if any selected node is a group
+    const selectedGroup = store.nodes.find(n =>
+      selectedNodeIds.includes(n.id) &&
+      (n.type === 'group' || n.type === 'collapsed-group')
     );
-    
-    if (groupWithChildren) {
-      const childCount = store.nodes.filter(child => child.parentId === groupWithChildren.id).length;
-      openGroupDeleteDialog(groupWithChildren.id, childCount);
+
+    if (selectedGroup) {
+      const ms = useModelStore.getState();
+      const hasChildren = Object.values(ms.nodes).some(n => n.parentId === selectedGroup.id);
+      const viewCount = Object.values(ms.views).filter(v => {
+        const { nodeIds: vis } = resolveVisibleSets(ms.nodes, ms.edges, v, ms.viewConfig);
+        return vis.has(selectedGroup.id);
+      }).length;
+      const isMultiView = viewCount > 1;
+
+      // Single-view empty group: delete directly, no dialog needed
+      if (!isMultiView && !hasChildren) {
+        useWorkflowStore.getState().removeNode(selectedGroup.id);
+        useWorkflowStore.getState().saveToHistory();
+        return true;
+      }
+
+      openGroupDeleteDialog(selectedGroup.id, isMultiView);
       return true;
     }
 

@@ -2,20 +2,24 @@ import React from 'react';
 
 interface GroupDeleteDialogProps {
   isOpen: boolean;
-  childCount: number;
-  onDeleteGroupOnly: () => void;
-  onDeleteWithChildren: () => void;
+  /** Whether the group exists in multiple views — controls "Remove from this view" option */
+  isMultiView: boolean;
+  onDeleteFromView: () => void;
+  onDeleteFromModel: () => void;
   onCancel: () => void;
 }
 
 /**
- * Modal dialog for confirming group deletion with options to keep or delete children.
+ * Modal dialog for confirming group deletion.
+ * - Multi-view groups: offers "Remove from this view" + "Delete from model"
+ * - Single-view groups (with children): offers only "Delete from model"
+ * - Single-view empty groups: handled at call site (direct delete, no dialog)
  */
 export function GroupDeleteDialog({
   isOpen,
-  childCount,
-  onDeleteGroupOnly,
-  onDeleteWithChildren,
+  isMultiView,
+  onDeleteFromView,
+  onDeleteFromModel,
   onCancel,
 }: GroupDeleteDialogProps): React.ReactElement | null {
   if (!isOpen) return null;
@@ -39,26 +43,27 @@ export function GroupDeleteDialog({
       >
         <h3 className="text-base font-semibold text-[#E5E5E5] mb-1">Delete Group</h3>
         <p className="text-sm text-[#888888] mb-6 leading-relaxed">
-          This group contains {childCount} {childCount === 1 ? 'item' : 'items'}.
-          Choose what to do with {childCount === 1 ? 'it' : 'them'}.
+          Choose how to remove this group.
         </p>
         <div className="flex flex-col gap-2">
+          {isMultiView && (
+            <button
+              onClick={onDeleteFromView}
+              className="w-full px-4 py-3 bg-[#1F1F1F] border border-[#333333] rounded-none text-left transition-colors hover:border-[#404040] hover:bg-[#262626]"
+            >
+              <div className="text-sm font-medium text-[#E5E5E5]">Remove from this view</div>
+              <div className="text-xs text-[#888888] mt-0.5">
+                Hide the group from this diagram — it remains in other views and the model
+              </div>
+            </button>
+          )}
           <button
-            onClick={onDeleteGroupOnly}
-            className="w-full px-4 py-3 bg-[#1F1F1F] border border-[#333333] rounded-none text-left transition-colors hover:border-[#404040] hover:bg-[#262626]"
-          >
-            <div className="text-sm font-medium text-[#E5E5E5]">Delete group only</div>
-            <div className="text-xs text-[#888888] mt-0.5">
-              Keep the {childCount} {childCount === 1 ? 'item' : 'items'} and remove them from the group
-            </div>
-          </button>
-          <button
-            onClick={onDeleteWithChildren}
+            onClick={onDeleteFromModel}
             className="w-full px-4 py-3 bg-transparent border border-[rgba(255,74,74,0.25)] rounded-none text-left transition-colors hover:bg-[rgba(255,74,74,0.08)] hover:border-[rgba(255,74,74,0.45)]"
           >
-            <div className="text-sm font-medium text-[#FF4A4A]">Delete group and all contents</div>
+            <div className="text-sm font-medium text-[#FF4A4A]">Delete from model</div>
             <div className="text-xs text-[#888888] mt-0.5">
-              Permanently delete the group and all {childCount} {childCount === 1 ? 'item' : 'items'} inside it
+              Permanently remove the group from all views
             </div>
           </button>
           <button

@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Cog, FileCode2, Globe, Group, Package, User, ZoomOut } from 'lucide-react';
+import { Cog, FileCode2, Globe, Group, Package, User, ZoomIn, ZoomOut } from 'lucide-react';
 import { NodeResizer, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { useWorkflowStore } from '../../stores/workflowStore';
+import { useModelStore } from '../../stores/modelStore';
 import { getNodeType } from '../../utils/nodeRegistry';
 import {
   NODE_MIN_WIDTH,
@@ -112,7 +113,8 @@ function renderNodeIcon(iconKey: string | undefined): React.JSX.Element | null {
 }
 
 const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: WorkflowNodeProps) {
-  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goToParentView, pendingInlineEditNodeId, clearPendingInlineEditNodeId } = useWorkflowStore();
+  const { setSelectedNodes, expandCollapsedNode, updateNode, saveToHistory, goToParentView, navigateTo, rederiveFromModel, pendingInlineEditNodeId, clearPendingInlineEditNodeId } = useWorkflowStore();
+  const openChildView = useModelStore((s) => s.openChildView);
   const [isEditing, setIsEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(data.label);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -414,14 +416,17 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
         aria-selected={selected}
         {...(isScopeGroup ? { 'data-scope-group': 'true' } : {})}
       >
-        <NodeResizer
-          isVisible={selected}
-          minWidth={120}
-          minHeight={80}
-        />
+        {/* NodeResizer removed — group size is derived from children */}
+        {/* Drag zones — border edges + header strip. Enables drag, grab cursor, and
+            hover border highlight via CSS :has([data-drag-zone]:hover).
+            The interior (where children live) is left uncovered so events pass through. */}
+        <div data-drag-zone="true" style={{ position: 'absolute', top: -4, left: -4, right: -4, height: 40, pointerEvents: 'all', cursor: 'grab' }} onClick={handleNodeClick} />
+        <div data-drag-zone="true" style={{ position: 'absolute', top: 36, left: -4, width: 8, bottom: -4, pointerEvents: 'all', cursor: 'grab' }} />
+        <div data-drag-zone="true" style={{ position: 'absolute', top: 36, right: -4, width: 8, bottom: -4, pointerEvents: 'all', cursor: 'grab' }} />
+        <div data-drag-zone="true" style={{ position: 'absolute', bottom: -4, left: -4, right: -4, height: 8, pointerEvents: 'all', cursor: 'grab' }} />
         {/* Group label — absolutely pinned to top-left; re-enable pointer events so label is clickable/editable */}
         <div
-          style={{ position: 'absolute', top: 6, left: 10, pointerEvents: 'all', display: 'flex', alignItems: 'center', gap: 4 }}
+          style={{ position: 'absolute', top: 6, left: 10, pointerEvents: 'all', display: 'flex', alignItems: 'center', gap: 4, cursor: 'grab' }}
           onClick={handleNodeClick}
         >
           {nodeIconElement ? <span className="text-slate-400" aria-hidden="true">{nodeIconElement}</span> : null}
@@ -448,8 +453,10 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
             </span>
           )}
         </div>
-        {/* Drill-out button — only on scope groups; mirrors the drill-in pattern on TerminalSystemNode */}
-        {isScopeGroup && (
+        {/* Drill button — exactly one per scope-group node, always at top-right.
+            isMainScopeNode = you are currently inside this node's view → show drill-out.
+            Other scope-groups = intermediate containers with a child view → show drill-in. */}
+        {data.isMainScopeNode ? (
           <button
             className="nodrag absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-slate-700/60 group/drill"
             style={{ pointerEvents: 'all' }}
@@ -459,7 +466,25 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
           >
             <ZoomOut className="h-4 w-4 text-slate-400 transition-transform group-hover/drill:scale-110 group-hover/drill:text-blue-400" />
           </button>
-        )}
+        ) : isScopeGroup ? (
+          <button
+            className="nodrag absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-slate-700/60 group/drill-in"
+            style={{ pointerEvents: 'all' }}
+            onClick={(e) => {
+              e.stopPropagation();
+              const childViewId = openChildView(id);
+              if (childViewId) {
+                navigateTo(childViewId);
+              } else {
+                rederiveFromModel();
+              }
+            }}
+            title="Drill into"
+            aria-label="Drill into"
+          >
+            <ZoomIn className="h-4 w-4 text-slate-400 transition-transform group-hover/drill-in:scale-110 group-hover/drill-in:text-blue-400" />
+          </button>
+        ) : null}
         {/* Scope + type footer — pinned to bottom-left */}
         <div
           style={{
@@ -477,7 +502,11 @@ const WorkflowNode = memo(function WorkflowNode({ id, data, selected, type }: Wo
               {data.scope}
             </span>
           )}
-          <span className="text-xs font-medium text-slate-500">Group</span>
+          <span className="text-xs font-medium text-slate-500">
+            {isScopeGroup && data.c4Type
+              ? data.c4Type.charAt(0).toUpperCase() + data.c4Type.slice(1)
+              : 'Group'}
+          </span>
         </div>
       </div>
     );

@@ -7,6 +7,7 @@
 - This plan may be edited and expanded during execution as implementation reveals new details.
 - **Parallelism**: Execute independent phases in parallel. Phases with `Depends on: none` can run concurrently. Phases with explicit dependencies wait until those complete.
 - **No blocked phases** — all work is self-contained within the worktree.
+- High level plan is written to .c4-layout-high-level-plan.md for quick reference.
 
 ---
 
