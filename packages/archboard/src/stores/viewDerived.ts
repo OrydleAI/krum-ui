@@ -42,8 +42,10 @@ import {
   DEFAULT_STICKY_NOTE_WIDTH,
   DEFAULT_STICKY_NOTE_HEIGHT,
   GROUP_PADDING,
+  GROUP_TOP_CLEARANCE,
 } from '../constants/canvas';
 import { GRID_SIZE } from '../utils/grid';
+import { getNodeType, mapLegacyTypeToCanonicalType } from '../utils/nodeRegistry';
 
 // ============================================================================
 // Constants
@@ -52,8 +54,6 @@ const EDGE_STROKE_COLOR = '#b1b1b7';
 const EDGE_STROKE_WIDTH = 2;
 const PROXY_EDGE_STROKE_COLOR = '#94a3b8'; // slightly lighter for proxy edges
 const PROXY_EDGE_DASH_ARRAY = '6 3';
-const MIN_PADDING = GROUP_PADDING;
-const SHRINK_THRESHOLD_MULTIPLIER = 1;
 
 // ============================================================================
 // Visibility Helpers
@@ -134,6 +134,191 @@ export function findCollapsedAncestor(
  * - All positions come from view.layout
  * - parentId from model for non-collapsed hierarchy
  */
+// ---------------------------------------------------------------------------
+// Scope-group derivation helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Determine which nodes should be rendered as scope-group boundaries in this view.
+ * A node becomes a scope-group if it has ≥1 visible C4 child in the current view,
+ * or if it is the view's explicit scopeNodeId (with a layout entry).
+ */
+function computeScopeGroupIds(
+  modelNodes: Record<string, ModelNode>,
+  visibleNodeIds: Set<string> | null,
+  view: ViewDefinition,
+): Set<string> {
+  const ids = new Set<string>();
+
+  // Always include the view's explicit scope node — independent of whether a resolver is active.
+  // This ensures the main scope boundary renders as a group even when viewConfig is not provided.
+  if (view.scopeNodeId && view.layout[view.scopeNodeId] && modelNodes[view.scopeNodeId]) {
+    ids.add(view.scopeNodeId);
+  }
+
+  if (visibleNodeIds === null) return ids; // dynamic intermediate scope-groups require resolver
+
+  for (const node of Object.values(modelNodes)) {
+    // Only nodes visible in THIS view can promote their C4 parent to a scope-group.
+    // Without this guard, containers in a context view would promote systems, and
+    // components in an app view would promote containers — breaking drill-in on those nodes.
+    if (!visibleNodeIds.has(node.id)) continue;
+    if (node.c4ParentId && visibleNodeIds.has(node.c4ParentId)) {
+      ids.add(node.c4ParentId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Resolve the visual ReactFlow parentId for a node in the current view.
+ * Priority: c4-derived scope-group parent > user-created group parent.
+ */
+function resolveVisualParentId(
+  modelNode: ModelNode,
+  scopeGroupIds: Set<string>,
+  visibleNodeIds: Set<string> | null,
+): string | undefined {
+  // c4 parent is a scope-group in this view → use for visual nesting
+  if (modelNode.c4ParentId && scopeGroupIds.has(modelNode.c4ParentId)) {
+    return modelNode.c4ParentId;
+  }
+  // Fallback: user-created group parent (only if visible in this view)
+  if (
+    modelNode.parentId &&
+    (visibleNodeIds === null || visibleNodeIds.has(modelNode.parentId))
+  ) {
+    return modelNode.parentId;
+  }
+  return undefined;
+}
+
+/**
+ * Convert an absolute layout position to a position relative to a parent scope-group.
+ * Layout always stores absolute coordinates; ReactFlow expects relative for parented nodes.
+ */
+function toRelativePosition(
+  abs: { x: number; y: number },
+  parentLayout: WorkflowLayoutEntry | undefined,
+): { x: number; y: number } {
+  return {
+    x: abs.x - (parentLayout?.x ?? 0),
+    y: abs.y - (parentLayout?.y ?? 0),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Derived Group Bounds
+// ---------------------------------------------------------------------------
+
+interface DerivedBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Derive a group's position and size purely from its children's absolute positions.
+ * Returns null for collapsed groups (they use stored layout) or groups with no children.
+ * Uses memoMap to avoid redundant computation for nested groups.
+ */
+function deriveGroupBounds(
+  groupId: string,
+  modelNodes: Record<string, ModelNode>,
+  layout: Record<string, WorkflowLayoutEntry>,
+  groupState: Record<string, { collapsed?: boolean }>,
+  memoMap: Map<string, DerivedBounds | null>,
+): DerivedBounds | null {
+  if (memoMap.has(groupId)) return memoMap.get(groupId)!;
+
+  // Collapsed groups use stored layout — derivation doesn't apply
+  if (groupState[groupId]?.collapsed) {
+    memoMap.set(groupId, null);
+    return null;
+  }
+
+  // Find direct children (exclude sticky notes)
+  const children: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
+  for (const [nodeId, node] of Object.entries(modelNodes)) {
+    if (node.parentId !== groupId) continue;
+
+    // If child is itself a group, recursively derive its bounds first
+    if (node.type === 'group') {
+      const childBounds = deriveGroupBounds(nodeId, modelNodes, layout, groupState, memoMap);
+      if (childBounds) {
+        children.push({ id: nodeId, x: childBounds.x, y: childBounds.y, w: childBounds.width, h: childBounds.height });
+        continue;
+      }
+    }
+
+    const entry = layout[nodeId];
+    const x = entry?.x ?? 0;
+    const y = entry?.y ?? 0;
+    const w = (typeof entry?.width === 'number' ? entry.width : null) ?? DEFAULT_NODE_WIDTH;
+    const h = (typeof entry?.height === 'number' ? entry.height : null) ?? DEFAULT_NODE_HEIGHT;
+    children.push({ id: nodeId, x, y, w, h });
+  }
+
+  if (children.length === 0) {
+    // Empty group — use a minimum default
+    const entry = layout[groupId];
+    const fallback: DerivedBounds = {
+      x: entry?.x ?? 0,
+      y: entry?.y ?? 0,
+      width: DEFAULT_GROUP_WIDTH,
+      height: DEFAULT_GROUP_HEIGHT,
+    };
+    memoMap.set(groupId, fallback);
+    return fallback;
+  }
+
+  const minX = Math.min(...children.map((c) => c.x));
+  const minY = Math.min(...children.map((c) => c.y));
+  const maxX = Math.max(...children.map((c) => c.x + c.w));
+  const maxY = Math.max(...children.map((c) => c.y + c.h));
+
+  // Compute each edge independently so padding is symmetric after grid alignment
+  const left   = Math.floor((minX - GROUP_PADDING) / GRID_SIZE) * GRID_SIZE;
+  const right  = Math.ceil((maxX + GROUP_PADDING) / GRID_SIZE) * GRID_SIZE;
+  const top    = Math.floor((minY - GROUP_PADDING - GROUP_TOP_CLEARANCE) / GRID_SIZE) * GRID_SIZE;
+  const bottom = Math.ceil((maxY + GROUP_PADDING) / GRID_SIZE) * GRID_SIZE;
+  const width  = Math.max(right - left, 150);
+  const height = Math.max(bottom - top, 100);
+
+  const bounds: DerivedBounds = { x: left, y: top, width, height };
+  memoMap.set(groupId, bounds);
+  return bounds;
+}
+
+/**
+ * Pre-compute derived bounds for all visible user-groups in a single bottom-up pass.
+ * Returns a Map from groupId → DerivedBounds (null entries excluded).
+ */
+function precomputeGroupBoundsMap(
+  modelNodes: Record<string, ModelNode>,
+  layout: Record<string, WorkflowLayoutEntry>,
+  groupState: Record<string, { collapsed?: boolean }>,
+): Map<string, DerivedBounds> {
+  const memoMap = new Map<string, DerivedBounds | null>();
+
+  // Trigger derivation for every group node — recursion + memoization handles ordering
+  for (const [nodeId, node] of Object.entries(modelNodes)) {
+    if (node.type === 'group') {
+      deriveGroupBounds(nodeId, modelNodes, layout, groupState, memoMap);
+    }
+  }
+
+  // Filter to non-null results
+  const result = new Map<string, DerivedBounds>();
+  for (const [id, bounds] of memoMap) {
+    if (bounds) result.set(id, bounds);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+
 export function deriveReactFlowNodes(
   modelNodes: Record<string, ModelNode>,
   modelStickyNotes: Record<string, ModelStickyNote>,
@@ -148,6 +333,18 @@ export function deriveReactFlowNodes(
       ? resolveVisibleSets(modelNodes, {}, view, viewConfig).nodeIds
       : null; // null = no resolver filtering (backward compat / context with no config)
 
+  // Pre-compute which nodes will be promoted to scope-group boundaries
+  const scopeGroupIds = computeScopeGroupIds(modelNodes, visibleNodeIds, view);
+
+  // Helper: get the absolute position of a parent from its layout entry.
+  // Group positions are stored in layout and only updated by refitGroupsFromChildren
+  // (drag-time) — rederive does NOT recompute them, keeping positions stable.
+  const getParentAbsolutePos = (parentId: string): { x: number; y: number } | undefined => {
+    const parentLayout = view.layout[parentId];
+    if (parentLayout) return { x: parentLayout.x, y: parentLayout.y };
+    return undefined;
+  };
+
   for (const [nodeId, modelNode] of Object.entries(modelNodes)) {
     // Filter by resolver output when viewConfig is provided
     if (visibleNodeIds !== null && !visibleNodeIds.has(nodeId)) {
@@ -160,11 +357,12 @@ export function deriveReactFlowNodes(
     }
 
     const layoutEntry = view.layout[nodeId] ?? { x: 0, y: 0 };
-    const position = { x: layoutEntry.x, y: layoutEntry.y };
     const isCollapsed = view.groupState[nodeId]?.collapsed ?? false;
+    const position = { x: layoutEntry.x, y: layoutEntry.y };
 
     if (isCollapsed && modelNode.type === 'group') {
       // Render collapsed group as 'collapsed-group' type with centered position
+      // Use last known layout dimensions for centering the collapsed pill
       const expandedWidth =
         (typeof layoutEntry.width === 'number' ? layoutEntry.width : undefined) ??
         DEFAULT_GROUP_WIDTH;
@@ -202,49 +400,66 @@ export function deriveReactFlowNodes(
       });
     } else {
       const nodeStyle: Record<string, unknown> = {};
+
+      // Groups get explicit size from layout; regular nodes use component defaults.
+      // Group size is updated by refitGroupsFromChildren (drag-time), not during rederive.
       if (modelNode.type === 'group') {
         nodeStyle.width =
           typeof layoutEntry.width === 'number' ? layoutEntry.width : DEFAULT_GROUP_WIDTH;
         nodeStyle.height =
           typeof layoutEntry.height === 'number' ? layoutEntry.height : DEFAULT_GROUP_HEIGHT;
       }
-      if (typeof layoutEntry.width === 'number') {
-        nodeStyle.width = layoutEntry.width;
-      }
-      if (typeof layoutEntry.height === 'number') {
-        nodeStyle.height = layoutEntry.height;
-      }
+      // Regular (non-group) nodes do NOT get width/height from layout —
+      // the node component (TerminalSystemNode) determines its own size.
 
       const nodeData = { ...modelNode.data };
-      if (typeof layoutEntry.width === 'number') {
-        nodeData.width = layoutEntry.width;
+      const effectiveWidth = nodeStyle.width as number | undefined;
+      const effectiveHeight = nodeStyle.height as number | undefined;
+      if (typeof effectiveWidth === 'number') {
+        nodeData.width = effectiveWidth;
       }
-      if (typeof layoutEntry.height === 'number') {
-        nodeData.height = layoutEntry.height;
+      if (typeof effectiveHeight === 'number') {
+        nodeData.height = effectiveHeight;
       }
 
-      // Scope group: render the parent (scope) node as a ReactFlow group inside its
-      // own child view. Same model data — just a different visual representation.
-      // No parentId: the scope group is always top-level in the child view.
-      if (view.scopeNodeId === nodeId) {
+      if (scopeGroupIds.has(nodeId)) {
+        // Render as a scope-group boundary
+        const scopeVisualParentId = resolveVisualParentId(modelNode, scopeGroupIds, visibleNodeIds);
+        const scopeParentPos = scopeVisualParentId ? getParentAbsolutePos(scopeVisualParentId) : undefined;
+        const scopePosition = scopeParentPos
+          ? { x: position.x - scopeParentPos.x, y: position.y - scopeParentPos.y }
+          : position;
         nodes.push({
           id: nodeId,
           type: 'group',
-          position,
-          data: { ...nodeData, isScopeGroup: true },
+          position: scopePosition,
+          data: {
+            ...nodeData,
+            isScopeGroup: true,
+            isMainScopeNode: nodeId === view.scopeNodeId,
+          },
+          parentId: scopeVisualParentId,
+          c4ParentId: modelNode.c4ParentId,
           style: {
             width: typeof layoutEntry.width === 'number' ? layoutEntry.width : 700,
             height: typeof layoutEntry.height === 'number' ? layoutEntry.height : 450,
           },
         });
       } else {
-        // Render normal node
+        // Render normal node — visual parentId derived from c4 hierarchy or user group
+        const visualParentId = resolveVisualParentId(modelNode, scopeGroupIds, visibleNodeIds);
+        // Only c4-derived children need abs→rel conversion; user-group children already store relative
+        const nodePosition =
+          visualParentId && modelNode.c4ParentId && visualParentId === modelNode.c4ParentId
+            ? toRelativePosition(position, view.layout[visualParentId])
+            : position;
         nodes.push({
           id: nodeId,
           type: modelNode.type,
-          position,
+          position: nodePosition,
           data: nodeData,
-          parentId: modelNode.parentId,
+          parentId: visualParentId,
+          c4ParentId: modelNode.c4ParentId,
           ...(Object.keys(nodeStyle).length > 0 ? { style: nodeStyle } : {}),
         });
       }
@@ -338,7 +553,7 @@ export function deriveReactFlowEdges(
 
     if (sourceVisible && destVisible) {
       // Both visible — render normal edge
-      edges.push(createReactFlowEdge(modelEdge, sourceId, destId, false));
+      edges.push(createReactFlowEdge(modelEdge, sourceId, destId, false, undefined, view.layout, modelNodes));
     } else if (sourceVisible && !destVisible) {
       // Dest inside collapsed group — proxy to group
       const collapsedAncestor = findCollapsedAncestor(destId, modelNodes, view);
@@ -352,7 +567,9 @@ export function deriveReactFlowEdges(
               sourceId,
               collapsedAncestor,
               true,
-              `proxy_${modelEdge.id}`
+              `proxy_${modelEdge.id}`,
+              view.layout,
+              modelNodes,
             )
           );
         }
@@ -370,7 +587,9 @@ export function deriveReactFlowEdges(
               collapsedAncestor,
               destId,
               true,
-              `proxy_${modelEdge.id}`
+              `proxy_${modelEdge.id}`,
+              view.layout,
+              modelNodes,
             )
           );
         }
@@ -383,6 +602,55 @@ export function deriveReactFlowEdges(
 }
 
 /**
+ * Compute default edge handles from layout positions when model handles
+ * are unset (e.g. agent-generated edges). Uses the same angle-based logic
+ * as assignSmartHandles in layout.ts.
+ */
+function computeHandlesFromLayout(
+  sourceId: string,
+  targetId: string,
+  layout: Record<string, WorkflowLayoutEntry>,
+  modelNodes: Record<string, ModelNode>,
+): { sourceHandle: string; targetHandle: string; edgeType: 'TB' | 'LR' } | null {
+  const srcLayout = layout[sourceId];
+  const dstLayout = layout[targetId];
+  if (!srcLayout || !dstLayout) return null;
+
+  const resolveWidth = (nodeId: string, entry: WorkflowLayoutEntry): number => {
+    if (typeof entry.width === 'number') return entry.width;
+    const node = modelNodes[nodeId];
+    const c4Type = (node?.data?.c4Type as string) || node?.type;
+    const canonical = mapLegacyTypeToCanonicalType(typeof c4Type === 'string' ? c4Type : undefined);
+    return getNodeType(canonical)?.preferredWidth || DEFAULT_NODE_WIDTH;
+  };
+
+  const resolveHeight = (nodeId: string, entry: WorkflowLayoutEntry): number => {
+    if (typeof entry.height === 'number') return entry.height;
+    const node = modelNodes[nodeId];
+    const c4Type = (node?.data?.c4Type as string) || node?.type;
+    const canonical = mapLegacyTypeToCanonicalType(typeof c4Type === 'string' ? c4Type : undefined);
+    return getNodeType(canonical)?.preferredHeight || DEFAULT_NODE_HEIGHT;
+  };
+
+  const srcW = resolveWidth(sourceId, srcLayout);
+  const srcH = resolveHeight(sourceId, srcLayout);
+  const dstW = resolveWidth(targetId, dstLayout);
+  const dstH = resolveHeight(targetId, dstLayout);
+
+  const dx = (dstLayout.x + dstW / 2) - (srcLayout.x + srcW / 2);
+  const dy = (dstLayout.y + dstH / 2) - (srcLayout.y + srcH / 2);
+
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy >= 0
+      ? { sourceHandle: 'bottom', targetHandle: 'top', edgeType: 'TB' }
+      : { sourceHandle: 'top-source', targetHandle: 'bottom-target', edgeType: 'TB' };
+  }
+  return dx >= 0
+    ? { sourceHandle: 'right', targetHandle: 'left', edgeType: 'LR' }
+    : { sourceHandle: 'left-source', targetHandle: 'right-target', edgeType: 'LR' };
+}
+
+/**
  * Create a ReactFlow edge from a model edge.
  */
 function createReactFlowEdge(
@@ -390,14 +658,30 @@ function createReactFlowEdge(
   source: string,
   target: string,
   isProxy: boolean,
-  overrideId?: string
+  overrideId?: string,
+  layout?: Record<string, WorkflowLayoutEntry>,
+  modelNodes?: Record<string, ModelNode>,
 ): AppEdge {
+  let sourceHandle = modelEdge.source.handle;
+  let targetHandle = modelEdge.dest.handle;
+  let edgeType: 'TB' | 'LR' | undefined;
+
+  // Geometric fallback for edges with no explicit handles (e.g. agent-generated)
+  if (!sourceHandle && !targetHandle && layout && modelNodes) {
+    const computed = computeHandlesFromLayout(source, target, layout, modelNodes);
+    if (computed) {
+      sourceHandle = computed.sourceHandle;
+      targetHandle = computed.targetHandle;
+      edgeType = computed.edgeType;
+    }
+  }
+
   return {
     id: overrideId || modelEdge.id,
     source,
     target,
-    sourceHandle: modelEdge.source.handle,
-    targetHandle: modelEdge.dest.handle,
+    sourceHandle,
+    targetHandle,
     type: 'default',
     animated: false,
     style: {
@@ -413,6 +697,7 @@ function createReactFlowEdge(
       label: modelEdge.name,
       isProxy,
       ...(isProxy ? { originalEdgeId: modelEdge.id } : {}),
+      ...(edgeType ? { edgeType } : {}),
     },
   };
 }
@@ -474,198 +759,9 @@ export function getModelNodeDimensions(
   };
 }
 
-/**
- * Result of a boundary computation. Contains updated layout positions
- * including updated group dimensions (width/height).
- */
-export interface BoundaryResult {
-  /** Updated layout entries (only entries that changed) */
-  layoutUpdates: Record<string, WorkflowLayoutEntry>;
-}
-
-/**
- * Expand a single group's boundaries to accommodate a child at the given position.
- * Returns layout deltas for the group and its children.
- *
- * Pure function - does not mutate any input.
- */
-export function computeGroupExpansion(
-  groupId: string,
-  childRelX: number,
-  childRelY: number,
-  childWidth: number,
-  childHeight: number,
-  modelNodes: Record<string, ModelNode>,
-  layout: Record<string, WorkflowLayoutEntry>
-): BoundaryResult {
-  const result: BoundaryResult = { layoutUpdates: {} };
-
-  const groupNode = modelNodes[groupId];
-  if (!groupNode) return result;
-
-  const groupLayout = layout[groupId];
-  const groupWidth =
-    (typeof groupLayout?.width === 'number' ? groupLayout.width : undefined) ?? DEFAULT_GROUP_WIDTH;
-  const groupHeight =
-    (typeof groupLayout?.height === 'number' ? groupLayout.height : undefined) ??
-    DEFAULT_GROUP_HEIGHT;
-
-  const childRight = childRelX + childWidth;
-  const childBottom = childRelY + childHeight;
-
-  let newWidth = groupWidth;
-  let newHeight = groupHeight;
-  const posAdj = { x: 0, y: 0 };
-
-  // Right boundary
-  if (childRight > groupWidth - MIN_PADDING) {
-    newWidth = Math.ceil((childRight + MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-  }
-
-  // Bottom boundary
-  if (childBottom > groupHeight - MIN_PADDING) {
-    newHeight = Math.ceil((childBottom + MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-  }
-
-  // Left boundary — shift group origin left, re-offset all children right
-  if (childRelX < MIN_PADDING) {
-    const gridExpansion = Math.ceil((MIN_PADDING - childRelX) / GRID_SIZE) * GRID_SIZE;
-    newWidth += gridExpansion;
-    posAdj.x = -gridExpansion;
-
-    // Shift all direct children right
-    for (const [nodeId, node] of Object.entries(modelNodes)) {
-      if (node.parentId === groupId) {
-        const childPos = layout[nodeId] ?? { x: 0, y: 0 };
-        result.layoutUpdates[nodeId] = {
-          x: childPos.x + gridExpansion,
-          y: childPos.y,
-          ...(typeof childPos.width === 'number' ? { width: childPos.width } : {}),
-          ...(typeof childPos.height === 'number' ? { height: childPos.height } : {}),
-        };
-      }
-    }
-  }
-
-  // Top boundary — shift group origin up, re-offset all children down
-  if (childRelY < MIN_PADDING) {
-    const gridExpansion = Math.ceil((MIN_PADDING - childRelY) / GRID_SIZE) * GRID_SIZE;
-    newHeight += gridExpansion;
-    posAdj.y = -gridExpansion;
-
-    // Shift all direct children down
-    for (const [nodeId, node] of Object.entries(modelNodes)) {
-      if (node.parentId === groupId) {
-        const existingUpdate = result.layoutUpdates[nodeId];
-        const childPos = existingUpdate ?? layout[nodeId] ?? { x: 0, y: 0 };
-        result.layoutUpdates[nodeId] = {
-          x: childPos.x,
-          y: childPos.y + gridExpansion,
-          ...(typeof childPos.width === 'number' ? { width: childPos.width } : {}),
-          ...(typeof childPos.height === 'number' ? { height: childPos.height } : {}),
-        };
-      }
-    }
-  }
-
-  // Apply changes to the group itself
-  if (newWidth !== groupWidth || newHeight !== groupHeight || posAdj.x !== 0 || posAdj.y !== 0) {
-    const groupPos = layout[groupId] ?? { x: 0, y: 0 };
-    result.layoutUpdates[groupId] = {
-      x: groupPos.x + posAdj.x,
-      y: groupPos.y + posAdj.y,
-      width: newWidth,
-      height: newHeight,
-    };
-  }
-
-  return result;
-}
-
-/**
- * Expand group boundaries for a set of position changes (drag events).
- * Walks up the full ancestor chain for each changed node.
- *
- * Returns combined layout updates.
- */
-export function expandGroupBoundaries(
-  changedPositions: Array<{ nodeId: string; position: WorkflowPosition }>,
-  modelNodes: Record<string, ModelNode>,
-  layout: Record<string, WorkflowLayoutEntry>
-): BoundaryResult {
-  const combined: BoundaryResult = { layoutUpdates: {} };
-
-  // Work with a mutable copy of layout so chained expansions see updates
-  const workingLayout = { ...layout };
-
-  for (const { nodeId, position } of changedPositions) {
-    const movingNode = modelNodes[nodeId];
-    if (!movingNode?.parentId) continue;
-
-    // Get the moving node's dimensions
-    const { width: nodeWidth, height: nodeHeight } = getModelNodeDimensions(
-      movingNode,
-      workingLayout[nodeId]
-    );
-
-    // Level 0: immediate parent
-    const immediateParentId = movingNode.parentId;
-    if (!modelNodes[immediateParentId]) continue;
-
-    const expansion = computeGroupExpansion(
-      immediateParentId,
-      position.x,
-      position.y,
-      nodeWidth,
-      nodeHeight,
-      modelNodes,
-      workingLayout
-    );
-
-    // Merge into working state
-    Object.assign(workingLayout, expansion.layoutUpdates);
-    Object.assign(combined.layoutUpdates, expansion.layoutUpdates);
-
-    // Walk up ancestor chain
-    let childGroupId = immediateParentId;
-    const visited = new Set<string>([immediateParentId]);
-
-    while (true) {
-      const childGroup = modelNodes[childGroupId];
-      if (!childGroup?.parentId) break;
-
-      const ancestorId = childGroup.parentId;
-      if (visited.has(ancestorId)) break; // cycle guard
-      visited.add(ancestorId);
-
-      if (!modelNodes[ancestorId]) break;
-
-      const childGroupPos = workingLayout[childGroupId] ?? { x: 0, y: 0 };
-      const childGroupDims = getModelNodeDimensions(
-        modelNodes[childGroupId],
-        childGroupPos
-      );
-
-      const ancestorExpansion = computeGroupExpansion(
-        ancestorId,
-        childGroupPos.x,
-        childGroupPos.y,
-        childGroupDims.width,
-        childGroupDims.height,
-        modelNodes,
-        workingLayout
-      );
-
-      Object.assign(workingLayout, ancestorExpansion.layoutUpdates);
-      Object.assign(combined.layoutUpdates, ancestorExpansion.layoutUpdates);
-
-      childGroupId = ancestorId;
-    }
-  }
-
-  return combined;
-}
-
+// Old boundary functions (computeGroupExpansion, expandGroupBoundaries,
+// computeGroupShrink, shrinkGroupBoundaries) have been removed.
+// Group bounds are now derived from children in deriveGroupBounds().
 // ============================================================================
 // Phase 2: Resolver Pipeline
 // ============================================================================
@@ -800,14 +896,16 @@ function addGroupsForVisibleChildren(
   nodeIds: Set<string>,
   modelNodes: Record<string, ModelNode>,
   viewLayout: Record<string, { x: number; y: number }>,
+  removeNodeIdsSet: Set<string>,
 ): void {
   const groupIds = Object.keys(modelNodes).filter((id) => modelNodes[id].type === 'group');
 
   // Pass 1: include groups that are genuinely empty (no children in the model at all)
   // AND have a layout entry in this specific view — meaning they were intentionally
   // created/placed here. This prevents an empty group from View A leaking into View B.
+  // Respects removeNodeIds — explicitly hidden groups stay hidden.
   for (const groupId of groupIds) {
-    if (nodeIds.has(groupId)) continue;
+    if (nodeIds.has(groupId) || removeNodeIdsSet.has(groupId)) continue;
     const hasAnyChild = Object.values(modelNodes).some((n) => n.parentId === groupId);
     if (!hasAnyChild && viewLayout[groupId] !== undefined) {
       nodeIds.add(groupId);
@@ -816,11 +914,12 @@ function addGroupsForVisibleChildren(
 
   // Pass 2: fixpoint — include groups that have at least one visible child.
   // Handles nested groups (parent visible once child group is visible).
+  // Respects removeNodeIds — explicitly hidden groups stay hidden.
   let changed = true;
   while (changed) {
     changed = false;
     for (const groupId of groupIds) {
-      if (nodeIds.has(groupId)) continue; // already included
+      if (nodeIds.has(groupId) || removeNodeIdsSet.has(groupId)) continue;
 
       // Include this group if any direct child is in the resolved set
       const hasVisibleChild = Object.entries(modelNodes).some(
@@ -878,17 +977,30 @@ export function resolveVisibleSets(
 
   // Step 3: apply removeNodeIds (final authority)
   const removeNodeIds = membership.overrides?.removeNodeIds ?? [];
+  const removeNodeIdsSet = new Set(removeNodeIds);
   for (const id of removeNodeIds) nodeIds.delete(id);
 
-  // Group passthrough: re-include groups whose descendants are in the resolved set.
-  // Applied AFTER all overrides so empty-group exclusion is enforced against final set.
-  addGroupsForVisibleChildren(nodeIds, modelNodes, view.layout);
 
-  // Scope group passthrough: always render the parent (scope) node inside its own child
-  // view. buildDerivedBaseNodeSet excludes it (wrong C4 level), so we re-add it here
+  // Step 4: Group passthrough — re-include groups whose descendants are in the resolved set.
+  // Applied AFTER all overrides so empty-group exclusion is enforced against final set.
+  // Receives removeNodeIdsSet so explicitly hidden groups stay hidden.
+  addGroupsForVisibleChildren(nodeIds, modelNodes, view.layout, removeNodeIdsSet);
+
+  // Step 5: Scope group passthrough — always render the parent (scope) node inside its own
+  // child view. buildDerivedBaseNodeSet excludes it (wrong C4 level), so we re-add it here
   // unconditionally — as long as a layout entry exists (i.e. the user hasn't deleted it).
   if (view.scopeNodeId && view.layout[view.scopeNodeId] && modelNodes[view.scopeNodeId]) {
     nodeIds.add(view.scopeNodeId);
+  }
+
+  // Step 6: Layout-entry passthrough (Contract 7) — ANY node with a layout entry is visible,
+  // regardless of c4Type. This enables cross-hierarchy ancestor scope groups to appear
+  // when their layout entries are written by addNode or the agent.
+  // Must come LAST so all preceding steps have settled before we add layout-based nodes.
+  for (const nodeId of Object.keys(view.layout)) {
+    if (modelNodes[nodeId] && !nodeIds.has(nodeId) && !removeNodeIdsSet.has(nodeId)) {
+      nodeIds.add(nodeId);
+    }
   }
 
   // Compute edge set from visible node set
@@ -900,174 +1012,4 @@ export function resolveVisibleSets(
   }
 
   return { nodeIds, edgeIds };
-}
-
-
-/**
- * Compute absolute position of a group in the model's uncollapsed structure.
- * Pure function - does not mutate inputs.
- */
-function getAbsoluteGroupOrigin(
-  groupId: string,
-  modelNodes: Record<string, ModelNode>,
-  layout: Record<string, WorkflowLayoutEntry>
-): { x: number; y: number } {
-  let currentId: string | undefined = groupId;
-  let absoluteX = 0;
-  let absoluteY = 0;
-
-  const visited = new Set<string>();
-
-  while (currentId) {
-    if (visited.has(currentId)) break; // cycle guard
-    visited.add(currentId);
-
-    const pos = layout[currentId] ?? { x: 0, y: 0 };
-    absoluteX += pos.x;
-    absoluteY += pos.y;
-
-    currentId = modelNodes[currentId]?.parentId;
-  }
-
-  return { x: absoluteX, y: absoluteY };
-}
-
-/**
- * Refit a single group around its children (shrink).
- * Returns layout deltas if the group should shrink.
- * Pure function - does not mutate inputs.
- */
-export function computeGroupShrink(
-  groupId: string,
-  modelNodes: Record<string, ModelNode>,
-  layout: Record<string, WorkflowLayoutEntry>
-): BoundaryResult {
-  const result: BoundaryResult = { layoutUpdates: {} };
-
-  const groupNode = modelNodes[groupId];
-  if (!groupNode) return result;
-
-  // Find direct children
-  const children = Object.entries(modelNodes).filter(([, n]) => n.parentId === groupId);
-  if (children.length === 0) return result;
-
-  const groupOrigin = getAbsoluteGroupOrigin(groupId, modelNodes, layout);
-
-  const childBounds = children.map(([childId, child]) => {
-    const childPos = layout[childId] ?? { x: 0, y: 0 };
-    const { width, height } = getModelNodeDimensions(child, childPos);
-    const absoluteX = groupOrigin.x + childPos.x;
-    const absoluteY = groupOrigin.y + childPos.y;
-    return { id: childId, absoluteX, absoluteY, width, height };
-  });
-
-  const minAbsX = Math.min(...childBounds.map((b) => b.absoluteX));
-  const minAbsY = Math.min(...childBounds.map((b) => b.absoluteY));
-  const maxAbsX = Math.max(...childBounds.map((b) => b.absoluteX + b.width));
-  const maxAbsY = Math.max(...childBounds.map((b) => b.absoluteY + b.height));
-
-  const newGroupX = Math.floor((minAbsX - MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-  const newGroupY = Math.floor((minAbsY - MIN_PADDING) / GRID_SIZE) * GRID_SIZE;
-
-  const requiredWidth = maxAbsX - minAbsX + MIN_PADDING * 2;
-  const requiredHeight = maxAbsY - minAbsY + MIN_PADDING * 2;
-  const gridAlignedWidth = Math.ceil(requiredWidth / GRID_SIZE) * GRID_SIZE;
-  const gridAlignedHeight = Math.ceil(requiredHeight / GRID_SIZE) * GRID_SIZE;
-
-  const groupLayout = layout[groupId];
-  const currentWidth =
-    (typeof groupLayout?.width === 'number' ? groupLayout.width : undefined) ?? DEFAULT_GROUP_WIDTH;
-  const currentHeight =
-    (typeof groupLayout?.height === 'number' ? groupLayout.height : undefined) ??
-    DEFAULT_GROUP_HEIGHT;
-
-  const shrinkThreshold = GRID_SIZE * SHRINK_THRESHOLD_MULTIPLIER;
-  const shouldShrinkWidth = gridAlignedWidth < currentWidth - shrinkThreshold && gridAlignedWidth >= requiredWidth;
-  const shouldShrinkHeight = gridAlignedHeight < currentHeight - shrinkThreshold && gridAlignedHeight >= requiredHeight;
-
-  if (!shouldShrinkWidth && !shouldShrinkHeight) return result;
-
-  const finalWidth = shouldShrinkWidth ? Math.max(gridAlignedWidth, requiredWidth) : currentWidth;
-  const finalHeight = shouldShrinkHeight ? Math.max(gridAlignedHeight, requiredHeight) : currentHeight;
-
-  // Compute new group position
-  let finalGroupX = newGroupX;
-  let finalGroupY = newGroupY;
-  if (groupNode.parentId) {
-    const parentOrigin = getAbsoluteGroupOrigin(groupNode.parentId, modelNodes, layout);
-    finalGroupX = newGroupX - parentOrigin.x;
-    finalGroupY = newGroupY - parentOrigin.y;
-  }
-
-  result.layoutUpdates[groupId] = {
-    x: finalGroupX,
-    y: finalGroupY,
-    width: finalWidth,
-    height: finalHeight,
-  };
-
-  // Update child relative positions
-  for (const cb of childBounds) {
-    result.layoutUpdates[cb.id] = {
-      x: cb.absoluteX - newGroupX,
-      y: cb.absoluteY - newGroupY,
-    };
-  }
-
-  return result;
-}
-
-/**
- * Shrink group boundaries after a drop event.
- * Walks up the full ancestor chain for each affected group.
- *
- * Returns combined layout updates.
- */
-export function shrinkGroupBoundaries(
-  droppedNodeIds: string[],
-  modelNodes: Record<string, ModelNode>,
-  layout: Record<string, WorkflowLayoutEntry>
-): BoundaryResult {
-  const combined: BoundaryResult = { layoutUpdates: {} };
-
-  // Collect immediate parent group IDs of dropped nodes
-  const affectedGroupIds = new Set<string>();
-  for (const nodeId of droppedNodeIds) {
-    const node = modelNodes[nodeId];
-    if (node?.parentId && modelNodes[node.parentId]?.type === 'group') {
-      affectedGroupIds.add(node.parentId);
-    }
-  }
-
-  // Work with mutable copies
-  const workingLayout = { ...layout };
-
-  for (const groupId of affectedGroupIds) {
-    const shrinkResult = computeGroupShrink(groupId, modelNodes, workingLayout);
-    Object.assign(workingLayout, shrinkResult.layoutUpdates);
-    Object.assign(combined.layoutUpdates, shrinkResult.layoutUpdates);
-
-    // Walk up ancestor chain
-    let currentId = groupId;
-    const visited = new Set<string>([groupId]);
-
-    while (true) {
-      const current = modelNodes[currentId];
-      if (!current?.parentId) break;
-
-      const ancestorId = current.parentId;
-      if (visited.has(ancestorId)) break; // cycle guard
-      visited.add(ancestorId);
-
-      if (!modelNodes[ancestorId] || modelNodes[ancestorId].type !== 'group') break;
-
-      const ancestorShrink = computeGroupShrink(ancestorId, modelNodes, workingLayout);
-      Object.assign(workingLayout, ancestorShrink.layoutUpdates);
-      Object.assign(combined.layoutUpdates, ancestorShrink.layoutUpdates);
-
-      currentId = ancestorId;
-    }
-  }
-
-  return combined;
 }

@@ -55,8 +55,6 @@ import { createEmptyWorkflow, DEFAULT_VIEW_CONFIG } from '../utils/modelMigratio
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { resolveVisibleSets } from './viewDerived';
 import {
-  expandGroupBoundaries,
-  shrinkGroupBoundaries,
   getAllowedNodeTypesForView,
 } from './viewDerived';
 
@@ -755,18 +753,10 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       const view = state.views[state.activeViewId];
       if (!view) return state;
 
-      // Start with requested position updates
+      // Apply requested position updates — group bounds are derived, no expansion needed
       const newLayout = { ...view.layout };
       for (const { nodeId, position } of changes) {
         newLayout[nodeId] = mergeLayoutEntry(newLayout[nodeId], position);
-      }
-
-      // Compute boundary expansion
-      const expansion = expandGroupBoundaries(changes, state.nodes, newLayout);
-
-      // Merge layout updates (positions + dimensions)
-      for (const [id, pos] of Object.entries(expansion.layoutUpdates)) {
-        newLayout[id] = mergeLayoutEntry(newLayout[id], pos);
       }
 
       return {
@@ -780,31 +770,9 @@ export const useModelStore = create<ModelStoreState>((set, get) => ({
       };
     }),
 
-  applyDropShrink: (droppedNodeIds) => {
-    const state = get();
-    const view = state.views[state.activeViewId];
-    if (!view) return false;
-
-    const shrink = shrinkGroupBoundaries(droppedNodeIds, state.nodes, view.layout);
-
-    const hasLayoutChanges = Object.keys(shrink.layoutUpdates).length > 0;
-    if (!hasLayoutChanges) return false;
-
-    const newLayout = { ...view.layout };
-    for (const [id, pos] of Object.entries(shrink.layoutUpdates)) {
-      newLayout[id] = mergeLayoutEntry(newLayout[id], pos);
-    }
-
-    set({
-      views: {
-        ...state.views,
-        [state.activeViewId]: {
-          ...view,
-          layout: newLayout,
-        },
-      },
-    });
-    return true;
+  applyDropShrink: (_droppedNodeIds) => {
+    // Group bounds are now derived from children — no explicit shrink needed
+    return false;
   },
 
   applyCollapsedGroupDrag: (groupId, delta) =>

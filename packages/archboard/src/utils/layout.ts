@@ -2,8 +2,13 @@ import dagre from 'dagre';
 import { Position } from '@xyflow/react';
 import type { Node, Edge } from '@xyflow/react';
 import { getNodeType, mapLegacyTypeToCanonicalType } from './nodeRegistry';
+import type { CanonicalNodeType } from './nodeRegistry';
 
-const getParentId = (node: Node): string | null => {
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+export const getParentId = (node: Node): string | null => {
   if (typeof node.parentId === 'string') {
     return node.parentId;
   }
@@ -11,9 +16,61 @@ const getParentId = (node: Node): string | null => {
   return typeof data?.parentId === 'string' ? data.parentId : null;
 };
 
+/**
+ * Resolve node dimensions from measured size, style, or registry defaults.
+ */
+export function resolveNodeDimensions(
+  node: Node,
+  fallbackWidth: number,
+  fallbackHeight: number,
+): { width: number; height: number } {
+  const measuredWidth = node.measured?.width;
+  const measuredHeight = node.measured?.height;
+
+  if (typeof measuredWidth === 'number' && typeof measuredHeight === 'number') {
+    return { width: measuredWidth, height: measuredHeight };
+  }
+
+  if (node.type === 'group') {
+    const width = typeof node.style?.width === 'number' ? node.style.width : node.width;
+    const height = typeof node.style?.height === 'number' ? node.style.height : node.height;
+    if (typeof width === 'number' && typeof height === 'number') {
+      return { width, height };
+    }
+  }
+
+  if (node.type === 'sticky-note') {
+    const data = node.data as { width?: number; height?: number } | undefined;
+    if (typeof data?.width === 'number' && typeof data?.height === 'number') {
+      return { width: data.width, height: data.height };
+    }
+  }
+
+  const data = node.data as { c4Type?: string; registryType?: string; c4Level?: string } | undefined;
+  const rawType = data?.c4Type || data?.registryType || data?.c4Level || node.type;
+  const canonicalType = mapLegacyTypeToCanonicalType(typeof rawType === 'string' ? rawType : undefined);
+  const nodeType = getNodeType(canonicalType);
+
+  return {
+    width: nodeType?.preferredWidth || fallbackWidth,
+    height: nodeType?.preferredHeight || fallbackHeight,
+  };
+}
+
+export function getNodeC4Type(node: Node): CanonicalNodeType {
+  const data = node.data as { c4Type?: string; registryType?: string; c4Level?: string } | undefined;
+  const rawType = data?.c4Type || data?.registryType || data?.c4Level || node.type;
+  return mapLegacyTypeToCanonicalType(typeof rawType === 'string' ? rawType : undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Lock group children (shared by all layout modes)
+// ---------------------------------------------------------------------------
+
 export function lockGroupChildrenPositions(
   originalNodes: Node[],
-  layoutedNodes: Node[]
+  layoutedNodes: Node[],
+  skipScopeNodeId?: string | null,
 ): Node[] {
   const originalMap = new Map(originalNodes.map(node => [node.id, node]));
 
@@ -23,6 +80,9 @@ export function lockGroupChildrenPositions(
 
     const parentId = getParentId(original);
     if (!parentId) return node;
+
+    // Layout owns scope group children — don't revert their positions
+    if (skipScopeNodeId && parentId === skipScopeNodeId) return node;
 
     const parent = originalMap.get(parentId);
     if (parent?.type !== 'group') return node;
@@ -34,22 +94,16 @@ export function lockGroupChildrenPositions(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Dagre (generic graph) layout — kept for non-C4 fallback
+// ---------------------------------------------------------------------------
+
 export interface LayoutOptions {
   direction: 'TB' | 'BT' | 'LR' | 'RL';
   nodeWidth: number;
   nodeHeight: number;
   rankSep: number;
   nodeSep: number;
-}
-
-export interface HierarchicalLayoutOptions {
-  nodeWidth: number;
-  nodeHeight: number;
-  rankSep: number; // Vertical spacing between parent and children
-  nodeSep: number; // Horizontal spacing between siblings
-  margin: number; // Left/top margin for root nodes
-  startY: number; // Starting Y position
-  renderGroupBoxes?: boolean; // Whether to render bounding boxes
 }
 
 const defaultLayoutOptions: LayoutOptions = {
@@ -60,16 +114,6 @@ const defaultLayoutOptions: LayoutOptions = {
   nodeSep: 100,
 };
 
-const defaultHierarchicalOptions: HierarchicalLayoutOptions = {
-  nodeWidth: 200,
-  nodeHeight: 80,
-  rankSep: 150,
-  nodeSep: 100,
-  margin: 50,
-  startY: 50,
-  renderGroupBoxes: false,
-};
-
 export function getLayoutedElements(
   nodes: Node[],
   edges: Edge[],
@@ -77,40 +121,6 @@ export function getLayoutedElements(
 ): { nodes: Node[]; edges: Edge[] } {
   const opts = { ...defaultLayoutOptions, ...options };
 
-  const getNodeDimensions = (node: Node): { width: number; height: number } => {
-    const measuredWidth = node.measured?.width;
-    const measuredHeight = node.measured?.height;
-
-    if (typeof measuredWidth === 'number' && typeof measuredHeight === 'number') {
-      return { width: measuredWidth, height: measuredHeight };
-    }
-
-    if (node.type === 'group') {
-      const width = typeof node.style?.width === 'number' ? node.style.width : node.width;
-      const height = typeof node.style?.height === 'number' ? node.style.height : node.height;
-      if (typeof width === 'number' && typeof height === 'number') {
-        return { width, height };
-      }
-    }
-
-    if (node.type === 'sticky-note') {
-      const data = node.data as { width?: number; height?: number } | undefined;
-      if (typeof data?.width === 'number' && typeof data?.height === 'number') {
-        return { width: data.width, height: data.height };
-      }
-    }
-
-    const data = node.data as { c4Type?: string; registryType?: string; c4Level?: string } | undefined;
-    const rawType = data?.c4Type || data?.registryType || data?.c4Level || node.type;
-    const canonicalType = mapLegacyTypeToCanonicalType(typeof rawType === 'string' ? rawType : undefined);
-    const nodeType = getNodeType(canonicalType);
-
-    return {
-      width: nodeType?.preferredWidth || opts.nodeWidth,
-      height: nodeType?.preferredHeight || opts.nodeHeight,
-    };
-  };
-  
   const dagreGraph = new dagre.graphlib.Graph();
   dagreGraph.setDefaultEdgeLabel(() => ({}));
   dagreGraph.setGraph({
@@ -120,11 +130,8 @@ export function getLayoutedElements(
   });
 
   nodes.forEach((node) => {
-    const { width, height } = getNodeDimensions(node);
-    dagreGraph.setNode(node.id, {
-      width,
-      height,
-    });
+    const { width, height } = resolveNodeDimensions(node, opts.nodeWidth, opts.nodeHeight);
+    dagreGraph.setNode(node.id, { width, height });
   });
 
   edges.forEach((edge) => {
@@ -135,7 +142,7 @@ export function getLayoutedElements(
 
   const layoutedNodes = nodes.map((node) => {
     const nodeWithPosition = dagreGraph.node(node.id);
-    const { width, height } = getNodeDimensions(node);
+    const { width, height } = resolveNodeDimensions(node, opts.nodeWidth, opts.nodeHeight);
     return {
       ...node,
       targetPosition: Position.Left,
@@ -160,13 +167,11 @@ export function autoLayoutNodes(
     return allNodes;
   }
 
-  // Get all edges connected to selected nodes
   const selectedNodeIds = new Set(selectedNodes.map(n => n.id));
-  const relevantEdges = edges.filter(edge => 
+  const relevantEdges = edges.filter(edge =>
     selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target)
   );
 
-  // Get all nodes that are connected to selected nodes
   const connectedNodeIds = new Set(selectedNodeIds);
   relevantEdges.forEach(edge => {
     connectedNodeIds.add(edge.source);
@@ -187,108 +192,84 @@ export function autoLayoutNodes(
   return [...unchangedNodes, ...lockedLayoutedNodes];
 }
 
-/**
- * Hierarchical layout for C4 architecture diagrams
- * Places parent nodes above their children in a tree-like structure
- */
+// ---------------------------------------------------------------------------
+// Hierarchical layout (parentId-based tree) — kept for subtree operations
+// ---------------------------------------------------------------------------
+
+export interface HierarchicalLayoutOptions {
+  nodeWidth: number;
+  nodeHeight: number;
+  rankSep: number;
+  nodeSep: number;
+  margin: number;
+  startY: number;
+  renderGroupBoxes?: boolean;
+}
+
+const defaultHierarchicalOptions: HierarchicalLayoutOptions = {
+  nodeWidth: 200,
+  nodeHeight: 80,
+  rankSep: 150,
+  nodeSep: 100,
+  margin: 50,
+  startY: 50,
+  renderGroupBoxes: false,
+};
+
 export function getHierarchicalLayout(
   nodes: Node[],
   edges: Edge[],
   options: Partial<HierarchicalLayoutOptions> = {}
 ): { nodes: Node[]; edges: Edge[] } {
   const opts = { ...defaultHierarchicalOptions, ...options };
-  
-  // Create a map of nodes for quick lookup
+
   const nodeMap = new Map(nodes.map(n => [n.id, { ...n }]));
-  
-  // Find root nodes (nodes without parentId or with null parentId)
   const roots = nodes.filter(n => !getParentId(n));
-  
-  // Helper: Get node dimensions from measured size or registry
-  const getNodeDimensions = (node: Node): { width: number; height: number } => {
-    const measuredWidth = node.measured?.width;
-    const measuredHeight = node.measured?.height;
 
-    if (typeof measuredWidth === 'number' && typeof measuredHeight === 'number') {
-      return { width: measuredWidth, height: measuredHeight };
-    }
-
-    if (node.type === 'group') {
-      const width = typeof node.style?.width === 'number' ? node.style.width : node.width;
-      const height = typeof node.style?.height === 'number' ? node.style.height : node.height;
-      if (typeof width === 'number' && typeof height === 'number') {
-        return { width, height };
-      }
-    }
-
-    if (node.type === 'sticky-note') {
-      const data = node.data as { width?: number; height?: number } | undefined;
-      if (typeof data?.width === 'number' && typeof data?.height === 'number') {
-        return { width: data.width, height: data.height };
-      }
-    }
-
-    const data = node.data as { c4Type?: string; registryType?: string; c4Level?: string } | undefined;
-    const rawType = data?.c4Type || data?.registryType || data?.c4Level || node.type;
-    const canonicalType = mapLegacyTypeToCanonicalType(typeof rawType === 'string' ? rawType : undefined);
-    const nodeType = getNodeType(canonicalType);
-    const width = nodeType?.preferredWidth || opts.nodeWidth;
-    const height = nodeType?.preferredHeight || opts.nodeHeight;
-    return { width, height };
-  };
-  
-  // Helper: Get visible children of a node
   const getVisibleChildren = (nodeId: string): Node[] =>
     nodes.filter(n => {
       const data = n.data as { visible?: boolean } | undefined;
       return getParentId(n) === nodeId && data?.visible !== false;
     });
-  
-  // Recursively compute subtree width for each node
+
   const computeSubtreeWidth = (nodeId: string): number => {
     const node = nodeMap.get(nodeId);
     if (!node) return opts.nodeWidth;
-    
+
     const children = getVisibleChildren(nodeId);
-    const dims = getNodeDimensions(node);
-    
+    const dims = resolveNodeDimensions(node, opts.nodeWidth, opts.nodeHeight);
+
     if (children.length === 0) {
-      // Leaf node
       (node as Node & { _subtreeWidth?: number })._subtreeWidth = dims.width;
       return dims.width;
     }
-    
-    // Compute children widths
+
     const childWidths = children.map(child => computeSubtreeWidth(child.id));
     const totalChildWidth = childWidths.reduce((a, b) => a + b, 0);
     const childGaps = (children.length - 1) * opts.nodeSep;
     const subtreeWidth = Math.max(dims.width, totalChildWidth + childGaps);
-    
+
     (node as Node & { _subtreeWidth?: number })._subtreeWidth = subtreeWidth;
     return subtreeWidth;
   };
-  
-  // Compute widths for all roots
+
   roots.forEach(root => computeSubtreeWidth(root.id));
-  
-  // Recursively position nodes
+
   const placeNode = (nodeId: string, xStart: number, y: number): void => {
     const node = nodeMap.get(nodeId);
     if (!node) return;
-    
+
     const subtreeWidth = (node as Node & { _subtreeWidth?: number })._subtreeWidth || opts.nodeWidth;
-    const dims = getNodeDimensions(node);
+    const dims = resolveNodeDimensions(node, opts.nodeWidth, opts.nodeHeight);
     const children = getVisibleChildren(nodeId);
-    
-    // Center this node horizontally in its subtree
+
     const nodeX = Math.round(xStart + (subtreeWidth - dims.width) / 2);
     node.position = { x: nodeX, y };
-    
-    // Position children below this node
+
     if (children.length > 0) {
       let childX = xStart;
       const childY = y + dims.height + opts.rankSep;
-      
+
       children.forEach(child => {
         const childSubtreeWidth = (nodeMap.get(child.id) as Node & { _subtreeWidth?: number })?._subtreeWidth || opts.nodeWidth;
         placeNode(child.id, childX, childY);
@@ -296,41 +277,33 @@ export function getHierarchicalLayout(
       });
     }
   };
-  
-  // Position all root nodes
+
   let cursorX = opts.margin;
   roots.forEach(root => {
     const subtreeWidth = (nodeMap.get(root.id) as Node & { _subtreeWidth?: number })?._subtreeWidth || opts.nodeWidth;
     placeNode(root.id, cursorX, opts.startY);
     cursorX += subtreeWidth + opts.nodeSep;
   });
-  
-  // Update source/target positions for hierarchical flow
+
   const layoutedNodes = Array.from(nodeMap.values()).map(node => ({
     ...node,
     targetPosition: Position.Top,
     sourcePosition: Position.Bottom,
   }));
-  
+
   return { nodes: layoutedNodes, edges };
 }
 
-/**
- * Layout only a subtree starting from a given root node
- * Useful for incremental updates when expanding/collapsing nodes
- */
 export function autoLayoutSubtree(
   rootId: string,
   nodes: Node[],
   edges: Edge[],
   options: Partial<HierarchicalLayoutOptions> = {}
 ): Node[] {
-  // Find the root node
   const rootNode = nodes.find(n => n.id === rootId);
   if (!rootNode) return nodes;
-  
-  // Get all descendants of this root
-  const getParentId = (node: Node): string | null => {
+
+  const getParentIdLocal = (node: Node): string | null => {
     if (typeof node.parentId === 'string') {
       return node.parentId;
     }
@@ -340,27 +313,26 @@ export function autoLayoutSubtree(
 
   const getDescendants = (nodeId: string): Set<string> => {
     const descendants = new Set<string>([nodeId]);
-    const children = nodes.filter(n => getParentId(n) === nodeId);
-    
+    const children = nodes.filter(n => getParentIdLocal(n) === nodeId);
+
     children.forEach(child => {
       const childDescendants = getDescendants(child.id);
       childDescendants.forEach(id => descendants.add(id));
     });
-    
+
     return descendants;
   };
-  
+
   const descendantIds = getDescendants(rootId);
   const subtreeNodes = nodes.filter(n => descendantIds.has(n.id));
   const otherNodes = nodes.filter(n => !descendantIds.has(n.id));
-  
-  // Layout the subtree
+
   const { nodes: layoutedSubtree } = getHierarchicalLayout(subtreeNodes, edges, {
     ...options,
     margin: rootNode.position.x,
     startY: rootNode.position.y,
   });
-  
-  // Merge back with other nodes
+
   return [...otherNodes, ...layoutedSubtree];
 }
+

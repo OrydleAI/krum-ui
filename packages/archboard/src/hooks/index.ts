@@ -27,4 +27,3 @@ export type {
 
 // Re-export existing hooks
 export { useConnectionValidation } from './useConnectionValidation';
-export { useGroupBoundaries } from './useGroupBoundaries';

@@ -96,7 +96,6 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
               x: absolutePos.x - groupX,
               y: absolutePos.y - groupY,
             },
-            extent: 'parent' as const,
             draggable: true,
           };
         }
@@ -142,8 +141,7 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
         });
       }
 
-      get().updateGroupBoundary(newGroupId);
-      get().syncPositionsToModel();
+      get().refitGroups();
     }
   },
 
@@ -187,7 +185,6 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
               ...node,
               parentId: newParentId,
               position: newPosition,
-              extent: newParentId ? 'parent' as const : undefined,
             };
           }
           return node;
@@ -210,7 +207,7 @@ export const createGroupLifecycleActions = (set: any, get?: any) => ({
         model.setNodeParent(childId, child.parentId || undefined);
         model.updateNodePosition(childId, child.position);
       });
-      get().syncPositionsToModel();
+      get().refitGroups();
     }
   },
 });

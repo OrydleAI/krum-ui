@@ -213,13 +213,6 @@ export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
           {belongsToContent}
         </FieldRow>
 
-        {/* In groups — shows the visual parent group this node is nested inside */}
-        {parentLabel !== null && (
-          <FieldRow label="In groups">
-            <span style={valueStyle}>{parentLabel}</span>
-          </FieldRow>
-        )}
-
         {/* Status */}
         <FieldRow label="Status">
           <StatusBadge value={status} onChange={setStatus} />
@@ -240,6 +233,11 @@ export function NodeSidePanel({ nodeId }: NodeSidePanelProps) {
           ) : (
             <span style={mutedStyle}>0 objects</span>
           )}
+        </FieldRow>
+
+        {/* In groups — shows the visual parent group this node is nested inside */}
+        <FieldRow label="In groups">
+          <span style={parentLabel ? valueStyle : mutedStyle}>{parentLabel ?? 'None'}</span>
         </FieldRow>
 
         {/* Diagrams */}

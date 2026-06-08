@@ -205,7 +205,7 @@ export function GroupSidePanel({ nodeId }: GroupSidePanelProps) {
 
         {/* In groups — read-only */}
         <FieldRow label="In groups">
-          <span style={parentLabel ? valueStyle : mutedStyle}>{parentLabel ?? '—'}</span>
+          <span style={parentLabel ? valueStyle : mutedStyle}>{parentLabel ?? 'None'}</span>
         </FieldRow>
 
         {/* Diagrams */}
